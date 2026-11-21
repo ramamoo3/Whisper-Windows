@@ -1,0 +1,12 @@
+# Build outputs and generated installer payloads
+**/bin/
+**/obj/
+/artifacts/
+
+# IDE and local machine files
+.vs/
+*.user
+*.suo
+*.cache
+Thumbs.db
+desktop.ini

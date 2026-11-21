@@ -1,0 +1,150 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Reflection;
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace WhisperWindows.Setup;
+
+internal static class Program
+{
+    private const string Title = "Whisper Windows Setup";
+    private const string Executable = "WhisperWindows.exe";
+    private const string AppName = "Whisper Windows";
+
+    [STAThread]
+    private static void Main()
+    {
+        ApplicationConfiguration.Initialize();
+        using var mutex = new Mutex(true, @"Local\WhisperWindows.Setup", out var acquired);
+        if (!acquired)
+        {
+            MessageBox.Show("Setup is already open.", Title);
+            return;
+        }
+
+        try
+        {
+            using var dialog = new Form
+            {
+                Text = Title, ClientSize = new Size(420, 128), StartPosition = FormStartPosition.CenterScreen,
+                FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+                ControlBox = false, BackColor = Color.FromArgb(238, 238, 240),
+                Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!)
+            };
+            var label = new Label
+            {
+                Text = "Installing Whisper Windows", AutoSize = true, Location = new Point(22, 22),
+                Font = new Font("Segoe UI", 15, FontStyle.Bold)
+            };
+            var progress = new ProgressBar
+            {
+                Style = ProgressBarStyle.Marquee, Location = new Point(24, 73), Size = new Size(372, 13)
+            };
+            dialog.Controls.Add(label);
+            dialog.Controls.Add(progress);
+            dialog.Shown += async (_, _) =>
+            {
+                try
+                {
+                    var executable = await Task.Run(Install);
+                    Process.Start(new ProcessStartInfo(executable)
+                    {
+                        WorkingDirectory = Path.GetDirectoryName(executable)!, UseShellExecute = true
+                    });
+                }
+                catch (Exception ex) { MessageBox.Show(dialog, ex.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                finally { dialog.Close(); }
+            };
+            Application.Run(dialog);
+        }
+        finally { mutex.ReleaseMutex(); }
+    }
+
+    private static string Install()
+    {
+        EnsureClosed();
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var programs = Path.GetFullPath(Path.Combine(local, "Programs"));
+        var destination = Path.Combine(programs, AppName);
+        var backup = Path.Combine(programs, ".whisper-previous-" + Guid.NewGuid().ToString("N"));
+        var staging = Path.Combine(programs, ".whisper-install-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(programs);
+        if (Directory.Exists(destination) && (File.GetAttributes(destination) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("The existing app folder is a junction or link. Move it before updating.");
+        if (Directory.Exists(destination) && !File.Exists(Path.Combine(destination, Executable)))
+            throw new IOException("The install folder already contains other files. Move that folder before installing.");
+
+        try
+        {
+            using var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("WhisperWindows.zip")
+                ?? throw new InvalidDataException("The setup payload is missing.");
+            ZipFile.ExtractToDirectory(payload, staging);
+            foreach (var file in new[] { Executable, @"Assets\whisper-windows-neon.ico", @"runtimes\win-x64\whisper.dll", @"runtimes\vulkan\win-x64\whisper.dll" })
+                if (!File.Exists(Path.Combine(staging, file)))
+                    throw new InvalidDataException("The setup payload is incomplete. Download setup again.");
+
+            EnsureClosed();
+            var hadPrevious = Directory.Exists(destination);
+            if (hadPrevious) Directory.Move(destination, backup);
+            try { Directory.Move(staging, destination); }
+            catch
+            {
+                if (hadPrevious && !Directory.Exists(destination)) Directory.Move(backup, destination);
+                throw;
+            }
+            DeleteTemporaryDirectory(backup);
+        }
+        finally { DeleteTemporaryDirectory(staging); }
+
+        var appPath = Path.Combine(destination, Executable);
+        CreateStartMenuShortcut(destination, appPath);
+        UpdateStartupPath(local, appPath);
+        return appPath;
+    }
+
+    private static void EnsureClosed()
+    {
+        var processes = Process.GetProcessesByName("WhisperWindows");
+        if (processes.Length == 0) return;
+        foreach (var process in processes) process.Dispose();
+        throw new InvalidOperationException("Quit Whisper Windows from the notification area, then open setup again.");
+    }
+
+    private static void DeleteTemporaryDirectory(string path)
+    {
+        try { if (Directory.Exists(path)) Directory.Delete(path, true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static void CreateStartMenuShortcut(string directory, string appPath)
+    {
+        var menu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+        Directory.CreateDirectory(menu);
+        var type = Type.GetTypeFromProgID("WScript.Shell")
+            ?? throw new InvalidOperationException("Windows couldn’t create a Start menu shortcut.");
+        dynamic shell = Activator.CreateInstance(type)!;
+        dynamic shortcut = shell.CreateShortcut(Path.Combine(menu, AppName + ".lnk"));
+        shortcut.TargetPath = appPath;
+        shortcut.WorkingDirectory = directory;
+        shortcut.IconLocation = Path.Combine(directory, @"Assets\whisper-windows-neon.ico") + ",0";
+        shortcut.Save();
+    }
+
+    private static void UpdateStartupPath(string local, string appPath)
+    {
+        var path = Path.Combine(local, AppName, "settings.json");
+        if (!File.Exists(path)) return;
+        JsonDocument settings;
+        try { settings = JsonDocument.Parse(File.ReadAllText(path)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return; }
+        using (settings)
+        {
+            if (settings.RootElement.ValueKind != JsonValueKind.Object ||
+                !settings.RootElement.TryGetProperty("StartAtLogin", out var enabled) ||
+                enabled.ValueKind != JsonValueKind.True) return;
+        }
+        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+        key.SetValue(AppName, $"\"{appPath}\"");
+    }
+}

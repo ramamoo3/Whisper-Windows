@@ -1,0 +1,705 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using NAudio.Utils;
+using NAudio.Wave;
+using Whisper.net;
+using Whisper.net.Ggml;
+using Whisper.net.LibraryLoader;
+using Button = System.Windows.Controls.Button;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using WinForms = System.Windows.Forms;
+
+namespace WhisperWindows;
+
+public partial class MainWindow : Window
+{
+    private const int HotkeyMessage = 0x0312;
+    private const long ModelSize = 574_041_195;
+    private const string ModelName = "ggml-large-v3-turbo-q5_0.bin";
+    private const string ModelHash = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
+    private static readonly TimeSpan RecordingLimit = TimeSpan.FromMinutes(3);
+
+    private readonly string _data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Whisper Windows");
+    private readonly ObservableCollection<Dictation> _history = [];
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly Stopwatch _elapsed = new();
+    private readonly DispatcherTimer _captureTimer = new() { Interval = TimeSpan.FromMilliseconds(25) };
+    private readonly RecordingOverlay _overlay = new();
+    private readonly UserSettings _settings;
+    private readonly WinForms.NotifyIcon _tray;
+    private readonly WinForms.ContextMenuStrip _trayMenu;
+    private readonly WinForms.ToolStripMenuItem _trayCopy;
+    private readonly System.Drawing.Icon _trayIcon;
+
+    private HwndSource? _windowSource;
+    private DictationShortcut? _registeredShortcut;
+    private int _hotkeyId = 1;
+    private bool _choosingKey;
+    private bool _updatingSettings;
+    private bool _held;
+    private bool _closing;
+    private bool _allowClose;
+    private Task? _modelTask;
+    private Task? _processing;
+    private WhisperFactory? _model;
+    private Capture? _capture;
+    private Task<PasteTarget?>? _pasteTarget;
+    private State _state = State.Preparing;
+    private long _lastVisualUpdate;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        _settings = LoadSettings();
+        HistoryList.ItemsSource = _history;
+        VersionText.Text = "Version " + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
+        _captureTimer.Tick += (_, _) => UpdateCapture();
+        RefreshMicrophones();
+        StartupCheckbox.IsChecked = _settings.StartAtLogin;
+        UpdateShortcutLabel();
+        SetActivePage(false);
+
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "whisper-windows-neon.ico");
+        Icon = BitmapFrame.Create(new Uri(iconPath), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        _trayIcon = new System.Drawing.Icon(iconPath);
+        _trayMenu = new WinForms.ContextMenuStrip();
+        _trayMenu.Items.Add("Open dictation", null, (_, _) => ShowPage(false));
+        _trayCopy = (WinForms.ToolStripMenuItem)_trayMenu.Items.Add("Copy latest dictation", null, async (_, _) =>
+        {
+            if (_history.Count != 0) await CopyAsync(_history[0].Transcript);
+        });
+        _trayMenu.Items.Add("Settings", null, (_, _) => ShowPage(true));
+        _trayMenu.Items.Add(new WinForms.ToolStripSeparator());
+        _trayMenu.Items.Add("Quit Whisper Windows", null, async (_, _) => await QuitAsync());
+        _trayMenu.Opening += (_, _) => _trayCopy.Enabled = _history.Count != 0;
+        _tray = new WinForms.NotifyIcon { Icon = _trayIcon, Text = "Whisper Windows", Visible = true, ContextMenuStrip = _trayMenu };
+        _tray.MouseClick += (_, e) => { if (e.Button == WinForms.MouseButtons.Left) ShowPage(false); };
+
+        SourceInitialized += (_, _) =>
+        {
+            _windowSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            _windowSource?.AddHook(WindowProc);
+            TryRegisterShortcut(_settings.Shortcut);
+            UpdateShortcutLabel();
+        };
+        Loaded += FirstLoad;
+    }
+
+    private void FirstLoad(object sender, RoutedEventArgs e)
+    {
+        Loaded -= FirstLoad;
+        _modelTask = LoadModelAsync();
+    }
+
+    private UserSettings LoadSettings()
+    {
+        try
+        {
+            var settings = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(Path.Combine(_data, "settings.json")));
+            if (settings is not null)
+            {
+                if (!settings.Shortcut.IsValid)
+                {
+                    settings.TriggerVirtualKey = DictationShortcut.DefaultKey;
+                    settings.TriggerModifiers = DictationShortcut.DefaultModifiers;
+                }
+                return settings;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        return new UserSettings();
+    }
+
+    private void SaveSettings()
+    {
+        try
+        {
+            Directory.CreateDirectory(_data);
+            var path = Path.Combine(_data, "settings.json");
+            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(_settings));
+            File.Move(path + ".tmp", path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SettingsMessage.Text = "Settings could not be saved. " + ex.Message;
+        }
+    }
+
+    private void RefreshMicrophones()
+    {
+        _updatingSettings = true;
+        try
+        {
+            MicrophoneSelector.Items.Clear();
+            MicrophoneSelector.Items.Add(new ComboBoxItem { Content = "Windows default input", Tag = -1 });
+            var selected = 0;
+            for (var index = 0; index < WaveIn.DeviceCount; index++)
+            {
+                var name = WaveIn.GetCapabilities(index).ProductName;
+                MicrophoneSelector.Items.Add(new ComboBoxItem { Content = name, Tag = index });
+                if (_settings.MicrophoneName == name && (selected == 0 || index == _settings.MicrophoneIndex) ||
+                    _settings.MicrophoneName is null && index == _settings.MicrophoneIndex)
+                    selected = index + 1;
+            }
+            MicrophoneSelector.SelectedIndex = selected;
+            MicrophoneSelector.ToolTip = selected == 0 && _settings.MicrophoneName is not null
+                ? "The saved microphone is unavailable. Using the Windows default." : null;
+        }
+        catch (Exception ex)
+        {
+            MicrophoneSelector.SelectedIndex = 0;
+            SettingsMessage.Text = ex.Message;
+        }
+        finally { _updatingSettings = false; }
+    }
+
+    private async Task LoadModelAsync()
+    {
+        var token = _shutdown.Token;
+        SetStatus(State.Preparing, "Checking the speech model", "First-time setup downloads 547 MiB.");
+        var path = Path.Combine(_data, "Models", ModelName);
+        var partial = path + ".download";
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (!await IsValidModelAsync(path, token))
+            {
+                using (var download = await WhisperGgmlDownloader.Default.GetGgmlModelAsync(GgmlType.LargeV3Turbo, QuantizationType.Q5_0, token))
+                {
+                    await using var output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, 131072, true);
+                    var buffer = new byte[131072];
+                    long received = 0;
+                    var update = Stopwatch.StartNew();
+                    int count;
+                    while ((count = await download.ReadAsync(buffer, token)) > 0)
+                    {
+                        received += count;
+                        if (received > ModelSize) throw new InvalidDataException("The download exceeded the expected size.");
+                        await output.WriteAsync(buffer.AsMemory(0, count), token);
+                        if (update.ElapsedMilliseconds >= 250)
+                        {
+                            SetStatus(State.Preparing, "Downloading the speech model", $"{received * 100 / ModelSize}% of 547 MiB");
+                            update.Restart();
+                        }
+                    }
+                }
+                if (!await IsValidModelAsync(partial, token))
+                    throw new InvalidDataException("The downloaded model failed its integrity check. Try setup again.");
+                token.ThrowIfCancellationRequested();
+                File.Move(partial, path, overwrite: true);
+            }
+            SetStatus(State.Preparing, "Loading the speech engine", "Whisper runs locally using GPU acceleration where available.");
+            RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu];
+            _model = await Task.Run(() => WhisperFactory.FromPath(path), token);
+            if (!token.IsCancellationRequested)
+            {
+                ModelDetail.Text = RuntimeOptions.LoadedLibrary switch
+                {
+                    RuntimeLibrary.Vulkan => "English · 547 MiB · Vulkan GPU backend",
+                    RuntimeLibrary.Cpu => "English · 547 MiB · CPU backend",
+                    _ => "English · 547 MiB · Runs on this PC"
+                };
+                SetStatus(State.Ready, "Ready to dictate", "Click a text field, then hold the shortcut while you speak.");
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested) SetStatus(State.SetupError, "Couldn’t start the speech engine", ex.Message);
+        }
+        finally
+        {
+            try { File.Delete(partial); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task<bool> IsValidModelAsync(string path, CancellationToken token)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists || info.Length != ModelSize) return false;
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1048576,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var hash = await SHA256.HashDataAsync(stream, token);
+        return CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(ModelHash));
+    }
+
+    private void SetStatus(State state, string title, string detail)
+    {
+        _state = state;
+        StateBadge.Text = state switch
+        {
+            State.Preparing => "Setting up", State.SetupError => "Setup needed", State.Recording => "Recording",
+            State.Processing => "Transcribing", _ => "Local dictation"
+        };
+        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,
+            state == State.Recording ? "SystemFillColorCriticalBrush" : "AccentFillColorDefaultBrush");
+        MainStatus.Text = title;
+        StatusDetail.Text = detail;
+        RecordSurface.IsEnabled = !_closing && (state is State.Ready or State.SetupError || state == State.Recording && !_held);
+        RecordGlyph.Text = state == State.Recording ? "\uE71A" : "\uE720";
+        RecordButtonText.Text = state switch
+        {
+            State.Recording => _held ? "Recording" : "Stop recording", State.SetupError => "Retry setup",
+            State.Preparing => "Preparing model", State.Processing => "Transcribing", _ => "Record here"
+        };
+        RecordButtonDetail.Text = state is State.Ready ? "Record here to copy the result to your clipboard." : "";
+        _tray?.Text = "Whisper Windows · " + StateBadge.Text;
+    }
+
+    private void RecordSurface_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closing) return;
+        if (_state == State.SetupError) _modelTask = LoadModelAsync();
+        else if (_state == State.Recording && !_held) StopCapture();
+        else if (_state == State.Ready) BeginCapture(false);
+    }
+
+    private void BeginCapture(bool held)
+    {
+        if (_closing || _state != State.Ready) return;
+
+        var foreground = held ? PasteTarget.ForegroundWindow : IntPtr.Zero;
+        var target = foreground != IntPtr.Zero && foreground != _windowSource?.Handle
+            ? PasteTarget.CaptureAsync(foreground) : null;
+        Capture? capture = null;
+        try
+        {
+            if (WaveIn.DeviceCount == 0) throw new InvalidOperationException("Connect or enable a microphone in Windows Sound settings.");
+            var device = GetCurrentMicrophone();
+            capture = new Capture(device);
+            capture.Input.RecordingStopped += (_, e) => Dispatcher.InvokeAsync(() => FinishCapture(capture, e.Exception));
+            capture.Input.StartRecording();
+            _capture = capture;
+        }
+        catch (Exception ex)
+        {
+            capture?.Dispose();
+            SetStatus(State.Ready, "Couldn’t start the microphone", ex.Message);
+            return;
+        }
+
+        _held = held;
+        _pasteTarget = target;
+        _elapsed.Restart();
+        _lastVisualUpdate = -1000;
+        SetStatus(State.Recording, "Listening · 00:00", held ? "Release the shortcut to transcribe." : "Select Stop recording when you’re done.");
+        if (held) _overlay.ShowRecording();
+        _captureTimer.Start();
+    }
+
+    private int GetCurrentMicrophone()
+    {
+        if (MicrophoneSelector.SelectedItem is not ComboBoxItem { Tag: int index } || index < 0)
+            return -1;
+        var name = (string) ((ComboBoxItem)MicrophoneSelector.SelectedItem).Content;
+        if (index < WaveIn.DeviceCount && WaveIn.GetCapabilities(index).ProductName == name) return index;
+        for (var candidate = 0; candidate < WaveIn.DeviceCount; candidate++)
+            if (WaveIn.GetCapabilities(candidate).ProductName == name) return candidate;
+        return -1;
+    }
+
+    private void UpdateCapture()
+    {
+        if (_capture is null || _state != State.Recording) return;
+        _overlay.SetInputLevel(_capture.Level);
+        if (_elapsed.ElapsedMilliseconds - _lastVisualUpdate >= 1000)
+        {
+            MainStatus.Text = $"Listening · {_elapsed.Elapsed:mm\\:ss}";
+            _lastVisualUpdate = _elapsed.ElapsedMilliseconds;
+        }
+        if (_elapsed.Elapsed >= RecordingLimit || _capture.Error is not null ||
+            _held && !(_registeredShortcut?.IsHeld() ?? false))
+            StopCapture();
+    }
+
+    private void StopCapture()
+    {
+        var capture = _capture;
+        if (_state != State.Recording || capture is null) return;
+        _captureTimer.Stop();
+        _elapsed.Stop();
+        SetStatus(State.Processing, "Transcribing", "Processing your recording on this PC.");
+        if (_overlay.IsVisible) _overlay.ShowTranscribing();
+        try { capture.Input.StopRecording(); }
+        catch (Exception ex) { FinishCapture(capture, ex); }
+    }
+
+    private void FinishCapture(Capture capture, Exception? error)
+    {
+        if (_capture != capture) return;
+        _capture = null;
+        _captureTimer.Stop();
+        _elapsed.Stop();
+        if (_state == State.Recording)
+        {
+            SetStatus(State.Processing, "Transcribing", "Processing your recording on this PC.");
+            if (_overlay.IsVisible) _overlay.ShowTranscribing();
+        }
+        _processing = CompleteCaptureAsync(capture, error, _pasteTarget);
+    }
+
+    private async Task CompleteCaptureAsync(Capture capture, Exception? error, Task<PasteTarget?>? target)
+    {
+        var showResult = false;
+        try
+        {
+            if (_closing) return;
+            if ((error ?? capture.Error) is Exception captureError)
+                throw new InvalidOperationException("The microphone stopped. " + captureError.Message, captureError);
+            capture.Complete();
+            if (capture.Audio.Length < 8000)
+            {
+                SetStatus(State.Ready, "Recording was too short", "Hold the shortcut a little longer.");
+                return;
+            }
+            if (!capture.HasSignal)
+            {
+                SetStatus(State.Ready, "No microphone signal detected", "Check whether your microphone is muted.");
+                return;
+            }
+
+            var token = _shutdown.Token;
+            var transcript = await Task.Run(async () =>
+            {
+                using var processor = _model!.CreateBuilder().WithLanguage("en").Build();
+                var text = new StringBuilder();
+                await foreach (var segment in processor.ProcessAsync(capture.Audio, token)) text.Append(segment.Text);
+                return text.ToString().Trim();
+            }, token);
+            token.ThrowIfCancellationRequested();
+            if (transcript.Length == 0)
+            {
+                SetStatus(State.Ready, "No speech detected", "Check your microphone and try again.");
+                return;
+            }
+
+            _history.Insert(0, new Dictation(DateTime.Now.ToString("t"), transcript));
+            while (_history.Count > 8) _history.RemoveAt(_history.Count - 1);
+            UpdateHistory();
+            var copied = await TryCopyAsync(transcript, token);
+            var result = copied ? await PasteTarget.TryPasteAsync(target, token, transcript) : PasteOutcome.NoTarget;
+            token.ThrowIfCancellationRequested();
+            var title = !copied ? "Transcript ready in history" : result == PasteOutcome.Sent ? "Paste sent" : "Copied to clipboard";
+            var detail = !copied ? "The clipboard was busy. Use Copy in recent dictation."
+                : result == PasteOutcome.Sent ? "The transcript is also on the clipboard."
+                : result == PasteOutcome.Blocked ? "The paste shortcut could not be sent."
+                : "No matching text field was available for automatic paste.";
+            SetStatus(State.Ready, title, detail);
+            _overlay.ShowResult(!copied ? OverlayResult.TranscriptReady
+                : result == PasteOutcome.Sent ? OverlayResult.PasteSent : OverlayResult.Copied);
+            showResult = true;
+        }
+        catch (OperationCanceledException) when (_closing) { }
+        catch (Exception ex)
+        {
+            if (!_closing) SetStatus(State.Ready, "Dictation couldn’t finish", ex.Message);
+        }
+        finally
+        {
+            capture.Dispose();
+            if (!showResult) _overlay.DismissWithoutResult();
+        }
+    }
+
+    private bool TryRegisterShortcut(DictationShortcut shortcut)
+    {
+        if (_windowSource is null || !shortcut.IsValid) return false;
+        if (_registeredShortcut == shortcut) return true;
+        var nextId = _hotkeyId == 1 ? 2 : 1;
+        if (!RegisterHotKey(_windowSource.Handle, nextId, (uint)shortcut.Modifiers | DictationShortcut.NoRepeat, (uint)shortcut.Key))
+            return false;
+        if (_registeredShortcut is not null) UnregisterHotKey(_windowSource.Handle, _hotkeyId);
+        _hotkeyId = nextId;
+        _registeredShortcut = shortcut;
+        return true;
+    }
+
+    private IntPtr WindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message != HotkeyMessage || wParam.ToInt32() != _hotkeyId || _registeredShortcut is not { } shortcut)
+            return IntPtr.Zero;
+        if (!_choosingKey && shortcut.IsHeld()) BeginCapture(true);
+        handled = true;
+        return IntPtr.Zero;
+    }
+
+    private void ChangeHotkey_Click(object sender, RoutedEventArgs e)
+    {
+        if (_state is State.Recording or State.Processing) return;
+        if (_choosingKey) { CancelShortcutChange(); return; }
+        _choosingKey = true;
+        ChangeShortcutButton.Content = "Cancel";
+        SettingsHotkeyHint.Text = "Press a shortcut, or press just a key to keep your current modifiers. Esc cancels.";
+        SettingsMessage.Text = "";
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!_choosingKey) return;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        e.Handled = true;
+        if (key == Key.Escape) { CancelShortcutChange(); return; }
+        if (e.IsRepeat || key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
+            or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return;
+        var virtualKey = KeyInterop.VirtualKeyFromKey(key);
+        var held = DictationShortcut.HeldModifiers();
+        var shortcut = new DictationShortcut(virtualKey, held == 0 ? _settings.TriggerModifiers : held);
+        if (!shortcut.IsValid)
+        {
+            SettingsMessage.Text = "Use a letter, number, punctuation key, or F1–F11 with Ctrl, Alt, or Win.";
+            return;
+        }
+        if (!TryRegisterShortcut(shortcut))
+        {
+            SettingsMessage.Text = $"{shortcut.Display()} is unavailable. Try another key or modifier.";
+            return;
+        }
+        _settings.TriggerVirtualKey = shortcut.Key;
+        _settings.TriggerModifiers = shortcut.Modifiers;
+        CancelShortcutChange();
+        SaveSettings();
+    }
+
+    private void CancelShortcutChange()
+    {
+        if (!_choosingKey) return;
+        _choosingKey = false;
+        ChangeShortcutButton.Content = "Change shortcut";
+        SettingsMessage.Text = "";
+        UpdateShortcutLabel();
+    }
+
+    private void UpdateShortcutLabel()
+    {
+        var display = _settings.Shortcut.Display();
+        HotkeyHint.Text = _registeredShortcut is not null ? display : "Shortcut unavailable";
+        SettingsHotkeyHint.Text = _registeredShortcut is not null ? display : display + " is unavailable.";
+    }
+
+    private void Window_Deactivated(object? sender, EventArgs e) => CancelShortcutChange();
+    private void HomeNav_Click(object sender, RoutedEventArgs e) => SetActivePage(false);
+    private void SettingsNav_Click(object sender, RoutedEventArgs e) => SetActivePage(true);
+
+    private void SetActivePage(bool settings)
+    {
+        if (!settings) CancelShortcutChange();
+        HomePage.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
+        SettingsPage.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
+        PageTitle.Text = settings ? "Settings" : "Dictation";
+        HomeNavButton.IsChecked = !settings;
+        SettingsNavButton.IsChecked = settings;
+    }
+
+    private void ShowPage(bool settings)
+    {
+        if (_closing) return;
+        SetActivePage(settings);
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private void RefreshMicrophones_Click(object sender, RoutedEventArgs e) => RefreshMicrophones();
+
+    private void MicrophoneSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingSettings || _settings is null || MicrophoneSelector.SelectedItem is not ComboBoxItem { Tag: int index } item) return;
+        _settings.MicrophoneIndex = index;
+        _settings.MicrophoneName = index >= 0 ? (string)item.Content : null;
+        MicrophoneSelector.ToolTip = null;
+        SaveSettings();
+    }
+
+    private void StartupCheckbox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_updatingSettings || _settings is null || _settings.StartAtLogin == StartupCheckbox.IsChecked) return;
+        var enabled = StartupCheckbox.IsChecked == true;
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            if (enabled) key.SetValue("Whisper Windows", $"\"{Environment.ProcessPath}\"");
+            else key.DeleteValue("Whisper Windows", throwOnMissingValue: false);
+            _settings.StartAtLogin = enabled;
+            SaveSettings();
+        }
+        catch (Exception ex)
+        {
+            _updatingSettings = true;
+            StartupCheckbox.IsChecked = _settings.StartAtLogin;
+            _updatingSettings = false;
+            SettingsMessage.Text = ex.Message;
+        }
+    }
+
+    private void OpenModelFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var folder = Path.Combine(_data, "Models");
+            Directory.CreateDirectory(folder);
+            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+        }
+        catch (Exception ex) { SettingsMessage.Text = ex.Message; }
+    }
+
+    private void UpdateHistory()
+    {
+        HistoryEmptyText.Visibility = _history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearHistoryButton.IsEnabled = _history.Count != 0;
+    }
+
+    private void ClearHistory_Click(object sender, RoutedEventArgs e)
+    {
+        _history.Clear();
+        UpdateHistory();
+    }
+
+    private async void CopyButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_state is not State.Processing && sender is Button { Tag: string transcript }) await CopyAsync(transcript);
+    }
+
+    private async Task CopyAsync(string transcript)
+    {
+        var copied = await TryCopyAsync(transcript, CancellationToken.None);
+        if (_state == State.Ready && !_closing)
+            StatusDetail.Text = copied ? "Dictation copied to the clipboard." : "Clipboard is busy. Try Copy again.";
+    }
+
+    private static async Task<bool> TryCopyAsync(string text, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            try { System.Windows.Clipboard.SetText(text); return true; }
+            catch (COMException) { await Task.Delay(35, token); }
+        }
+        return false;
+    }
+
+    private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_allowClose) return;
+        e.Cancel = true;
+        if (_state == State.Recording && !_held) StopCapture();
+        if (!_closing) Hide();
+    }
+
+    private async Task QuitAsync()
+    {
+        if (_closing) return;
+        _closing = true;
+        _captureTimer.Stop();
+        _overlay.HideRecording();
+        _shutdown.Cancel();
+        var capture = _capture;
+        _capture = null;
+        capture?.Dispose();
+        if (_processing is not null) await _processing;
+        if (_modelTask is not null) await _modelTask;
+        _model?.Dispose();
+        if (_windowSource is not null && _registeredShortcut is not null) UnregisterHotKey(_windowSource.Handle, _hotkeyId);
+        _tray.Visible = false;
+        _tray.Dispose();
+        _trayMenu.Dispose();
+        _trayIcon.Dispose();
+        _overlay.Close();
+        _shutdown.Dispose();
+        _allowClose = true;
+        Close();
+    }
+
+    [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+
+    private enum State { Preparing, SetupError, Ready, Recording, Processing }
+
+    public sealed record Dictation(string Timestamp, string Transcript);
+
+    private sealed class UserSettings
+    {
+        public int MicrophoneIndex { get; set; } = -1;
+        public string? MicrophoneName { get; set; }
+        public int TriggerVirtualKey { get; set; } = DictationShortcut.DefaultKey;
+        public ShortcutModifiers TriggerModifiers { get; set; } = DictationShortcut.DefaultModifiers;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public DictationShortcut Shortcut => new(TriggerVirtualKey, TriggerModifiers);
+        public bool StartAtLogin { get; set; }
+    }
+
+    private sealed class Capture : IDisposable
+    {
+        private readonly WaveFileWriter _writer;
+        private float _level;
+        private bool _hasSignal;
+        private bool _complete;
+        private Exception? _error;
+        public WaveInEvent Input { get; }
+        public MemoryStream Audio { get; } = new();
+        public float Level => Volatile.Read(ref _level);
+        public bool HasSignal => Volatile.Read(ref _hasSignal);
+        public Exception? Error => Volatile.Read(ref _error);
+
+        public Capture(int device)
+        {
+            Input = new WaveInEvent { DeviceNumber = device, WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 60 };
+            _writer = new WaveFileWriter(new IgnoreDisposeStream(Audio), Input.WaveFormat);
+            Input.DataAvailable += OnData;
+        }
+
+        private void OnData(object? sender, WaveInEventArgs e)
+        {
+            try
+            {
+                var count = e.BytesRecorded / 2;
+                if (count == 0) return;
+                if (Audio.Length >= 32000 * RecordingLimit.TotalSeconds) return;
+                _writer.Write(e.Buffer, 0, e.BytesRecorded);
+                double sum = 0;
+                for (var index = 0; index < count; index++)
+                {
+                    var sample = BitConverter.ToInt16(e.Buffer, index * 2) / 32768d;
+                    sum += sample * sample;
+                }
+                var rms = (float)Math.Sqrt(sum / count);
+                if (rms >= 0.001f) Volatile.Write(ref _hasSignal, true);
+                // Compress the visual meter's range so normal speech moves the wave visibly.
+                var displayLevel = MathF.Pow(Math.Clamp((rms - .0015f) / .115f, 0f, 1f), .58f);
+                Volatile.Write(ref _level, displayLevel);
+            }
+            catch (Exception ex) { Volatile.Write(ref _error, ex); }
+        }
+
+        public void Complete()
+        {
+            if (_complete) return;
+            _complete = true;
+            try { Input.Dispose(); }
+            finally { _writer.Dispose(); }
+            // Finalizing the WAV leaves the stream past its header. Whisper reads from the current position.
+            Audio.Position = 0;
+        }
+
+        public void Dispose()
+        {
+            try { Complete(); }
+            catch (Exception ex) { Volatile.Write(ref _error, ex); }
+            finally { Audio.Dispose(); }
+        }
+    }
+}

@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a problem with Whisper Windows.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: Please do not include private dictations, recordings, model files, or settings files.
+  - type: input
+    id: app-version
+    attributes:
+      label: Whisper Windows version
+      placeholder: "0.5.5"
+    validations:
+      required: true
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11, 24H2"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include steps to reproduce and what you expected.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: backend
+    attributes:
+      label: Speech backend (if known)
+      placeholder: "Vulkan or CPU"
+    validations:
+      required: false

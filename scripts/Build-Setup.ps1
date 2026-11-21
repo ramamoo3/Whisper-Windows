@@ -1,0 +1,73 @@
+$ErrorActionPreference = 'Stop'
+
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$artifactRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot 'artifacts'))
+$publish = Join-Path $artifactRoot 'publish'
+$setupOutput = Join-Path $artifactRoot 'setup'
+$package = Join-Path $artifactRoot 'WhisperWindows.zip'
+$installer = Join-Path $artifactRoot 'Whisper-Windows-Setup.exe'
+$appProject = Join-Path $repoRoot 'src\WhisperWindows\WhisperWindows.csproj'
+$setupProject = Join-Path $repoRoot 'src\Setup\Setup.csproj'
+
+$dotnetCommand = Get-Command dotnet -ErrorAction SilentlyContinue
+if ($null -eq $dotnetCommand) {
+    throw 'Install the .NET 10 SDK and make sure dotnet is available on PATH.'
+}
+
+function Reset-GeneratedDirectory([string]$Path) {
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    $safePrefix = $artifactRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    if (!$fullPath.StartsWith($safePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to clear a path outside artifacts: $fullPath"
+    }
+
+    if (Test-Path -LiteralPath $fullPath) {
+        $attributes = [IO.File]::GetAttributes($fullPath)
+        if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Refusing to clear a reparse point: $fullPath"
+        }
+        Remove-Item -LiteralPath $fullPath -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $fullPath -Force | Out-Null
+}
+
+New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
+Reset-GeneratedDirectory $publish
+Reset-GeneratedDirectory $setupOutput
+
+& dotnet publish $appProject -c Release -r win-x64 --self-contained true -o $publish -p:NuGetAudit=false
+if ($LASTEXITCODE -ne 0) { throw 'The app did not compile.' }
+
+Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\README.md') -Destination $publish -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\THIRD-PARTY-NOTICES.md') -Destination $publish -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\licenses') -Destination $publish -Recurse -Force
+
+$runtimes = (Resolve-Path -LiteralPath (Join-Path $publish 'runtimes')).Path
+foreach ($relative in @('win-arm64', 'win-x86', 'vulkan\linux-x64')) {
+    $candidate = Join-Path $runtimes $relative
+    if (Test-Path -LiteralPath $candidate) {
+        $resolved = (Resolve-Path -LiteralPath $candidate).Path
+        if (!$resolved.StartsWith($runtimes.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Unexpected runtime directory: $resolved"
+        }
+        if (([IO.File]::GetAttributes($resolved) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Unexpected runtime link: $resolved"
+        }
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}
+
+Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $package -CompressionLevel Optimal -Force
+if (!(Test-Path -LiteralPath $package)) { throw 'The app package was not created.' }
+
+& dotnet publish $setupProject -c Release -r win-x64 --self-contained true `
+    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+    -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:NuGetAudit=false `
+    -o $setupOutput
+if ($LASTEXITCODE -ne 0) { throw 'Setup did not compile.' }
+
+$builtSetup = Join-Path $setupOutput 'WhisperWindowsSetup.exe'
+if (!(Test-Path -LiteralPath $builtSetup)) { throw 'The setup executable was not created.' }
+Copy-Item -LiteralPath $builtSetup -Destination $installer -Force
+
+Write-Host "Created $installer"
