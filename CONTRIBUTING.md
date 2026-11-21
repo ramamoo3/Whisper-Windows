@@ -16,4 +16,4 @@ Please include the Whisper Windows version, Windows version, microphone/backend 
 
 ## Licensing
 
-The app's source license has not yet been declared. Keep any proposed code changes clearly attributable and include license notices for any new third-party dependencies.
+The project is distributed under the Apache License 2.0 in [`LICENSE`](LICENSE). Include license notices for any new third-party dependencies.

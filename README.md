@@ -84,7 +84,7 @@ GitHub Actions builds the installer for pushes and pull requests. Pushing a `v*`
 - `docs/images/` — current UI screenshots used above.
 - `.github/workflows/` — build and release workflow.
 
-Third-party license texts are in [`src/WhisperWindows/licenses`](src/WhisperWindows/licenses) and [`THIRD-PARTY-NOTICES.md`](src/WhisperWindows/THIRD-PARTY-NOTICES.md). A license for the Whisper Windows application source itself has not yet been declared.
+Whisper Windows is distributed under the [Apache License 2.0](LICENSE). Third-party license texts are in [`src/WhisperWindows/licenses`](src/WhisperWindows/licenses) and [`THIRD-PARTY-NOTICES.md`](src/WhisperWindows/THIRD-PARTY-NOTICES.md).
 
 ## Report a problem
 
