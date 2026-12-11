@@ -13,14 +13,12 @@ internal enum OverlayResult { PasteSent, Copied, TranscriptReady }
 
 public partial class RecordingOverlay : Window
 {
-    private static readonly Media.Brush LightReadout = ReadoutBrush("#C4FAF8FF");
-    private static readonly Media.Brush DarkReadout = ReadoutBrush("#CB141220");
     private const double EntranceSeconds = .185;
-    private const double ResultSeconds = .265;
+    private const double ResultSeconds = .75;
     private const double QuietDismissSeconds = .185;
     private const uint PositionFlags = 0x0014; // NOZORDER | NOACTIVATE
 
-    private readonly DispatcherTimer _timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(16) };
+    private readonly DispatcherTimer _timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly Stopwatch _elapsed = new();
     private IntPtr _hwnd;
     private float _level;
@@ -72,8 +70,7 @@ public partial class RecordingOverlay : Window
         Outcome.Opacity = 1;
         PreviousReadout.Opacity = 0;
         _crossfadeReadout = false;
-        ReadoutWash.Width = 44;
-        ReadoutWash.Opacity = 1;
+        Ribbon.Reset();
         Time.Visibility = Visibility.Visible;
         // Prime the small frame while hidden so the first visible frame cannot flash at full size.
         Refresh();
@@ -91,7 +88,7 @@ public partial class RecordingOverlay : Window
     {
         if (_phase != RibbonPhase.Listening) return;
         ChangePhase(RibbonPhase.Processing);
-        SwapReadout("Transcribing", 82);
+        SwapReadout("Transcribing");
         Refresh();
         Announce(Outcome, "Transcribing");
     }
@@ -106,7 +103,7 @@ public partial class RecordingOverlay : Window
             OverlayResult.Copied => ("Copied", "Copied to clipboard"),
             _ => ("Ready", "Transcript ready in history")
         };
-        SwapReadout(label, 58);
+        SwapReadout(label);
         Refresh();
         Announce(Outcome, name);
     }
@@ -143,7 +140,7 @@ public partial class RecordingOverlay : Window
 
         // Ease the actual HWND bounds so the compositor's glass transitions with its contents.
         var arrival = Math.Clamp(elapsed.TotalSeconds / EntranceSeconds, 0, 1);
-        var collapse = Math.Clamp((completion - .12) / .88, 0, 1);
+        var collapse = Math.Clamp((phaseSeconds - _dismissSeconds + QuietDismissSeconds) / QuietDismissSeconds, 0, 1);
         _reveal = !motion ? 1 : dismissing ? _dismissFrom * (1 - SmoothStep(collapse))
             : _entranceFrom + (1 - _entranceFrom) * (1 - Math.Pow(1 - arrival, 3));
         if (!dismissing && IsVisible && PointerOverFrame()) AnchorToPointer();
@@ -160,21 +157,17 @@ public partial class RecordingOverlay : Window
         PreviousReadout.Opacity = 1 - blend;
         Outcome.Opacity = blend;
         Readouts.Opacity = motion ? Math.Min(1, _reveal * 1.3) : 1;
-        ReflectionOffset.X = motion ? dismissing ? 22 * collapse : -22 * (1 - arrival) : 0;
-        Reflection.Opacity = SystemParameters.HighContrast ? 0 : motion && dismissing ? .30 * (1 - collapse)
-            : motion ? .30 + .24 * Math.Sin(Math.PI * arrival) : .30;
         _displayLevel += (_level - _displayLevel) * (_level > _displayLevel ? .78 : .25);
-        Ribbon.Update(_phase, elapsed.TotalSeconds, completion, motion ? _displayLevel : .33, motion);
+        Ribbon.Update(_phase, phaseSeconds, _displayLevel, motion);
     }
 
-    private void SwapReadout(string text, double washWidth)
+    private void SwapReadout(string text)
     {
         PreviousReadout.Text = Time.Visibility == Visibility.Visible ? Time.Text : Outcome.Text;
         _crossfadeReadout = true;
         Time.Visibility = Visibility.Collapsed;
         Outcome.Text = text;
         Outcome.Visibility = Visibility.Visible;
-        ReadoutWash.Width = washWidth;
     }
 
     private void BeginDismiss(double duration)
@@ -188,6 +181,12 @@ public partial class RecordingOverlay : Window
 
     private void ChangePhase(RibbonPhase phase)
     {
+        Signal.Fill = SystemParameters.HighContrast ? System.Windows.SystemColors.WindowTextBrush : phase switch
+        {
+            RibbonPhase.Listening => Media.Brushes.Tomato,
+            RibbonPhase.Processing => Media.Brushes.DeepSkyBlue,
+            _ => Media.Brushes.MediumSeaGreen
+        };
         _phase = phase;
         _phaseStarted = _elapsed.Elapsed.TotalSeconds;
     }
@@ -196,20 +195,6 @@ public partial class RecordingOverlay : Window
     {
         AutomationProperties.SetName(readout, status);
         UIElementAutomationPeer.CreatePeerForElement(readout)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-    }
-
-    private static Media.Brush ReadoutBrush(string value)
-    {
-        var color = (Media.Color)Media.ColorConverter.ConvertFromString(value);
-        var brush = new Media.RadialGradientBrush
-        {
-            GradientStops = new Media.GradientStopCollection
-            {
-                new(color, .18), new(Media.Color.FromArgb(0, color.R, color.G, color.B), 1)
-            }
-        };
-        brush.Freeze();
-        return brush;
     }
 
     private void AnchorToPointer()
@@ -266,14 +251,15 @@ public partial class RecordingOverlay : Window
     private void ApplyBackdrop()
     {
         if (_hwnd == IntPtr.Zero || HwndSource.FromHwnd(_hwnd)?.CompositionTarget is not { } target) return;
-        var lightTheme = TryFindResource("ApplicationBackgroundBrush") is Media.SolidColorBrush brush &&
-            brush.Color.R + brush.Color.G + brush.Color.B > 384;
+        var lightTheme = TryFindResource("TextFillColorPrimaryBrush") is Media.SolidColorBrush ink && ink.Color.R < 128;
         var highContrast = SystemParameters.HighContrast;
-        Edge.BorderThickness = highContrast ? new Thickness(1) : new Thickness(0);
-        Edge.BorderBrush = highContrast ? System.Windows.SystemColors.WindowTextBrush : null;
-        Edge.Opacity = highContrast ? .9 : 1;
-        ReadoutWash.Fill = highContrast ? System.Windows.SystemColors.WindowBrush
-            : lightTheme ? LightReadout : DarkReadout;
+        Edge.BorderBrush = highContrast ? System.Windows.SystemColors.WindowTextBrush
+            : new Media.SolidColorBrush(Media.Color.FromArgb(56,150,160,180));
+        Edge.Background = highContrast ? System.Windows.SystemColors.WindowBrush :
+            new Media.SolidColorBrush(lightTheme ? Media.Color.FromArgb(228,248,250,255) : Media.Color.FromArgb(226,22,26,36));
+        Readouts.SetValue(System.Windows.Documents.TextElement.ForegroundProperty,
+            highContrast ? System.Windows.SystemColors.WindowTextBrush : lightTheme ? Media.Brushes.MidnightBlue : Media.Brushes.White);
+        Ribbon.LightTheme = lightTheme;
         Ribbon.InvalidateVisual();
         if (OverlayBackdrop.Apply(_hwnd, lightTheme))
         {

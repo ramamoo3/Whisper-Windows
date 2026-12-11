@@ -11,16 +11,18 @@
     <RootNamespace>WhisperWindows</RootNamespace>
     <AssemblyTitle>Whisper Windows</AssemblyTitle>
     <Product>Whisper Windows</Product>
-    <Version>0.5.5</Version>
+    <Version>0.6.0-preview.1</Version>
     <ApplicationIcon>Assets\whisper-windows-neon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="1.12.20" />
     <PackageReference Include="NAudio" Version="2.2.1" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Checks" />
     <Resource Include="Assets\whisper-windows-neon.png" />
     <Content Include="Assets\whisper-windows-neon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" TargetPath="Assets\whisper-windows-neon.ico" />
   </ItemGroup>

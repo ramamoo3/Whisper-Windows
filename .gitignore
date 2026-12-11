@@ -10,3 +10,8 @@
 *.cache
 Thumbs.db
 desktop.ini
+
+/.local-build/
+/local-data/
+Whisper Meeting *.md
+Whisper Dictation *.md

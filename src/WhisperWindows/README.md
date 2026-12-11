@@ -1,15 +1,23 @@
-# Whisper Windows
+# Whisper Windows · 0.6.0 Preview 1
 
-English dictation for Windows 11. Open a text field, hold your configured shortcut while speaking, then release it to transcribe. The app pastes when it can safely identify the active text target and keeps a copy on the clipboard as a fallback.
+## Get started
 
-## First launch
+Choose a speech model in the first-launch tour. Tiny English downloads about 74 MiB. Large v3 Turbo, the default, downloads about 547 MiB. Wait for **Ready to dictate**.
 
-Keep Whisper Windows open while it downloads the English speech model (about 547 MiB) and initializes the local speech engine. The model is stored at `%LOCALAPPDATA%\Whisper Windows\Models\ggml-large-v3-turbo-q5_0.bin`. A later app update reuses the existing validated model.
+Click a text field, hold **Ctrl + Win + F9** while speaking, then release. If the app cannot confirm the paste target, use **Ctrl + V**. Change the shortcut or microphone in **Settings**.
 
-The default shortcut is **Ctrl + Win + F9**. Change it in **Settings → Change shortcut** if Windows or another app already uses that combination. Hold the full combination while speaking; releasing it stops recording and starts transcription.
+## Record a meeting
 
-## Data and support
+Get everyone's permission. **Include all PC audio** captures notifications too. Press the red record button and wait for the timer. The floating timer stays visible when you hide the main window. Select **Stop** and keep the app running while it transcribes. Use **Library** to find the transcript.
 
-Microphone audio stays in memory while it is processed. Transcripts stay in session history until you quit or clear it. The newest transcript may also remain in the Windows clipboard. Settings and model files live outside the installed app folder and are not removed when installing an update.
+Speaker detection downloads about 25 MiB on first use. For optional summaries, start Ollama separately and choose an installed chat model in **Settings → Meeting summaries**. Check speaker labels, names and action items against the transcript.
 
-For setup, requirements, privacy details, screenshots, and the source build steps, see the [project README](../../README.md). Report problems at [GitHub Issues](https://github.com/ramamoo3/Whisper-Windows/issues/new/choose). Do not attach private dictations or audio recordings.
+## Files and privacy
+
+Meeting audio is temporarily stored on disk. Notes are plain Markdown in the folder shown in Settings. Saving dictations is optional. Clearing session history leaves saved files in place. Your last dictation may remain on the clipboard.
+
+Closing the window hides the app. To exit, choose **Quit Whisper Windows** from the system tray.
+
+[User guide](https://github.com/ramamoo3/Whisper-Windows/blob/0.6.0-preview.1/docs/Meetings.md) · [Report a problem](https://github.com/ramamoo3/Whisper-Windows/issues/new/choose)
+
+Please keep private recordings, transcripts and personal information out of bug reports.

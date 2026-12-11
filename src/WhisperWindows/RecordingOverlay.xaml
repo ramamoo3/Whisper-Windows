@@ -2,47 +2,28 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:local="clr-namespace:WhisperWindows"
- Width="92" Height="34" WindowStyle="None" ResizeMode="NoResize"
+ Width="158" Height="40" WindowStyle="None" ResizeMode="NoResize"
  Background="{DynamicResource ApplicationBackgroundBrush}" ShowActivated="False" ShowInTaskbar="False"
  Topmost="True" Focusable="False" IsHitTestVisible="False"
  FontFamily="{DynamicResource {x:Static SystemFonts.MessageFontFamilyKey}}"
  Foreground="{DynamicResource TextFillColorPrimaryBrush}"
  UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
  <Viewbox Stretch="Fill" ClipToBounds="True">
-  <Grid x:Name="Scene" Width="92" Height="34">
-   <Grid.Clip><RectangleGeometry Rect="0,0,92,34" RadiusX="13" RadiusY="13"/></Grid.Clip>
-   <Border x:Name="Edge" CornerRadius="13">
-    <Border.Background>
-     <LinearGradientBrush StartPoint="0,0" EndPoint=".18,1">
-      <GradientStop Color="#35FFFFFF" Offset="0"/>
-      <GradientStop Color="#08FFFFFF" Offset=".36"/>
-      <GradientStop Color="#00080D16" Offset=".62"/>
-      <GradientStop Color="#19080D16" Offset="1"/>
-     </LinearGradientBrush>
-    </Border.Background>
-   </Border>
-   <Ellipse x:Name="Reflection" Width="82" Height="24" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,-8,0,0" Opacity=".30">
-    <Ellipse.Fill>
-     <RadialGradientBrush>
-      <GradientStop Color="#B4FFFFFF" Offset="0"/>
-      <GradientStop Color="#30F2FAFF" Offset=".44"/>
-      <GradientStop Color="#00FFFFFF" Offset="1"/>
-     </RadialGradientBrush>
-    </Ellipse.Fill>
-    <Ellipse.RenderTransform><TranslateTransform x:Name="ReflectionOffset"/></Ellipse.RenderTransform>
-   </Ellipse>
-   <Grid x:Name="Readouts" Opacity="1">
-    <local:VoiceRibbon x:Name="Ribbon" Margin="3,1"/>
-    <Ellipse x:Name="ReadoutWash" Width="44" Height="19" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-    <TextBlock x:Name="PreviousReadout" Opacity="0" FontSize="11" FontWeight="SemiBold"
-      HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"
-      AutomationProperties.IsOffscreenBehavior="Offscreen"/>
-    <TextBlock x:Name="Time" Text="00:00" FontSize="11" FontWeight="SemiBold"
-      HorizontalAlignment="Center" VerticalAlignment="Center"
-      Typography.NumeralAlignment="Tabular" AutomationProperties.LiveSetting="Polite"/>
-    <TextBlock x:Name="Outcome" Visibility="Collapsed" FontSize="11" FontWeight="SemiBold"
-      HorizontalAlignment="Center" VerticalAlignment="Center"
-      AutomationProperties.LiveSetting="Polite"/>
+  <Grid x:Name="Scene" Width="158" Height="40">
+   <Grid.Clip><RectangleGeometry Rect="0,0,158,40" RadiusX="16" RadiusY="16"/></Grid.Clip>
+   <Border x:Name="Edge" CornerRadius="16" BorderThickness="1" BorderBrush="#38FFFFFF" Background="#EE161A24"/>
+   <Grid x:Name="Readouts" Margin="12,0">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/><ColumnDefinition Width="78"/></Grid.ColumnDefinitions>
+    <Ellipse x:Name="Signal" Width="8" Height="8" Fill="#FF6572" HorizontalAlignment="Left"/>
+    <local:VoiceRibbon Grid.Column="1" x:Name="Ribbon" Margin="2,5,0,5"/>
+    <Grid Grid.Column="2">
+     <TextBlock x:Name="PreviousReadout" Opacity="0" FontSize="12" FontWeight="SemiBold"
+       HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+     <TextBlock x:Name="Time" Text="00:00" FontSize="14" FontWeight="SemiBold"
+       HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+     <TextBlock x:Name="Outcome" Visibility="Collapsed" FontSize="12" FontWeight="SemiBold"
+       HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+    </Grid>
    </Grid>
   </Grid>
  </Viewbox>

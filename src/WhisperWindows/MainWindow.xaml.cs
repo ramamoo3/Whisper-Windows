@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -16,8 +15,6 @@ using System.Windows.Threading;
 using NAudio.Utils;
 using NAudio.Wave;
 using Whisper.net;
-using Whisper.net.Ggml;
-using Whisper.net.LibraryLoader;
 using Button = System.Windows.Controls.Button;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using WinForms = System.Windows.Forms;
@@ -27,12 +24,9 @@ namespace WhisperWindows;
 public partial class MainWindow : Window
 {
     private const int HotkeyMessage = 0x0312;
-    private const long ModelSize = 574_041_195;
-    private const string ModelName = "ggml-large-v3-turbo-q5_0.bin";
-    private const string ModelHash = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
     private static readonly TimeSpan RecordingLimit = TimeSpan.FromMinutes(3);
 
-    private readonly string _data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Whisper Windows");
+    private readonly string _data = ResolveDataFolder();
     private readonly ObservableCollection<Dictation> _history = [];
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Stopwatch _elapsed = new();
@@ -60,10 +54,19 @@ public partial class MainWindow : Window
     private State _state = State.Preparing;
     private long _lastVisualUpdate;
 
+    private static string ResolveDataFolder()
+    {
+        for (var root = new DirectoryInfo(AppContext.BaseDirectory); root != null; root = root.Parent)
+            if (File.Exists(Path.Combine(root.FullName,"src","WhisperWindows","WhisperWindows.csproj")))
+                return Path.Combine(root.FullName,"local-data");
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Whisper Windows");
+    }
+
     public MainWindow()
     {
         InitializeComponent();
         _settings = LoadSettings();
+        InitNotes();
         HistoryList.ItemsSource = _history;
         VersionText.Text = "Version " + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
         _captureTimer.Tick += (_, _) => UpdateCapture();
@@ -81,6 +84,8 @@ public partial class MainWindow : Window
         {
             if (_history.Count != 0) await CopyAsync(_history[0].Transcript);
         });
+        var trayStop = _trayMenu.Items.Add("Stop meeting and save", null, (_, _) => StopMeeting());
+        _trayMenu.Opening += (_, _) => trayStop.Visible = _state == State.Meeting;
         _trayMenu.Items.Add("Settings", null, (_, _) => ShowPage(true));
         _trayMenu.Items.Add(new WinForms.ToolStripSeparator());
         _trayMenu.Items.Add("Quit Whisper Windows", null, async (_, _) => await QuitAsync());
@@ -92,6 +97,7 @@ public partial class MainWindow : Window
         {
             _windowSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             _windowSource?.AddHook(WindowProc);
+            ApplyGlass();
             TryRegisterShortcut(_settings.Shortcut);
             UpdateShortcutLabel();
         };
@@ -101,7 +107,9 @@ public partial class MainWindow : Window
     private void FirstLoad(object sender, RoutedEventArgs e)
     {
         Loaded -= FirstLoad;
-        _modelTask = LoadModelAsync();
+        ApplyGlass();
+        if (!_settings.TourSeen) OpenTour();
+        else _modelTask = LoadModelAsync();
     }
 
     private UserSettings LoadSettings()
@@ -123,7 +131,7 @@ public partial class MainWindow : Window
         return new UserSettings();
     }
 
-    private void SaveSettings()
+    private bool SaveSettings()
     {
         try
         {
@@ -131,10 +139,12 @@ public partial class MainWindow : Window
             var path = Path.Combine(_data, "settings.json");
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(_settings));
             File.Move(path + ".tmp", path, overwrite: true);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             SettingsMessage.Text = "Settings could not be saved. " + ex.Message;
+            return false;
         }
     }
 
@@ -166,98 +176,27 @@ public partial class MainWindow : Window
         finally { _updatingSettings = false; }
     }
 
-    private async Task LoadModelAsync()
-    {
-        var token = _shutdown.Token;
-        SetStatus(State.Preparing, "Checking the speech model", "First-time setup downloads 547 MiB.");
-        var path = Path.Combine(_data, "Models", ModelName);
-        var partial = path + ".download";
-
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            if (!await IsValidModelAsync(path, token))
-            {
-                using (var download = await WhisperGgmlDownloader.Default.GetGgmlModelAsync(GgmlType.LargeV3Turbo, QuantizationType.Q5_0, token))
-                {
-                    await using var output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, 131072, true);
-                    var buffer = new byte[131072];
-                    long received = 0;
-                    var update = Stopwatch.StartNew();
-                    int count;
-                    while ((count = await download.ReadAsync(buffer, token)) > 0)
-                    {
-                        received += count;
-                        if (received > ModelSize) throw new InvalidDataException("The download exceeded the expected size.");
-                        await output.WriteAsync(buffer.AsMemory(0, count), token);
-                        if (update.ElapsedMilliseconds >= 250)
-                        {
-                            SetStatus(State.Preparing, "Downloading the speech model", $"{received * 100 / ModelSize}% of 547 MiB");
-                            update.Restart();
-                        }
-                    }
-                }
-                if (!await IsValidModelAsync(partial, token))
-                    throw new InvalidDataException("The downloaded model failed its integrity check. Try setup again.");
-                token.ThrowIfCancellationRequested();
-                File.Move(partial, path, overwrite: true);
-            }
-            SetStatus(State.Preparing, "Loading the speech engine", "Whisper runs locally using GPU acceleration where available.");
-            RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu];
-            _model = await Task.Run(() => WhisperFactory.FromPath(path), token);
-            if (!token.IsCancellationRequested)
-            {
-                ModelDetail.Text = RuntimeOptions.LoadedLibrary switch
-                {
-                    RuntimeLibrary.Vulkan => "English · 547 MiB · Vulkan GPU backend",
-                    RuntimeLibrary.Cpu => "English · 547 MiB · CPU backend",
-                    _ => "English · 547 MiB · Runs on this PC"
-                };
-                SetStatus(State.Ready, "Ready to dictate", "Click a text field, then hold the shortcut while you speak.");
-            }
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception ex)
-        {
-            if (!token.IsCancellationRequested) SetStatus(State.SetupError, "Couldn’t start the speech engine", ex.Message);
-        }
-        finally
-        {
-            try { File.Delete(partial); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        }
-    }
-
-    private static async Task<bool> IsValidModelAsync(string path, CancellationToken token)
-    {
-        var info = new FileInfo(path);
-        if (!info.Exists || info.Length != ModelSize) return false;
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1048576,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var hash = await SHA256.HashDataAsync(stream, token);
-        return CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(ModelHash));
-    }
-
     private void SetStatus(State state, string title, string detail)
     {
         _state = state;
+        UpdateControls();
         StateBadge.Text = state switch
         {
-            State.Preparing => "Setting up", State.SetupError => "Setup needed", State.Recording => "Recording",
-            State.Processing => "Transcribing", _ => "Local dictation"
+            State.Meeting => "Meeting · recording", State.Preparing => "Setting up", State.SetupError => "Setup needed", State.Recording => "Recording",
+            State.Processing => "Processing", _ => "Dictation"
         };
         StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,
-            state == State.Recording ? "SystemFillColorCriticalBrush" : "AccentFillColorDefaultBrush");
+            state is State.Recording or State.Meeting ? "SystemFillColorCriticalBrush" : "AccentFillColorDefaultBrush");
         MainStatus.Text = title;
         StatusDetail.Text = detail;
         RecordSurface.IsEnabled = !_closing && (state is State.Ready or State.SetupError || state == State.Recording && !_held);
         RecordGlyph.Text = state == State.Recording ? "\uE71A" : "\uE720";
         RecordButtonText.Text = state switch
         {
-            State.Recording => _held ? "Recording" : "Stop recording", State.SetupError => "Retry setup",
+            State.Meeting => "Dictation paused", State.Recording => _held ? "Recording" : "Stop recording", State.SetupError => "Retry setup",
             State.Preparing => "Preparing model", State.Processing => "Transcribing", _ => "Record here"
         };
-        RecordButtonDetail.Text = state is State.Ready ? "Record here to copy the result to your clipboard." : "";
+        RecordButtonDetail.Text = state is State.Ready ? "Use the button to copy a transcript without pasting." : "";
         _tray?.Text = "Whisper Windows · " + StateBadge.Text;
     }
 
@@ -271,7 +210,7 @@ public partial class MainWindow : Window
 
     private void BeginCapture(bool held)
     {
-        if (_closing || _state != State.Ready) return;
+        if (_closing || Tour.IsVisible || _state != State.Ready) return;
 
         var foreground = held ? PasteTarget.ForegroundWindow : IntPtr.Zero;
         var target = foreground != IntPtr.Zero && foreground != _windowSource?.Handle
@@ -388,6 +327,18 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if (_settings.Clean) transcript = Notes.Clean(transcript);
+            if (transcript.Length == 0)
+            {
+                SetStatus(State.Ready,"Only filler words detected","Nothing copied.");
+                return;
+            }
+            string? saveError = null;
+            if (_settings.Persist)
+            {
+                try { await SaveDictation(transcript, token); }
+                catch (Exception ex) { saveError = ex.Message; }
+            }
             _history.Insert(0, new Dictation(DateTime.Now.ToString("t"), transcript));
             while (_history.Count > 8) _history.RemoveAt(_history.Count - 1);
             UpdateHistory();
@@ -399,7 +350,7 @@ public partial class MainWindow : Window
                 : result == PasteOutcome.Sent ? "The transcript is also on the clipboard."
                 : result == PasteOutcome.Blocked ? "The paste shortcut could not be sent."
                 : "No matching text field was available for automatic paste.";
-            SetStatus(State.Ready, title, detail);
+            SetStatus(State.Ready, title, saveError == null ? detail : "Could not save dictation. " + saveError);
             _overlay.ShowResult(!copied ? OverlayResult.TranscriptReady
                 : result == PasteOutcome.Sent ? OverlayResult.PasteSent : OverlayResult.Copied);
             showResult = true;
@@ -431,6 +382,8 @@ public partial class MainWindow : Window
 
     private IntPtr WindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (message is 0x001A or 0x031A) // Windows settings or theme change
+            Dispatcher.InvokeAsync(ApplyGlass, DispatcherPriority.Background);
         if (message != HotkeyMessage || wParam.ToInt32() != _hotkeyId || _registeredShortcut is not { } shortcut)
             return IntPtr.Zero;
         if (!_choosingKey && shortcut.IsHeld()) BeginCapture(true);
@@ -498,9 +451,11 @@ public partial class MainWindow : Window
     private void SetActivePage(bool settings)
     {
         if (!settings) CancelShortcutChange();
+        LibraryPage.Visibility = Visibility.Collapsed;
+        LibraryNav.IsChecked = false;
         HomePage.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
         SettingsPage.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
-        PageTitle.Text = settings ? "Settings" : "Dictation";
+        PageTitle.Text = settings ? "Settings" : "Record";
         HomeNavButton.IsChecked = !settings;
         SettingsNavButton.IsChecked = settings;
     }
@@ -603,7 +558,15 @@ public partial class MainWindow : Window
     private async Task QuitAsync()
     {
         if (_closing) return;
+        if (_meeting != null || _state == State.Processing && _meetingTask is { IsCompleted:false })
+        {
+            ShowPage(false);
+            MeetingStatus.Text = "Stop recording and let the transcript finish before quitting. You can skip the summary.";
+            return;
+        }
         _closing = true;
+        _work?.Cancel();
+        _search?.Cancel();
         _captureTimer.Stop();
         _overlay.HideRecording();
         _shutdown.Cancel();
@@ -612,6 +575,7 @@ public partial class MainWindow : Window
         capture?.Dispose();
         if (_processing is not null) await _processing;
         if (_modelTask is not null) await _modelTask;
+        if (_meetingTask != null) await _meetingTask;
         _model?.Dispose();
         if (_windowSource is not null && _registeredShortcut is not null) UnregisterHotKey(_windowSource.Handle, _hotkeyId);
         _tray.Visible = false;
@@ -627,7 +591,7 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
-    private enum State { Preparing, SetupError, Ready, Recording, Processing }
+    private enum State { Meeting, Preparing, SetupError, Ready, Recording, Processing }
 
     public sealed record Dictation(string Timestamp, string Transcript);
 
@@ -639,6 +603,13 @@ public partial class MainWindow : Window
         public ShortcutModifiers TriggerModifiers { get; set; } = DictationShortcut.DefaultModifiers;
         [System.Text.Json.Serialization.JsonIgnore]
         public DictationShortcut Shortcut => new(TriggerVirtualKey, TriggerModifiers);
+        public bool TourSeen { get; set; }
+        public string? Folder { get; set; }
+        public string? Speech { get; set; }
+        public string? Summary { get; set; }
+        public string Appearance { get; set; } = "System";
+        public bool Clean { get; set; }
+        public bool Persist { get; set; }
         public bool StartAtLogin { get; set; }
     }
 

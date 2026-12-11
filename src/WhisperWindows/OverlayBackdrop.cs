@@ -47,6 +47,19 @@ internal static class OverlayBackdrop
         return false;
     }
 
+    internal static bool ApplyWindow(IntPtr handle, bool dark)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10,0,22621)) return false;
+        SetAttribute(handle,20,dark ? 1 : 0);
+        var glass = new Margins(-1,-1,-1,-1);
+        if (TransparencyAllowed() && DwmExtendFrameIntoClientArea(handle,in glass) >= 0 &&
+            SetAttribute(handle,SystemBackdrop,DesktopAcrylic)) return true;
+        SetAttribute(handle,SystemBackdrop,NoBackdrop);
+        var normal = default(Margins);
+        DwmExtendFrameIntoClientArea(handle,in normal);
+        return false;
+    }
+
     private static bool TransparencyAllowed()
     {
         if (SystemParameters.HighContrast || WinForms.SystemInformation.TerminalServerSession)
