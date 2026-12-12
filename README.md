@@ -7,8 +7,8 @@
 <p align="center">Dictate into any text field and turn meetings into searchable notes.<br>English speech recognition runs on your Windows PC.</p>
 
 <p align="center">
-  <a href="https://github.com/ramamoo3/Whisper-Windows/releases/download/0.6.0-preview.1/Whisper-Windows-Setup.exe"><strong>Download for Windows 11 x64 · Preview 1</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/ramamoo3/Whisper-Windows/releases/tag/0.6.0-preview.1">Release notes &amp; checksum</a>
+  <a href="https://github.com/ramamoo3/Whisper-Windows/releases/download/0.6.0-preview.2/Whisper-Windows-0.6.0-Preview-2-Setup.exe"><strong>Download for Windows 11 x64 · Preview 2</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/ramamoo3/Whisper-Windows/releases/tag/0.6.0-preview.2">Release notes &amp; checksum</a>
   &nbsp; · &nbsp; <a href="https://github.com/ramamoo3/Whisper-Windows/releases">All releases</a>
 </p>
 
@@ -19,18 +19,16 @@
 
 ## Get started
 
-1. [Download the installer](https://github.com/ramamoo3/Whisper-Windows/releases/download/0.6.0-preview.1/Whisper-Windows-Setup.exe) (about 155 MB). If you're updating, quit Whisper Windows from the system tray first.
-2. Run **Whisper-Windows-Setup.exe**. It installs for your Windows account, adds a Start menu shortcut and opens the app. The .NET runtime is included.
+1. [Download the installer](https://github.com/ramamoo3/Whisper-Windows/releases/download/0.6.0-preview.2/Whisper-Windows-0.6.0-Preview-2-Setup.exe) (about 154 MB). If you're updating, quit Whisper Windows from the system tray first.
+2. Run **Whisper-Windows-0.6.0-Preview-2-Setup.exe**. It installs for your Windows account, adds a Start menu shortcut and opens the app. The .NET runtime is included.
 3. Pick a speech model in the welcome tour. **Tiny English** is the smallest download at 74 MiB. **Large v3 Turbo** is the default at 547 MiB. Wait for **Ready to dictate**.
 
 > [!IMPORTANT]
-> This preview installer is unsigned. Windows may show a warning. Verify the SHA-256 checksum on the [release page](https://github.com/ramamoo3/Whisper-Windows/releases/tag/0.6.0-preview.1) before running it. For the previous stable dictation release, see [v0.5.5](https://github.com/ramamoo3/Whisper-Windows/releases/tag/v0.5.5).
+> This preview installer is unsigned. Windows may show a warning. Verify the SHA-256 checksum on the [release page](https://github.com/ramamoo3/Whisper-Windows/releases/tag/0.6.0-preview.2) before running it. For the previous stable dictation release, see [v0.5.5](https://github.com/ramamoo3/Whisper-Windows/releases/tag/v0.5.5).
 
 You'll need Windows 11 on an Intel or AMD x64 PC, a microphone with desktop app access, and an internet connection for model downloads. Once downloaded, speech recognition works offline. If the speech engine fails to load, check the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
 ## Dictate anywhere
-
-> The shortcuts below apply to the development build. The published Preview 1 uses **Ctrl + Win + F9** for dictation and the red button for meetings.
 
 Click a text field, hold <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>.</kbd> (period) and speak. Release the keys to transcribe. If Whisper Windows can't confirm where to paste, your words stay on the clipboard. Press <kbd>Ctrl</kbd> + <kbd>V</kbd> to paste them yourself.
 
