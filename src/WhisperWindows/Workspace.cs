@@ -130,8 +130,12 @@ public partial class MainWindow
                 catch (Exception) when (!timeout.IsCancellationRequested) { failed++; }
             }
             var count = Summarizer.Items.Count-1;
-            Advice.Text = $"Ollama · 127.0.0.1:11434 · {count} compatible local chat model(s). " +
-                "Embedding and cloud models are excluded." + (failed > 0 ? $" Could not check {failed}. Refresh to retry." : "");
+            Advice.Text = (count switch
+            {
+                0 => "No local chat models found. Get a model below, then refresh.",
+                1 => "One local chat model available.",
+                _ => $"{count} local chat models available."
+            }) + (failed > 0 ? $" Could not check {failed}. Refresh to retry." : "");
         }
         catch (Exception)
         {
@@ -200,7 +204,13 @@ public partial class MainWindow
         Query.Focus();
     }
 
-    private sealed record Entry(string Path,string Title,bool Meeting);
+    private sealed record Entry(string Path,string Title,bool Meeting)
+    {
+        public string Kind => Meeting ? "Meeting" : "Dictation";
+        public string DateLabel => DateTime.TryParseExact(Title[(Title.IndexOf(' ')+1)..], "yyyy-MM-dd HH-mm-ss",
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var time)
+            ? $"{time:MMM d, yyyy} · {time:t}" : Title;
+    }
 
     private void Refresh_Click(object sender,RoutedEventArgs e) => Search();
     private void Search_Changed(object sender,TextChangedEventArgs e) => Search();
@@ -224,7 +234,7 @@ public partial class MainWindow
                     token.ThrowIfCancellationRequested();
                     var name = Path.GetFileNameWithoutExtension(path);
                     var split = name.LastIndexOf(' ');
-                    if (!Guid.TryParseExact(name[(split+1)..],"N",out _)) continue;
+                    if (split <= 8 || !Guid.TryParseExact(name[(split+1)..],"N",out _)) continue;
                     var title = name[8..split];
                     if (!title.Contains(query,StringComparison.OrdinalIgnoreCase) &&
                         !File.ReadLines(path).Any(line =>
@@ -238,7 +248,12 @@ public partial class MainWindow
             },token);
             token.ThrowIfCancellationRequested();
             Files.ItemsSource = entries;
-            LibraryStatus.Text = entries.Count == 0 ? "No matching notes. Check your save folder in Settings." : $"{entries.Count} notes · newest first";
+            LibraryResults.Visibility = entries.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            LibraryEmpty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            EmptyTitle.Text = query.Length == 0 ? "Your library is empty" : "No matching notes";
+            EmptyHelp.Text = query.Length == 0 ? "Record a meeting or turn on Save dictations to the library in Settings."
+                : "Try another word or clear the search to see all notes.";
+            LibraryStatus.Text = entries.Count switch { 0 => "", 1 => "1 note", _ => $"{entries.Count} notes · newest first" };
             if (entries.Count > 0) Files.SelectedIndex = 0;
             else Preview.Clear();
         }

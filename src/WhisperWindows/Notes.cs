@@ -98,9 +98,35 @@ internal static class Notes
         return Section("attendees","Attendees")+"\n\n"+Section("summary","Summary")+"\n\n"+actions;
     }
 
+    // Only replace a draft we wrote and whose contents have not been edited.
+    // User notes and unmarked legacy drafts are preserved on regeneration.
+    private const string DraftStart = "<!-- whisper-draft ";
+    private const string DraftEnd = "\n<!-- /whisper-draft -->";
+    private static string Digest(string text) => Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+
+    internal static string WithDraft(string original,string summary)
+    {
+        int start = original.IndexOf(Divider,StringComparison.Ordinal);
+        if (start < 0) throw new InvalidDataException("This file has no meeting transcript.");
+        var notes = original[..start];
+        var left = notes.LastIndexOf(DraftStart,StringComparison.Ordinal);
+        if (left >= 0)
+        {
+            int body = notes.IndexOf(" -->\n",left,StringComparison.Ordinal);
+            int right = notes.IndexOf(DraftEnd,left,StringComparison.Ordinal);
+            if (body == left + DraftStart.Length + 64 && right >= body+5 &&
+                Digest(notes[(body+5)..right]) == notes[(left+DraftStart.Length)..body])
+                notes = notes.Remove(left,right+DraftEnd.Length-left);
+        }
+        var draft = "_AI draft · Check names and commitments against the transcript._\n\n"+summary;
+        return notes.TrimEnd('\n')+"\n\n"+DraftStart+Digest(draft)+" -->\n"+draft+DraftEnd+"\n"+original[start..];
+    }
+
     internal static async Task Summarize(string path,string model,CancellationToken token)
     {
-        var original = await File.ReadAllTextAsync(path,token);
+        var snapshot = await File.ReadAllTextAsync(path,token);
+        var original = snapshot.Replace("\r\n","\n");
         var start = original.IndexOf(Divider,StringComparison.Ordinal);
         if (start < 0) throw new InvalidDataException("This file has no meeting transcript.");
         var transcript = original[(start+Divider.Length)..].Trim();
@@ -129,8 +155,11 @@ internal static class Notes
         var temp = path + "." + Guid.NewGuid() + ".tmp";
         try
         {
-            if (original != await File.ReadAllTextAsync(path,token)) throw new IOException("Meeting edited during summary. Retry.");
-            await File.WriteAllTextAsync(temp,original.Split('\n')[0]+"\n\n_AI draft · Check names and commitments against the transcript._\n\n"+summary+"\n"+original[start..],token);
+            var updated = WithDraft(original,summary);
+            if (snapshot.Contains("\r\n")) updated = updated.Replace("\n","\r\n");
+            await File.WriteAllTextAsync(temp,updated,token);
+            if (snapshot != await File.ReadAllTextAsync(path,token)) throw new IOException("Meeting edited during summary. Retry.");
+            token.ThrowIfCancellationRequested();
             File.Move(temp,path,true);
         }
         finally { File.Delete(temp); }

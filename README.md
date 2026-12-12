@@ -30,17 +30,25 @@ You'll need Windows 11 on an Intel or AMD x64 PC, a microphone with desktop app 
 
 ## Dictate anywhere
 
-Click a text field, hold <kbd>Ctrl</kbd> + <kbd>Win</kbd> + <kbd>F9</kbd> and speak. Release the keys to transcribe. If Whisper Windows can't confirm where to paste, your words stay on the clipboard. Press <kbd>Ctrl</kbd> + <kbd>V</kbd> to paste them yourself.
+> The shortcuts below apply to the development build. The published Preview 1 uses **Ctrl + Win + F9** for dictation and the red button for meetings.
+
+Click a text field, hold <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>.</kbd> (period) and speak. Release the keys to transcribe. If Whisper Windows can't confirm where to paste, your words stay on the clipboard. Press <kbd>Ctrl</kbd> + <kbd>V</kbd> to paste them yourself.
 
 ![Voice meter and timer while recording](docs/images/dictation-meter.png) &nbsp; ![Processing animation during transcription](docs/images/dictation-progress.png)
 
 Use **Record here** to copy text without pasting. In **Settings**, you can change the shortcut, choose a microphone, save dictations and optionally remove fillers and simple spoken corrections.
 
+In **Settings → Keyboard shortcuts**, click a field and press the new combination. It saves immediately. Press Esc to cancel. A conflicting shortcut leaves the existing assignment in place.
+
+### Choose a transcription device
+
+**Settings → Speech recognition** shows which device loaded Whisper. Automatic mode prefers a dedicated Vulkan GPU, then an integrated GPU. Choose a listed GPU or CPU to override it. The change reloads Whisper while recording is idle. If only CPU is available, check your graphics drivers and restart the app. Base or Tiny can reduce CPU latency. This setting does not change how Ollama runs.
+
 ## Record a meeting
 
 1. Ask everyone for permission. For a call, leave **Include all PC audio** on and use headphones. For an in-person conversation, turn it off. PC audio includes notifications.
-2. Press the red **Record meeting** button. A movable timer appears above your windows. **Detect speakers** adds estimated speaker labels and downloads a 25 MiB model on first use.
-3. Select **Stop** on the timer or in the app. Keep Whisper Windows open while it transcribes. Open **Library** to search your notes or copy the transcript.
+2. Press <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>,</kbd> (comma) or the red **Record meeting** button. A movable timer appears above your windows. **Detect speakers** adds estimated speaker labels and downloads a 25 MiB model on first use.
+3. Press the same shortcut again or select **Stop** on the timer or in the app. Keep Whisper Windows open while it transcribes. Open **Library** to search your notes or copy the transcript.
 
 ![Floating meeting timer with a Stop button](docs/images/meeting-timer.png)
 

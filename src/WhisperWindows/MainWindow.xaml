@@ -61,6 +61,45 @@
     </Setter.Value>
    </Setter>
   </Style>
+  <Style x:Key="ShortcutField" TargetType="TextBox">
+   <Setter Property="Width" Value="184"/>
+   <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}"/>
+   <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="TextBox">
+      <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+              BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7">
+       <ScrollViewer x:Name="PART_ContentHost" Margin="6,0" VerticalAlignment="Center"
+                     HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+      </Border>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+   <Setter Property="MinHeight" Value="36"/>
+   <Setter Property="IsReadOnly" Value="True"/>
+   <Setter Property="TextAlignment" Value="Center"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="ToolTip" Value="Press your shortcut to save. Esc cancels."/>
+   <Setter Property="ContextMenu" Value="{x:Null}"/>
+   <EventSetter Event="GotKeyboardFocus" Handler="Shortcut_Focused"/>
+   <EventSetter Event="LostKeyboardFocus" Handler="Shortcut_Blur"/>
+   <EventSetter Event="PreviewMouseLeftButtonDown" Handler="Shortcut_Click"/>
+   <Style.Triggers>
+    <Trigger Property="IsMouseOver" Value="True">
+     <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+    </Trigger>
+    <Trigger Property="IsKeyboardFocused" Value="True">
+     <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+     <Setter Property="BorderThickness" Value="2"/>
+    </Trigger>
+   </Style.Triggers>
+  </Style>
   <Style x:Key="SettingRow" TargetType="Border" BasedOn="{StaticResource Card}">
    <Setter Property="Padding" Value="16,12"/>
    <Setter Property="MinHeight" Value="65"/>
@@ -109,6 +148,7 @@
         <DockPanel>
          <Button x:Name="FloatButton" Content="Show recorder" DockPanel.Dock="Right" Click="Float_Click" Visibility="Collapsed" ToolTip="Bring the recording indicator back to this screen. Use Win+Tab to move it to another desktop."/>
          <TextBlock Text="Meeting" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center"/>
+         <TextBlock x:Name="MeetingHint" Style="{StaticResource Secondary}" Margin="14,2,8,0" VerticalAlignment="Center" ToolTip="Press once to start a meeting and again to stop."/>
         </DockPanel>
         <Grid Margin="4,4,4,0" MaxWidth="540">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="118"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -130,7 +170,7 @@
         <CheckBox x:Name="Detect" Content="Detect speakers" IsChecked="True"/>
         <Button Content="?" Padding="6,1" Margin="5,0" Click="Help_Click" AutomationProperties.Name="About speaker detection" ToolTip="Downloads a 25 MiB voice model once. Speaker numbers are estimates per source. Short or overlapping turns can be mislabeled."/>
        </WrapPanel>
-          <Button x:Name="SummaryLink" Click="SettingsNav_Click" Padding="10,4" Margin="12,0,0,0" VerticalAlignment="Center" Content="Set up summaries" ToolTip="Choose a local Ollama model in Settings. Without one, only the transcript is saved."/>
+          <Button x:Name="SummaryLink" Click="SummaryLink_Click" Padding="10,4" Margin="12,0,0,0" VerticalAlignment="Center" Content="Set up summaries" ToolTip="Choose a local Ollama model in Settings. Without one, only the transcript is saved."/>
          </WrapPanel>
         </Border>
         <Button x:Name="CancelWork" Content="Cancel" Visibility="Collapsed" Click="Cancel_Click" HorizontalAlignment="Center" Margin="0,6,0,0"/>
@@ -155,14 +195,14 @@
         </Button>
         <Border Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
          BorderThickness="1" CornerRadius="4" Padding="9,5" VerticalAlignment="Center" Margin="0,0,0,4">
-         <TextBlock x:Name="HotkeyHint" Text="Ctrl + Win + F9" FontSize="13"/>
+         <TextBlock x:Name="HotkeyHint" Text="Win + Ctrl + ." FontSize="13"/>
         </Border>
        </WrapPanel>
        <TextBlock x:Name="RecordButtonDetail" Style="{StaticResource Secondary}" Margin="0,4,0,0"/>
       </StackPanel>
      </Border>
      <DockPanel Margin="0,17,0,10">
-      <Button x:Name="ClearHistoryButton" DockPanel.Dock="Right" Content="Clear session" Click="ClearHistory_Click" IsEnabled="False"/>
+      <Button x:Name="ClearHistoryButton" Visibility="Collapsed" DockPanel.Dock="Right" Content="Clear session" Click="ClearHistory_Click" IsEnabled="False"/>
       <TextBlock Text="Recent dictations" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
      </DockPanel>
      <TextBlock x:Name="HistoryEmptyText" Text="Dictations from this session will appear here." Style="{StaticResource Secondary}" Margin="0,4,0,0"/>
@@ -194,27 +234,92 @@
      <TextBox x:Name="Query" TextChanged="Search_Changed" AutomationProperties.Name="Search titles and text" ToolTip="Search meeting notes and saved dictations"/>
     </DockPanel>
     <TextBlock Grid.Row="1" x:Name="LibraryStatus" Style="{StaticResource Secondary}" Margin="0,0,0,8"/>
-    <Grid Grid.Row="2">
+    <Grid x:Name="LibraryResults" Visibility="Collapsed" Grid.Row="2">
      <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
-     <ListBox x:Name="Files" DisplayMemberPath="Title" SelectionChanged="File_Selected" AutomationProperties.Name="Saved notes" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+     <ListBox x:Name="Files" SelectionChanged="File_Selected" AutomationProperties.Name="Saved notes" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemTemplate>
+       <DataTemplate>
+        <StackPanel Margin="2,5">
+         <TextBlock Text="{Binding Kind}" FontWeight="SemiBold"/>
+         <TextBlock Text="{Binding DateLabel}" Style="{StaticResource Secondary}"/>
+        </StackPanel>
+       </DataTemplate>
+      </ListBox.ItemTemplate>
+     </ListBox>
      <TextBox x:Name="Preview" Grid.Column="1" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="12" Margin="8,0,0,0" AutomationProperties.Name="Note contents"/>
     </Grid>
+    <StackPanel x:Name="LibraryEmpty" Grid.Row="2" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center">
+     <TextBlock Text="&#xE8F1;" Style="{StaticResource Icon}" FontSize="32" HorizontalAlignment="Center"/>
+     <TextBlock x:Name="EmptyTitle" FontSize="19" FontWeight="SemiBold" TextAlignment="Center" Margin="0,14,0,6"/>
+     <TextBlock x:Name="EmptyHelp" Style="{StaticResource Secondary}" TextAlignment="Center" MaxWidth="360"/>
+    </StackPanel>
     <WrapPanel Grid.Row="3" Margin="0,10,0,0">
-     <Button ToolTipService.ShowOnDisabled="True" x:Name="RetrySummary" Content="Summarize meeting" Click="Retry_Click" IsEnabled="False"/>
-     <Button Content="Open notes folder" Click="OpenNotes_Click" Margin="8,0"/>
+     <Button ToolTipService.ShowOnDisabled="True" x:Name="RetrySummary" Visibility="Collapsed" Margin="0,0,8,0" Content="Summarize meeting" Click="Retry_Click" IsEnabled="False"/>
+     <Button Content="Open notes folder" Click="OpenNotes_Click"/>
     </WrapPanel>
    </Grid>
    <ScrollViewer x:Name="SettingsPage" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,18">
     <StackPanel>
+     <TextBlock Text="Input" Style="{StaticResource Section}" Margin="0,0,0,8"/>
      <Border Style="{StaticResource SettingRow}">
       <DockPanel>
-       <Button DockPanel.Dock="Right" x:Name="ReplayTour" Click="Replay_Click" Content="Take the tour" VerticalAlignment="Center"/>
-       <StackPanel VerticalAlignment="Center"><TextBlock Text="Getting started" FontWeight="SemiBold"/>
-        <TextBlock Style="{StaticResource Secondary}" Text="Review dictation, meetings and local models."/>
-       </StackPanel>
+       <TextBlock DockPanel.Dock="Left" Text="&#xE720;" Style="{StaticResource Icon}" Width="33"/>
+       <Button DockPanel.Dock="Right" Content="&#xE72C;" FontFamily="{DynamicResource SymbolThemeFontFamily}" MinWidth="34"
+        Click="RefreshMicrophones_Click" Margin="6,0,0,0" VerticalAlignment="Center"
+        AutomationProperties.Name="Refresh microphones" ToolTip="Refresh microphones"/>
+       <ComboBox x:Name="MicrophoneSelector" DockPanel.Dock="Right" MaxWidth="219" MinWidth="136" Margin="8,0,0,0"
+        VerticalAlignment="Center" AutomationProperties.Name="Microphone" SelectionChanged="MicrophoneSelector_SelectionChanged"/>
+       <TextBlock Text="Microphone" VerticalAlignment="Center" TextWrapping="Wrap"/>
       </DockPanel>
      </Border>
-     <TextBlock Text="Notes &amp; dictation" Style="{StaticResource Section}" Margin="0,0,0,8"/>
+     <TextBlock Text="Keyboard shortcuts" Style="{StaticResource Section}"/>
+     <Border Style="{StaticResource SettingRow}">
+      <StackPanel>
+       <DockPanel>
+        <TextBox x:Name="DictationKeys" DockPanel.Dock="Right" Style="{StaticResource ShortcutField}"
+         AutomationProperties.Name="Record dictation shortcut"/>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+         <TextBlock Text="Quick dictation" FontWeight="SemiBold"/>
+         <TextBlock Text="Hold to speak, release to transcribe" Style="{StaticResource Secondary}"/>
+        </StackPanel>
+       </DockPanel>
+       <Border Height="1" Margin="0,13" Background="{DynamicResource CardStrokeColorDefaultBrush}"/>
+       <DockPanel>
+        <TextBox x:Name="MeetingKeys" DockPanel.Dock="Right" Style="{StaticResource ShortcutField}"
+         AutomationProperties.Name="Record meeting shortcut"/>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+         <TextBlock Text="Meeting" FontWeight="SemiBold"/>
+         <TextBlock Text="Press once to start and again to stop" Style="{StaticResource Secondary}"/>
+        </StackPanel>
+       </DockPanel>
+       <TextBlock x:Name="ShortcutHelp" Style="{StaticResource Secondary}" Margin="0,14,0,0" AutomationProperties.LiveSetting="Polite"
+          Text="Click a shortcut and press the new keys. Changes save automatically."/>
+       <TextBlock x:Name="ShortcutWarning" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,6,0,0"
+          Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Assertive"/>
+      </StackPanel>
+     </Border>
+     <TextBlock Text="Speech recognition" Style="{StaticResource Section}"/>
+     <Border Style="{StaticResource SettingRow}">
+      <StackPanel>
+       <TextBlock Text="Transcription device" FontWeight="SemiBold"/>
+       <ComboBox x:Name="DevicePicker" IsEnabled="False" SelectionChanged="Device_Changed" Margin="0,8,0,4"
+          HorizontalAlignment="Stretch" AutomationProperties.Name="Transcription device"/>
+       <TextBlock x:Name="DeviceStatus" Text="Checking graphics devices…" Style="{StaticResource Secondary}" AutomationProperties.LiveSetting="Polite"/>
+       <TextBlock Text="Applies to dictation and meetings. Ollama handles summaries separately." Style="{StaticResource Secondary}" Margin="0,3,0,0"/>
+      </StackPanel>
+     </Border>
+     <Border Style="{StaticResource SettingRow}">
+      <StackPanel>
+       <WrapPanel>
+        <ComboBox x:Name="SpeechPicker" SelectionChanged="SpeechChoice_Changed" DisplayMemberPath="Label" MinWidth="205" AutomationProperties.Name="Whisper model"/>
+        <Button x:Name="SwitchModel" Content="Download &amp; use" Click="Switch_Click" Margin="6,0" IsEnabled="False"/>
+        <Button Content="Open folder" Click="OpenModelFolder_Click"/>
+       </WrapPanel>
+       <TextBlock x:Name="ModelDetail" Style="{StaticResource Secondary}" Margin="0,6"/>
+       <TextBlock Text="Switching removes previously downloaded Whisper models after setup succeeds." Style="{StaticResource Secondary}"/>
+      </StackPanel>
+     </Border>
+     <TextBlock Text="Notes &amp; summaries" Style="{StaticResource Section}"/>
      <Border Style="{StaticResource SettingRow}">
       <StackPanel>
        <DockPanel><Button Content="Browse…" DockPanel.Dock="Right" Click="Browse_Click" x:Name="BrowseButton"/>
@@ -225,7 +330,7 @@
         <Button Content="?" Click="Help_Click" Margin="6,0" Padding="6,1" AutomationProperties.Name="About cleanup" ToolTip="Removes um and uh, and short corrections like ‘Tuesday, I mean Wednesday’. Review before sending. Meeting transcripts stay verbatim."/></WrapPanel>
       </StackPanel>
      </Border>
-     <Border Style="{StaticResource SettingRow}">
+     <Border x:Name="SummaryCard" Style="{StaticResource SettingRow}">
       <StackPanel>
        <DockPanel><Button Content="Refresh" DockPanel.Dock="Right" Click="Models_Click"/>
         <TextBlock Text="Meeting summaries · local Ollama" VerticalAlignment="Center" TextWrapping="Wrap"/></DockPanel>
@@ -243,33 +348,11 @@
        </Expander>
       </StackPanel>
      </Border>
+     <TextBlock Text="General" Style="{StaticResource Section}"/>
      <Border Style="{StaticResource SettingRow}">
       <DockPanel><ComboBox DockPanel.Dock="Right" x:Name="Theme" SelectionChanged="Theme_Changed" AutomationProperties.Name="Appearance"/>
        <TextBlock Text="Appearance" VerticalAlignment="Center"/></DockPanel>
      </Border>
-     <TextBlock Text="Input" Style="{StaticResource Section}" Margin="0,0,0,8"/>
-     <Border Style="{StaticResource SettingRow}">
-      <DockPanel>
-       <TextBlock DockPanel.Dock="Left" Text="&#xE720;" Style="{StaticResource Icon}" Width="33"/>
-       <Button DockPanel.Dock="Right" Content="&#xE72C;" FontFamily="{DynamicResource SymbolThemeFontFamily}" MinWidth="34"
-        Click="RefreshMicrophones_Click" Margin="6,0,0,0" VerticalAlignment="Center"
-        AutomationProperties.Name="Refresh microphones" ToolTip="Refresh microphones"/>
-       <ComboBox x:Name="MicrophoneSelector" DockPanel.Dock="Right" MaxWidth="219" MinWidth="136" Margin="8,0,0,0"
-        VerticalAlignment="Center" AutomationProperties.Name="Microphone" SelectionChanged="MicrophoneSelector_SelectionChanged"/>
-       <TextBlock Text="Microphone" VerticalAlignment="Center" TextWrapping="Wrap"/>
-      </DockPanel>
-     </Border>
-     <Border Style="{StaticResource SettingRow}">
-      <DockPanel>
-       <TextBlock DockPanel.Dock="Left" Text="&#xE765;" Style="{StaticResource Icon}" Width="33"/>
-       <Button x:Name="ChangeShortcutButton" DockPanel.Dock="Right" Content="Change shortcut" Click="ChangeHotkey_Click"
-        Margin="8,0,0,0" VerticalAlignment="Center"/>
-       <StackPanel VerticalAlignment="Center"><TextBlock Text="Push to talk"/>
-        <TextBlock x:Name="SettingsHotkeyHint" Style="{StaticResource Secondary}" Margin="0,3,0,0" AutomationProperties.LiveSetting="Polite"/>
-       </StackPanel>
-      </DockPanel>
-     </Border>
-     <TextBlock Text="Windows" Style="{StaticResource Section}"/>
      <Border Style="{StaticResource SettingRow}">
       <DockPanel>
        <TextBlock DockPanel.Dock="Left" Text="&#xE7F4;" Style="{StaticResource Icon}" Width="33"/>
@@ -279,17 +362,13 @@
       </DockPanel>
      </Border>
      <TextBlock x:Name="SettingsMessage" Style="{StaticResource Secondary}" Margin="0,3,0,0" AutomationProperties.LiveSetting="Polite"/>
-     <TextBlock Text="Speech model" Style="{StaticResource Section}"/>
      <Border Style="{StaticResource SettingRow}">
-      <StackPanel>
-       <WrapPanel>
-        <ComboBox x:Name="SpeechPicker" DisplayMemberPath="Label" MinWidth="205" AutomationProperties.Name="Whisper model"/>
-        <Button x:Name="SwitchModel" Content="Download &amp; use" Click="Switch_Click" Margin="6,0" IsEnabled="False"/>
-        <Button Content="Open folder" Click="OpenModelFolder_Click"/>
-       </WrapPanel>
-       <TextBlock x:Name="ModelDetail" Style="{StaticResource Secondary}" Margin="0,6"/>
-       <TextBlock Text="Switching removes previously downloaded Whisper models after setup succeeds." Style="{StaticResource Secondary}"/>
-      </StackPanel>
+      <DockPanel>
+       <Button DockPanel.Dock="Right" x:Name="ReplayTour" Click="Replay_Click" Content="Take the tour" VerticalAlignment="Center"/>
+       <StackPanel VerticalAlignment="Center"><TextBlock Text="Getting started" FontWeight="SemiBold"/>
+        <TextBlock Style="{StaticResource Secondary}" Text="Review dictation, meetings and local models."/>
+       </StackPanel>
+      </DockPanel>
      </Border>
     </StackPanel>
    </ScrollViewer>

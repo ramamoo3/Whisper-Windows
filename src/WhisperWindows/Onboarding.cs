@@ -46,7 +46,7 @@ public partial class MainWindow
         TourNext.Content = step < 3 ? "Next" : FirstSetup ? "Download & start" : "Done";
         (TourIcon.Text,TourTitle.Text,TourBody.Text,TourTip.Text,TourDetail.Text) = step switch
         {
-            0 => ("\uE943","Your voice, processed on this PC",
+            0 => ("\uE720","Your voice, processed on this PC",
                 "Dictate into a text field or record a meeting. Whisper transcribes English locally. Recording starts only when you ask.",
                 FirstSetup ? "Choose your speech model" : "Your speech model",
                 FirstSetup ? "Large v3 Turbo is the default. For a smaller download, choose Base or Tiny. Once downloaded, speech recognition works offline."
@@ -57,7 +57,7 @@ public partial class MainWindow
                 "Use Record here to copy without pasting. In Settings you can change your microphone, remove fillers or save dictations to the Library."),
             2 => ("\uE720","Record a meeting",
                 "Ask everyone first. Press the red circle to start. A movable timer appears above other windows. Press the square to finish and transcribe.",
-                "Choose what you capture",
+                _registeredMeeting == null ? "Meeting shortcut unavailable. Choose another in Settings." : $"Press {_settings.MeetingShortcut.Display()} to start or stop",
                 "PC audio includes all sounds and notifications. Headphones reduce echo. Speaker labels are estimates and need a one-time 25 MiB download. Use Win+Tab to move the floating window."),
             _ => ("\uE8F1","Find your notes and add summaries",
                 "Open Library to search saved transcripts. Settings lets you choose the folder, appearance and summary model. Closing the window keeps the app in the tray.",

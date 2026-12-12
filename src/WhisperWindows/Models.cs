@@ -2,7 +2,6 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Net.Http;
 using Whisper.net;
-using Whisper.net.LibraryLoader;
 
 namespace WhisperWindows;
 
@@ -67,9 +66,21 @@ public partial class MainWindow
 {
     private string Models => Path.Combine(_data,"Models");
 
-    private async Task LoadModelAsync(ModelFile? selected = null)
+    private string _backendLabel = "Dictation";
+    private bool _settingDevice;
+    private bool _initialLoad = true;
+
+    private void Device_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (_settingDevice || _closing || _state is not (State.Ready or State.SetupError) ||
+            DevicePicker.SelectedItem is not SpeechDevice choice || choice.Id == _settings.Device) return;
+        _modelTask = LoadModelAsync(preference:choice.Id);
+    }
+
+    private async Task LoadModelAsync(ModelFile? selected = null, string? preference = null)
     {
         var token = _shutdown.Token;
+        preference ??= _settings.Device ?? SpeechDevice.Auto.Id;
         var previous = ModelFile.Speech.FirstOrDefault(m => m.Name == _settings.Speech) ?? ModelFile.Speech[0];
         selected ??= previous;
         SetStatus(State.Preparing,"Checking speech model",selected.Label);
@@ -78,24 +89,38 @@ public partial class MainWindow
         try
         {
             var path = await selected.Ensure(Models,progress,token);
-            RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu];
+            DeviceStatus.Text = "Loading speech engine…";
             ModelDetail.Text = "Loading " + selected.Label;
-            await Task.Run(() =>
+            var devices = await Task.Run(SpeechDevice.Discover,token);
+            _settingDevice = true;
+            try
+            {
+                DevicePicker.ItemsSource = devices;
+                DevicePicker.SelectedItem = devices.FirstOrDefault(d => d.Id == preference) ?? SpeechDevice.Auto;
+            }
+            finally { _settingDevice = false; }
+            var result = await Task.Run(() =>
             {
                 _model?.Dispose();
                 _model = null;
-                try { _model = WhisperFactory.FromPath(path); }
-                catch
+                try { return SpeechDevice.Load(path,devices,preference,token); }
+                catch (Exception) when (!token.IsCancellationRequested && previous != selected &&
+                    File.Exists(Path.Combine(Models,previous.Name)))
                 {
-                    if (previous != selected && File.Exists(Path.Combine(Models,previous.Name)))
-                        _model = WhisperFactory.FromPath(Path.Combine(Models,previous.Name));
+                    _model = SpeechDevice.Load(Path.Combine(Models,previous.Name),devices,_settings.Device ?? SpeechDevice.Auto.Id,token).Model;
                     throw;
                 }
             },token);
+            _model = result.Model;
+            _settings.Device = preference;
             _settings.Speech = selected.Name;
             SpeechPicker.SelectedItem = selected;
-            ModelDetail.Text = $"{selected.Label} · {RuntimeOptions.LoadedLibrary}";
-            if (SaveSettings())
+            _backendLabel = result.Active.Index >= 0 ? "Dictation · GPU" : "Dictation · CPU";
+            DeviceStatus.Text = result.Active.Index >= 0
+                ? $"{result.Warning}Active GPU · {result.Active.Name} ({result.Active.Backend})"
+                : result.Warning.Length > 0 ? result.Warning : "Active device · CPU";
+            ModelDetail.Text = $"{selected.Label} · {result.Active.Backend}";
+            if (SaveSettings() && (selected != previous || _initialLoad))
             {
                 // Stay in Preparing until pruning completes so a second switch cannot race deletion.
                 foreach (var other in ModelFile.Speech.Where(m => m != selected))
@@ -104,12 +129,18 @@ public partial class MainWindow
                     if (await other.Valid(old,token)) File.Delete(old);
                 }
             }
-            SetStatus(State.Ready,"Ready to dictate","Hold your shortcut in a text field, then release to transcribe.");
+            _initialLoad = false;
+            SetStatus(State.Ready,"Ready to dictate",result.Warning.Length > 0
+                ? DeviceStatus.Text : "Hold your shortcut in a text field, then release to transcribe.");
         }
         catch (OperationCanceledException) when (_closing) { }
         catch (Exception ex)
         {
             ModelDetail.Text = ex.Message;
+            DeviceStatus.Text = "Could not apply the requested speech settings.";
+            _settingDevice = true;
+            try { DevicePicker.SelectedItem = DevicePicker.Items.OfType<SpeechDevice>().FirstOrDefault(d=>d.Id==_settings.Device) ?? SpeechDevice.Auto; }
+            finally { _settingDevice = false; }
             SpeechPicker.SelectedItem = ModelFile.Speech.FirstOrDefault(m => m.Name == _settings.Speech) ?? previous;
             SetStatus(_model == null ? State.SetupError : State.Ready,"Check speech model settings",ex.Message);
         }

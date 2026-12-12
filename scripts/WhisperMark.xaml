@@ -1,0 +1,35 @@
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Stretch="Uniform">
+ <Grid Width="256" Height="256">
+  <Border Margin="6" CornerRadius="58">
+   <Border.Background>
+    <LinearGradientBrush StartPoint=".05,.05" EndPoint=".92,1">
+     <GradientStop Color="#239AF0" Offset="0"/>
+     <GradientStop Color="#405DE6" Offset=".38"/>
+     <GradientStop Color="#5840CB" Offset=".67"/>
+     <GradientStop Color="#942CCC" Offset="1"/>
+    </LinearGradientBrush>
+   </Border.Background>
+  </Border>
+  <Path Data="M6,126 V64 Q6,6 64,6 H192 Q250,6 250,64 V78 C163,13 114,149 6,126 Z">
+   <Path.Fill>
+    <LinearGradientBrush StartPoint=".12,0" EndPoint=".64,1">
+     <GradientStop Color="#905DFFF5" Offset="0"/>
+     <GradientStop Color="#08A4EAFF" Offset="1"/>
+    </LinearGradientBrush>
+   </Path.Fill>
+  </Path>
+  <Path Data="M6,193 C88,235 148,135 250,161 L250,192 Q250,250 192,250 H64 Q6,250 6,193 Z">
+   <Path.Fill>
+    <LinearGradientBrush StartPoint="0,.4" EndPoint="1,.6">
+     <GradientStop Color="#09153177" Offset="0"/>
+     <GradientStop Color="#536D2CCC" Offset=".45"/>
+     <GradientStop Color="#9DFF76C8" Offset="1"/>
+    </LinearGradientBrush>
+   </Path.Fill>
+  </Path>
+  <Border Margin="6" CornerRadius="58" BorderThickness="1.8" BorderBrush="#47FFFFFF"/>
+  <!-- The original single-stroke W, traced in its source coordinate system. -->
+  <Path Fill="#FFFFFFFF"><Path.Data><PathGeometry Transform="0.222,0,0,0.25,-9,-26" Figures="M202,699 C199,672 224,637 310,544 C333,518 352,510 374,512 C408,513 414,539 385,569 C352,607 320,639 321,660 C322,681 342,689 363,689 L445,689 C501,689 519,657 578,587 C605,557 627,546 658,547 C701,548 713,575 702,615 C690,667 709,690 755,689 C799,689 813,671 836,639 C919,528 949,485 994,486 C1039,486 1044,510 1018,542 C925,663 878,745 784,745 L717,745 C668,745 643,717 631,684 C619,649 592,651 567,677 C512,732 486,742 445,742 L259,742 C225,742 203,726 202,699 Z"/></Path.Data>
+  </Path>
+ </Grid>
+</Viewbox>

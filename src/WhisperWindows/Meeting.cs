@@ -36,11 +36,22 @@ internal sealed class Meeting : IDisposable
         clock.Stop();
     }
 
-    public async Task Transcribe(WhisperFactory model, string? voicePath, string path,
+    private static SpeakerEmbeddingExtractor? OpenSpeakers(string? path)
+    {
+        if (path == null || !File.Exists(path)) return null;
+        try
+        {
+            return new SpeakerEmbeddingExtractor(
+                new SpeakerEmbeddingExtractorConfig { Model = path, NumThreads = 2, Provider = "cpu" });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
+    }
+
+    public async Task<bool> Transcribe(WhisperFactory model, string? voicePath, string path,
         IProgress<string> progress, CancellationToken token)
     {
-        using var voices = voicePath == null ? null : new SpeakerEmbeddingExtractor(
-            new SpeakerEmbeddingExtractorConfig { Model = voicePath, NumThreads = 2, Provider = "cpu" });
+        using var voices = OpenSpeakers(voicePath);
+        bool labelsUnavailable = voicePath != null && voices == null;
         using var processor = model.CreateBuilder().WithLanguage("en").Build();
         await using var output = new StreamWriter(path,append:true);
         var sources = tracks.Select(t => t.Read()).ToArray();
@@ -56,13 +67,23 @@ internal sealed class Meeting : IDisposable
                 if (count == 0) continue;
                 any = true;
                 if (count < 1600 || !buffer.AsSpan(0,count).ContainsAnyExceptInRange(-.002f,.002f)) continue;
-                var samples = buffer[..count];
+                // The processor finishes enumerating before the next read reuses the buffer.
+                var samples = count == buffer.Length ? buffer : buffer[..count];
                 await foreach (var segment in processor.ProcessAsync(samples,token))
                 {
                     var text = segment.Text.Trim();
                     if (text.Length == 0) continue;
                     var time = TimeSpan.FromSeconds(28L * block) + segment.Start;
-                    var speaker = tracks[i].Identify(voices,samples,segment.Start,segment.End);
+                    var speaker = tracks[i].Label;
+                    if (voices != null && !labelsUnavailable)
+                    {
+                        try { speaker = tracks[i].Identify(voices,samples,segment.Start,segment.End); }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        {
+                            // A speaker model failure must not discard the remaining conversation.
+                            labelsUnavailable = true;
+                        }
+                    }
                     rows.Add((time,$"[{time:hh\\:mm\\:ss}] {speaker}: {text}"));
                 }
             }
@@ -71,12 +92,20 @@ internal sealed class Meeting : IDisposable
             await output.FlushAsync(token);
             progress.Report($"Transcribing · {Math.Min(100, (block+1)*2800 / Math.Max(1,Elapsed.TotalSeconds)):0}%");
         }
+        return labelsUnavailable;
     }
 
     public void Dispose()
     {
-        foreach (var track in tracks) track.Dispose();
+        // Always close both temporary files, even if one device fails to release.
+        Exception? firstError = null;
+        foreach (var track in tracks)
+        {
+            try { track.Dispose(); }
+            catch (Exception ex) { firstError ??= ex; }
+        }
         tracks.Clear();
+        if (firstError != null) throw new IOException("Error closing meeting audio.",firstError);
     }
 
     // Each endpoint writes to its own temporary file. Loopback can omit silent
@@ -85,6 +114,7 @@ internal sealed class Meeting : IDisposable
     {
         private readonly IWaveIn input;
         private readonly string label;
+        public string Label => label;
         private readonly Stopwatch clock;
         private readonly FileStream file;
         private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -106,7 +136,7 @@ internal sealed class Meeting : IDisposable
                 input.DataAvailable += Write;
                 input.RecordingStopped += End;
             }
-            catch { input.Dispose(); throw; }
+            catch { file?.Dispose(); input.Dispose(); throw; }
         }
         public void Start() => input.StartRecording();
 

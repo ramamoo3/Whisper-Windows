@@ -17,11 +17,18 @@ public partial class MainWindow
     private string? _path;
     private string? _summaryModel;
 
+    private void SpeechChoice_Changed(object sender, SelectionChangedEventArgs e) => UpdateControls();
+
     private void UpdateControls()
     {
         bool idle = !_closing && _work == null && _state is State.Ready or State.SetupError;
+        DictationKeys.IsEnabled = MeetingKeys.IsEnabled = idle;
         ReplayTour.IsEnabled = idle;
-        SwitchModel.IsEnabled = idle;
+        SpeechPicker.IsEnabled = idle;
+        bool current = _state != State.SetupError && SpeechPicker.SelectedItem is ModelFile choice && choice.Name == _settings.Speech;
+        SwitchModel.Content = current ? "In use" : "Download & use";
+        SwitchModel.IsEnabled = idle && !current && SpeechPicker.SelectedItem != null;
+        DevicePicker.IsEnabled = idle && DevicePicker.Items.Count > 0;
         BrowseButton.IsEnabled = idle;
         MeetingToggle.IsEnabled = !_closing && (_state == State.Meeting || idle && _state == State.Ready);
         MeetingToggle.Tag = _state == State.Meeting ? "stop" : "record";
@@ -37,8 +44,9 @@ public partial class MainWindow
         SummaryLink.Content = Summarizer.SelectedItem is Notes.Choice ? "Summary on" : "Set up summaries";
         MeetingOptions.IsEnabled = idle;
         FloatButton.Visibility = _state == State.Meeting ? Visibility.Visible : Visibility.Collapsed;
+        RetrySummary.Visibility = Files.SelectedItem is Entry { Meeting: true } ? Visibility.Visible : Visibility.Collapsed;
         RetrySummary.IsEnabled = idle && Files.SelectedItem is Entry {Meeting:true} && Summarizer.SelectedItem is Notes.Choice;
-        RetrySummary.ToolTip = "Choose a local summarizer in Settings. This replaces the generated summary and keeps the transcript.";
+        RetrySummary.ToolTip = "Choose a local summarizer in Settings. Edited drafts and your transcript are kept.";
     }
 
     private void Float_Click(object sender,RoutedEventArgs e)
@@ -64,9 +72,12 @@ public partial class MainWindow
         if (_meeting.Error != null) _meetingTask = FinishMeeting();
     }
 
-    private void Meeting_Click(object sender,RoutedEventArgs e)
+    private void Meeting_Click(object sender,RoutedEventArgs e) => ToggleMeeting();
+
+    private void ToggleMeeting()
     {
-        if (_state == State.Meeting) _meetingTask = FinishMeeting();
+        if (_state == State.Meeting) StopMeeting();
+        else if (_state == State.Preparing && _work != null) _work.Cancel();
         else if (_state == State.Ready) _meetingTask = StartMeeting();
     }
 
@@ -79,6 +90,7 @@ public partial class MainWindow
         SetStatus(State.Preparing,"Preparing meeting","Recording starts when the timer appears.");
         CancelWork.Visibility = Visibility.Visible;
         MeetingStatus.Text = "Checking audio settings…";
+        if (Detect.IsChecked == true && !File.Exists(Path.Combine(Models,ModelFile.Voices.Name))) ShowPage(false);
         try
         {
             _voice = Detect.IsChecked == true
@@ -109,10 +121,11 @@ public partial class MainWindow
         {
             _floating?.Finish();
             _floating = null;
-            _meeting?.Dispose();
+            try { _meeting?.Dispose(); } catch (IOException) { /* Preserve the startup error. */ }
             _meeting = null;
             MeetingStatus.Text = ex is OperationCanceledException ? "Setup cancelled." : ex.Message + " Try turning off speaker detection or PC audio.";
             SetStatus(State.Ready,"Ready to dictate","Meeting recording did not start.");
+            if (!_closing && ex is not OperationCanceledException) ShowPage(false);
         }
         finally
         {
@@ -145,7 +158,8 @@ public partial class MainWindow
                 if (session.Error != null) message = "Audio interrupted: " + session.Error + " ";
                 await File.WriteAllTextAsync(path,$"# Meeting · {DateTime.Now:g}\n{message}"+Notes.Divider+"\n");
                 var progress = new Progress<string>(s => MeetingStatus.Text = s);
-                await Task.Run(() => session.Transcribe(_model!,_voice,path,progress,pending.Token));
+                if (await Task.Run(() => session.Transcribe(_model!,_voice,path,progress,pending.Token)))
+                    message += "Speaker detection interrupted. Remaining text uses Mic or PC labels. ";
                 saved = true;
             }
             if (_summaryModel != null)

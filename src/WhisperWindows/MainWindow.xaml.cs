@@ -15,6 +15,7 @@ using System.Windows.Threading;
 using NAudio.Utils;
 using NAudio.Wave;
 using Whisper.net;
+using TextBox = System.Windows.Controls.TextBox;
 using Button = System.Windows.Controls.Button;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using WinForms = System.Windows.Forms;
@@ -41,7 +42,12 @@ public partial class MainWindow : Window
     private HwndSource? _windowSource;
     private DictationShortcut? _registeredShortcut;
     private int _hotkeyId = 1;
-    private bool _choosingKey;
+    private DictationShortcut? _registeredMeeting;
+    private int _meetingHotkeyId = 3;
+    private TextBox? _listening;
+    private readonly DispatcherTimer _shortcutTimer = new() { Interval = TimeSpan.FromMilliseconds(25) };
+    private int _lastShortcutKey;
+    private static readonly int[] TriggerKeys = Enumerable.Range(1,254).Where(DictationShortcut.IsTriggerKey).ToArray();
     private bool _updatingSettings;
     private bool _held;
     private bool _closing;
@@ -68,7 +74,8 @@ public partial class MainWindow : Window
         _settings = LoadSettings();
         InitNotes();
         HistoryList.ItemsSource = _history;
-        VersionText.Text = "Version " + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
+        VersionText.Text = "Version " + Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0].Replace("-preview.", " Preview ");
+        _shortcutTimer.Tick += CheckReservedShortcut;
         _captureTimer.Tick += (_, _) => UpdateCapture();
         RefreshMicrophones();
         StartupCheckbox.IsChecked = _settings.StartAtLogin;
@@ -98,7 +105,8 @@ public partial class MainWindow : Window
             _windowSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             _windowSource?.AddHook(WindowProc);
             ApplyGlass();
-            TryRegisterShortcut(_settings.Shortcut);
+            TryRegisterShortcut(_settings.Shortcut, false);
+            TryRegisterShortcut(_settings.MeetingShortcut, true);
             UpdateShortcutLabel();
         };
         Loaded += FirstLoad;
@@ -119,16 +127,12 @@ public partial class MainWindow : Window
             var settings = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(Path.Combine(_data, "settings.json")));
             if (settings is not null)
             {
-                if (!settings.Shortcut.IsValid)
-                {
-                    settings.TriggerVirtualKey = DictationShortcut.DefaultKey;
-                    settings.TriggerModifiers = DictationShortcut.DefaultModifiers;
-                }
+                settings.UpgradeShortcuts();
                 return settings;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
-        return new UserSettings();
+        return new UserSettings { MeetingVirtualKey = DictationShortcut.MeetingKey };
     }
 
     private bool SaveSettings()
@@ -183,7 +187,7 @@ public partial class MainWindow : Window
         StateBadge.Text = state switch
         {
             State.Meeting => "Meeting · recording", State.Preparing => "Setting up", State.SetupError => "Setup needed", State.Recording => "Recording",
-            State.Processing => "Processing", _ => "Dictation"
+            State.Processing => "Processing", _ => _backendLabel
         };
         StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,
             state is State.Recording or State.Meeting ? "SystemFillColorCriticalBrush" : "AccentFillColorDefaultBrush");
@@ -367,86 +371,183 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool TryRegisterShortcut(DictationShortcut shortcut)
+    private bool TryRegisterShortcut(DictationShortcut shortcut, bool meeting)
     {
         if (_windowSource is null || !shortcut.IsValid) return false;
-        if (_registeredShortcut == shortcut) return true;
-        var nextId = _hotkeyId == 1 ? 2 : 1;
+        ref var registered = ref (meeting ? ref _registeredMeeting : ref _registeredShortcut);
+        ref var id = ref (meeting ? ref _meetingHotkeyId : ref _hotkeyId);
+        if (registered == shortcut) return true;
+        if (shortcut == (meeting ? _registeredShortcut : _registeredMeeting)) return false;
+        // Swap between two IDs per action. A rejected binding leaves the working one active.
+        var firstId = meeting ? 3 : 1;
+        var nextId = id == firstId ? firstId + 1 : firstId;
         if (!RegisterHotKey(_windowSource.Handle, nextId, (uint)shortcut.Modifiers | DictationShortcut.NoRepeat, (uint)shortcut.Key))
             return false;
-        if (_registeredShortcut is not null) UnregisterHotKey(_windowSource.Handle, _hotkeyId);
-        _hotkeyId = nextId;
-        _registeredShortcut = shortcut;
+        if (registered != null) UnregisterHotKey(_windowSource.Handle, id);
+        id = nextId;
+        registered = shortcut;
         return true;
     }
 
     private IntPtr WindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (message is 0x001A or 0x031A) // Windows settings or theme change
+        if (message is 0x001A or 0x031A)
             Dispatcher.InvokeAsync(ApplyGlass, DispatcherPriority.Background);
-        if (message != HotkeyMessage || wParam.ToInt32() != _hotkeyId || _registeredShortcut is not { } shortcut)
-            return IntPtr.Zero;
-        if (!_choosingKey && shortcut.IsHeld()) BeginCapture(true);
+        if (message != HotkeyMessage) return IntPtr.Zero;
+        var id = wParam.ToInt32();
+        var shortcut = id == _hotkeyId ? _registeredShortcut : id == _meetingHotkeyId ? _registeredMeeting : null;
+        if (shortcut is not { } binding) return IntPtr.Zero;
         handled = true;
+        if (_closing || Tour.IsVisible) return IntPtr.Zero;
+        if (_listening != null)
+        {
+            AssignShortcut(binding);
+            return IntPtr.Zero;
+        }
+        if (id == _meetingHotkeyId) ToggleMeeting();
+        else if (binding.IsHeld()) BeginCapture(true);
         return IntPtr.Zero;
     }
 
-    private void ChangeHotkey_Click(object sender, RoutedEventArgs e)
+    private void Shortcut_Click(object sender, MouseButtonEventArgs e)
     {
-        if (_state is State.Recording or State.Processing) return;
-        if (_choosingKey) { CancelShortcutChange(); return; }
-        _choosingKey = true;
-        ChangeShortcutButton.Content = "Cancel";
-        SettingsHotkeyHint.Text = "Press a shortcut, or press just a key to keep your current modifiers. Esc cancels.";
-        SettingsMessage.Text = "";
+        e.Handled = true;
+        ((TextBox)sender).Focus();
+    }
+
+    private void Shortcut_Focused(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        _listening = (TextBox)sender;
+        _shortcutTimer.Start();
+        _listening.Text = "Press shortcut…";
+        _lastShortcutKey = 0;
+        ShortcutWarning.Visibility = Visibility.Collapsed;
+        ShortcutHelp.Text = "Use Win, Ctrl or Alt with a key. Press Esc to cancel.";
+    }
+
+    // Another registered global chord can consume WPF's KeyDown. Check
+    // only while this specific shortcut field has focus, never when idle.
+    private void CheckReservedShortcut(object? sender,EventArgs e)
+    {
+        if (!IsActive || _listening?.IsKeyboardFocused != true)
+        {
+            _shortcutTimer.Stop();
+            return;
+        }
+        var mods = DictationShortcut.HeldModifiers();
+        if ((mods & ~ShortcutModifiers.Shift) == 0)
+        {
+            _lastShortcutKey = 0;
+            if (_listening.Text != "Press shortcut…") _listening.Text = "Press shortcut…";
+            return;
+        }
+        var key = Array.Find(TriggerKeys, PasteTarget.IsDown);
+        if (key != 0 && key != _lastShortcutKey) AssignShortcut(new DictationShortcut(key,mods));
+        _lastShortcutKey = key;
+    }
+
+    private void Shortcut_Blur(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_listening == sender) CancelShortcutChange();
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (!_choosingKey) return;
+        if (_listening == null) return;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.Tab) return;
         e.Handled = true;
         if (key == Key.Escape) { CancelShortcutChange(); return; }
-        if (e.IsRepeat || key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
-            or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return;
-        var virtualKey = KeyInterop.VirtualKeyFromKey(key);
-        var held = DictationShortcut.HeldModifiers();
-        var shortcut = new DictationShortcut(virtualKey, held == 0 ? _settings.TriggerModifiers : held);
+        if (e.IsRepeat) return;
+        var modifiers = DictationShortcut.HeldModifiers();
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin
+            or Key.LeftShift or Key.RightShift)
+        {
+            _listening.Text = DictationShortcut.KeyLabel(modifiers);
+            return;
+        }
+        AssignShortcut(new DictationShortcut(KeyInterop.VirtualKeyFromKey(key), modifiers));
+    }
+
+    private void AssignShortcut(DictationShortcut shortcut)
+    {
+        _lastShortcutKey = shortcut.Key;
+        bool meeting = _listening == MeetingKeys;
         if (!shortcut.IsValid)
         {
-            SettingsMessage.Text = "Use a letter, number, punctuation key, or F1–F11 with Ctrl, Alt, or Win.";
+            ShowShortcutWarning("Use Win, Ctrl or Alt with a letter, number, punctuation key or F1–F11.");
             return;
         }
-        if (!TryRegisterShortcut(shortcut))
+        if (shortcut == (meeting ? _settings.Shortcut : _settings.MeetingShortcut))
         {
-            SettingsMessage.Text = $"{shortcut.Display()} is unavailable. Try another key or modifier.";
+            ShowShortcutWarning(meeting ? "Already assigned to dictation. Try another shortcut."
+                : "Already assigned to meetings. Try another shortcut.");
             return;
         }
-        _settings.TriggerVirtualKey = shortcut.Key;
-        _settings.TriggerModifiers = shortcut.Modifiers;
+        if (!TryRegisterShortcut(shortcut, meeting))
+        {
+            ShowShortcutWarning($"{shortcut.Display()} is reserved or in use. Choose another shortcut.");
+            return;
+        }
+        if (meeting)
+        {
+            _settings.MeetingVirtualKey = shortcut.Key;
+            _settings.MeetingModifiers = shortcut.Modifiers;
+        }
+        else
+        {
+            _settings.TriggerVirtualKey = shortcut.Key;
+            _settings.TriggerModifiers = shortcut.Modifiers;
+        }
         CancelShortcutChange();
-        SaveSettings();
+        ShortcutHelp.Text = SaveSettings() ? "Shortcut saved. Click either field to change it."
+            : "Shortcut active for this session only. Settings could not be saved.";
+    }
+
+    private void ShowShortcutWarning(string text)
+    {
+        if (_listening != null) _listening.Text = "Try again…";
+        ShortcutWarning.Text = text;
+        ShortcutWarning.Visibility = Visibility.Visible;
     }
 
     private void CancelShortcutChange()
     {
-        if (!_choosingKey) return;
-        _choosingKey = false;
-        ChangeShortcutButton.Content = "Change shortcut";
-        SettingsMessage.Text = "";
+        if (_listening == null) return;
+        _shortcutTimer.Stop();
+        var field = _listening;
+        _listening = null;
+        if (field.IsKeyboardFocused) Keyboard.ClearFocus();
         UpdateShortcutLabel();
     }
 
     private void UpdateShortcutLabel()
     {
-        var display = _settings.Shortcut.Display();
-        HotkeyHint.Text = _registeredShortcut is not null ? display : "Shortcut unavailable";
-        SettingsHotkeyHint.Text = _registeredShortcut is not null ? display : display + " is unavailable.";
+        DictationKeys.Text = _settings.Shortcut.Display();
+        MeetingKeys.Text = _settings.MeetingShortcut.Display();
+        HotkeyHint.Text = _registeredShortcut == null ? "Shortcut unavailable" : DictationKeys.Text;
+        MeetingHint.Text = _registeredMeeting == null ? "Shortcut unavailable" : MeetingKeys.Text;
+        ShortcutHelp.Text = "Click a shortcut and press the new keys. Changes save automatically.";
+        ShortcutWarning.Visibility = Visibility.Collapsed;
+        if (_windowSource == null) return;
+        if (_registeredShortcut == null || _registeredMeeting == null)
+        {
+            var missing = new List<string>();
+            if (_registeredShortcut == null) missing.Add(DictationKeys.Text);
+            if (_registeredMeeting == null) missing.Add(MeetingKeys.Text);
+            ShowShortcutWarning("Unavailable shortcut · " + string.Join(" / ", missing) + ". Click to reassign.");
+        }
     }
 
     private void Window_Deactivated(object? sender, EventArgs e) => CancelShortcutChange();
     private void HomeNav_Click(object sender, RoutedEventArgs e) => SetActivePage(false);
     private void SettingsNav_Click(object sender, RoutedEventArgs e) => SetActivePage(true);
+
+    private void SummaryLink_Click(object sender, RoutedEventArgs e)
+    {
+        SetActivePage(true);
+        Dispatcher.InvokeAsync(() => SummaryCard.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
 
     private void SetActivePage(bool settings)
     {
@@ -516,6 +617,7 @@ public partial class MainWindow : Window
     {
         HistoryEmptyText.Visibility = _history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClearHistoryButton.IsEnabled = _history.Count != 0;
+        ClearHistoryButton.Visibility = _history.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void ClearHistory_Click(object sender, RoutedEventArgs e)
@@ -565,6 +667,7 @@ public partial class MainWindow : Window
             return;
         }
         _closing = true;
+        CancelShortcutChange();
         _work?.Cancel();
         _search?.Cancel();
         _captureTimer.Stop();
@@ -577,7 +680,11 @@ public partial class MainWindow : Window
         if (_modelTask is not null) await _modelTask;
         if (_meetingTask != null) await _meetingTask;
         _model?.Dispose();
-        if (_windowSource is not null && _registeredShortcut is not null) UnregisterHotKey(_windowSource.Handle, _hotkeyId);
+        if (_windowSource is not null)
+        {
+            if (_registeredShortcut != null) UnregisterHotKey(_windowSource.Handle, _hotkeyId);
+            if (_registeredMeeting != null) UnregisterHotKey(_windowSource.Handle, _meetingHotkeyId);
+        }
         _tray.Visible = false;
         _tray.Dispose();
         _trayMenu.Dispose();
@@ -595,7 +702,7 @@ public partial class MainWindow : Window
 
     public sealed record Dictation(string Timestamp, string Transcript);
 
-    private sealed class UserSettings
+    internal sealed class UserSettings
     {
         public int MicrophoneIndex { get; set; } = -1;
         public string? MicrophoneName { get; set; }
@@ -603,9 +710,32 @@ public partial class MainWindow : Window
         public ShortcutModifiers TriggerModifiers { get; set; } = DictationShortcut.DefaultModifiers;
         [System.Text.Json.Serialization.JsonIgnore]
         public DictationShortcut Shortcut => new(TriggerVirtualKey, TriggerModifiers);
+        public int? MeetingVirtualKey { get; set; }
+        public ShortcutModifiers MeetingModifiers { get; set; } = DictationShortcut.DefaultModifiers;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public DictationShortcut MeetingShortcut => new(MeetingVirtualKey ?? DictationShortcut.MeetingKey, MeetingModifiers);
+
+        public void UpgradeShortcuts()
+        {
+            // Previous versions had no meeting binding. Only migrate the old default once.
+            if (!Shortcut.IsValid || (MeetingVirtualKey == null &&
+                Shortcut == new DictationShortcut(0x78, DictationShortcut.DefaultModifiers)))
+            {
+                TriggerVirtualKey = DictationShortcut.DefaultKey;
+                TriggerModifiers = DictationShortcut.DefaultModifiers;
+            }
+            if (!MeetingShortcut.IsValid)
+            {
+                MeetingVirtualKey = DictationShortcut.MeetingKey;
+                MeetingModifiers = DictationShortcut.DefaultModifiers;
+            }
+            MeetingVirtualKey ??= DictationShortcut.MeetingKey;
+        }
+
         public bool TourSeen { get; set; }
         public string? Folder { get; set; }
         public string? Speech { get; set; }
+        public string Device { get; set; } = "auto";
         public string? Summary { get; set; }
         public string Appearance { get; set; } = "System";
         public bool Clean { get; set; }

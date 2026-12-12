@@ -15,7 +15,10 @@ internal enum ShortcutModifiers : uint
 
 internal readonly record struct DictationShortcut(int Key, ShortcutModifiers Modifiers)
 {
-    public const int DefaultKey = 0x78;
+    public const int DefaultKey = 0xBE; // VK_OEM_PERIOD
+    public const int MeetingKey = 0xBC; // VK_OEM_COMMA
+    public static DictationShortcut Default => new(DefaultKey, DefaultModifiers);
+    public static DictationShortcut MeetingDefault => new(MeetingKey, DefaultModifiers);
     public const ShortcutModifiers DefaultModifiers = ShortcutModifiers.Control | ShortcutModifiers.Windows;
     public const uint NoRepeat = 0x4000;
 
@@ -44,19 +47,23 @@ internal readonly record struct DictationShortcut(int Key, ShortcutModifiers Mod
 
     public bool IsHeld() => PasteTarget.IsDown(Key) && (HeldModifiers() & Modifiers) == Modifiers;
 
-    public string Display()
+    internal static string KeyLabel(ShortcutModifiers modifiers, string key = "…")
     {
         var parts = new List<string>(5);
-        if (Modifiers.HasFlag(ShortcutModifiers.Control)) parts.Add("Ctrl");
-        if (Modifiers.HasFlag(ShortcutModifiers.Alt)) parts.Add("Alt");
-        if (Modifiers.HasFlag(ShortcutModifiers.Shift)) parts.Add("Shift");
-        if (Modifiers.HasFlag(ShortcutModifiers.Windows)) parts.Add("Win");
-        parts.Add(GetKeyLabel(Key));
+        if (modifiers.HasFlag(ShortcutModifiers.Windows)) parts.Add("Win");
+        if (modifiers.HasFlag(ShortcutModifiers.Control)) parts.Add("Ctrl");
+        if (modifiers.HasFlag(ShortcutModifiers.Alt)) parts.Add("Alt");
+        if (modifiers.HasFlag(ShortcutModifiers.Shift)) parts.Add("Shift");
+        parts.Add(key);
         return string.Join(" + ", parts);
     }
 
-    private static string GetKeyLabel(int key)
+    public string Display() => KeyLabel(Modifiers,GetKeyLabel(Key));
+
+    internal static string GetKeyLabel(int key)
     {
+        if (key == DefaultKey) return ".";
+        if (key == MeetingKey) return ",";
         if (key is >= 0x30 and <= 0x39 or >= 0x41 and <= 0x5A) return ((char)key).ToString();
         if (key is >= 0x70 and <= 0x7A) return $"F{key - 0x6F}";
         if (key is >= 0x60 and <= 0x69) return $"Num {key - 0x60}";
