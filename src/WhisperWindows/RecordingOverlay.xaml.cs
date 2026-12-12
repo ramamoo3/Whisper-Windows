@@ -9,7 +9,7 @@ using Media = System.Windows.Media;
 
 namespace WhisperWindows;
 
-internal enum OverlayResult { PasteSent, Copied, TranscriptReady }
+internal enum OverlayResult { PasteSent, Copied, TranscriptReady, TooShort, NoSignal, NoSpeech }
 
 public partial class RecordingOverlay : Window
 {
@@ -96,12 +96,15 @@ public partial class RecordingOverlay : Window
     internal void ShowResult(OverlayResult result)
     {
         if (!IsVisible) return;
-        BeginDismiss(ResultSeconds);
+        BeginDismiss(result is OverlayResult.PasteSent or OverlayResult.Copied ? ResultSeconds : 2.0);
         var (label, name) = result switch
         {
             OverlayResult.PasteSent => ("Done", "Paste sent"),
             OverlayResult.Copied => ("Copied", "Copied to clipboard"),
-            _ => ("Ready", "Transcript ready in history")
+            OverlayResult.TooShort => ("Too short", "Hold the shortcut longer. Nothing copied."),
+            OverlayResult.NoSignal => ("Check mic", "No microphone signal. Nothing copied."),
+            OverlayResult.NoSpeech => ("No words", "No words recognized. Nothing copied."),
+            _ => ("See recent", "Copy unconfirmed. Open Record, then Recent dictations to retry.")
         };
         SwapReadout(label);
         Refresh();

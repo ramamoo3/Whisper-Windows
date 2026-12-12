@@ -1,78 +1,87 @@
 <p align="center">
-  <img src="src/WhisperWindows/Assets/whisper-windows-neon.png" width="88" alt="">
+  <img src="src/WhisperWindows/Assets/whisper-windows-neon.png" width="80" alt="">
 </p>
 
 <h1 align="center">Whisper Windows</h1>
 
-<p align="center">Dictate into any text field and turn meetings into searchable notes.<br>English speech recognition runs on your Windows PC.</p>
+<p align="center">
+  Dictate into a text field. Record a conversation. Find the decision you made last week.<br>
+  English transcription, speaker labels and optional AI summaries run on your PC.
+</p>
 
 <p align="center">
-  <a href="https://github.com/ramamoo3/Whisper-Windows/releases/download/0.6.0-preview.2/Whisper-Windows-0.6.0-Preview-2-Setup.exe"><strong>Download for Windows 11 x64 · Preview 2</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/ramamoo3/Whisper-Windows/releases/tag/0.6.0-preview.2">Release notes &amp; checksum</a>
-  &nbsp; · &nbsp; <a href="https://github.com/ramamoo3/Whisper-Windows/releases">All releases</a>
+  <a href="https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.61/Whisper-Windows-Setup.exe"><strong>Download for Windows 11 x64</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/ramamoo3/Whisper-Windows/releases/tag/v0.61">v0.61 release notes</a>
+  &nbsp; · &nbsp; <a href="docs/INSTALLATION.md">Installation guide</a>
 </p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/record-dark.png">
-  <img src="docs/images/record-light.png" alt="Whisper Windows showing meeting recording, microphone and computer audio options, and the dictation shortcut" width="100%">
+  <img src="docs/images/record-light.png" alt="Meeting and dictation controls with automatic audio inputs and voice analysis" width="100%">
 </picture>
 
 ## Get started
 
-1. [Download the installer](https://github.com/ramamoo3/Whisper-Windows/releases/download/0.6.0-preview.2/Whisper-Windows-0.6.0-Preview-2-Setup.exe) (about 154 MB). If you're updating, quit Whisper Windows from the system tray first.
-2. Run **Whisper-Windows-0.6.0-Preview-2-Setup.exe**. It installs for your Windows account, adds a Start menu shortcut and opens the app. The .NET runtime is included.
-3. Pick a speech model in the welcome tour. **Tiny English** is the smallest download at 74 MiB. **Large v3 Turbo** is the default at 547 MiB. Wait for **Ready to dictate**.
+1. Run **Whisper-Windows-Setup.exe**. If you’re updating, first quit Whisper Windows from the system tray. Setup installs for your Windows account and adds a Start menu shortcut.
+2. Choose a speech model in the tour. **Base English** (141 MiB) is a good starting point on a laptop. **Large v3 Turbo** (547 MiB) is the default. Choose where to keep models and notes, try the shortcuts, and decide whether the app should launch at sign-in.
+3. Wait for **Ready to dictate**. You can revisit any of these choices in **Settings → Take the tour**.
 
-> [!IMPORTANT]
-> This preview installer is unsigned. Windows may show a warning. Verify the SHA-256 checksum on the [release page](https://github.com/ramamoo3/Whisper-Windows/releases/tag/0.6.0-preview.2) before running it. For the previous stable dictation release, see [v0.5.5](https://github.com/ramamoo3/Whisper-Windows/releases/tag/v0.5.5).
+The installer is about 154 MB and includes .NET. It is unsigned, so Windows may show a warning. Download it from the [official release](https://github.com/ramamoo3/Whisper-Windows/releases/tag/v0.61). Internet access is needed for model downloads. Once the selected models are on your PC, you can work offline.
 
-You'll need Windows 11 on an Intel or AMD x64 PC, a microphone with desktop app access, and an internet connection for model downloads. Once downloaded, speech recognition works offline. If the speech engine fails to load, check the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+## Two shortcuts to remember
 
-## Dictate anywhere
+| What you want to do | Default shortcut | What happens |
+| --- | --- | --- |
+| Dictate | Hold **Win + Ctrl + .** (period) | Speak, then release to transcribe and paste. If the target is uncertain, paste manually with **Ctrl + V**. |
+| Record a meeting | Press **Win + Ctrl + ,** (comma) | Press once to start and again to stop. A floating timer stays visible during recording. |
 
-Click a text field, hold <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>.</kbd> (period) and speak. Release the keys to transcribe. If Whisper Windows can't confirm where to paste, your words stay on the clipboard. Press <kbd>Ctrl</kbd> + <kbd>V</kbd> to paste them yourself.
+To change a shortcut, click its field in **Settings → Keyboard shortcuts** and press the new combination. The app warns you if Windows cannot register it. **Record here** copies a dictation without pasting it.
 
-![Voice meter and timer while recording](docs/images/dictation-meter.png) &nbsp; ![Processing animation during transcription](docs/images/dictation-progress.png)
+## Record a conversation
 
-Use **Record here** to copy text without pasting. In **Settings**, you can change the shortcut, choose a microphone, save dictations and optionally remove fillers and simple spoken corrections.
+Ask everyone for permission before recording. Check the input label below the record button. PC audio includes notifications and other sounds from the default playback device.
 
-In **Settings → Keyboard shortcuts**, click a field and press the new combination. It saves immediately. Press Esc to cancel. A conflicting shortcut leaves the existing assignment in place.
+| Choose under **Notes** | Audio captured | Useful for |
+| --- | --- | --- |
+| Automatic, Meeting or General | Microphone and PC | Calls and screen shares. Headphones help reduce echo. |
+| Podcast | PC only | A video or podcast playing on this computer |
+| Interview, Lecture or Personal notes | Microphone only | In-person conversations, classes and voice memos |
 
-### Choose a transcription device
+**Voice analysis** estimates speaker changes without asking for a headcount. Auto reuses an installed model or downloads Fast on first use (about 34 MiB). Choose Detailed for more analysis or Off to skip labels. You can correct speakers in Library.
 
-**Settings → Speech recognition** shows which device loaded Whisper. Automatic mode prefers a dedicated Vulkan GPU, then an integrated GPU. Choose a listed GPU or CPU to override it. The change reloads Whisper while recording is idle. If only CPU is available, check your graphics drivers and restart the app. Base or Tiny can reduce CPU latency. This setting does not change how Ollama runs.
+**Import audio** accepts WAV, MP3, M4A and FLAC files supported by Windows. The original file stays in place.
 
-## Record a meeting
+> Closing the main window leaves the app in the tray. Recording continues until you stop it. Keep the app running while it saves and transcribes.
 
-1. Ask everyone for permission. For a call, leave **Include all PC audio** on and use headphones. For an in-person conversation, turn it off. PC audio includes notifications.
-2. Press <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>,</kbd> (comma) or the red **Record meeting** button. A movable timer appears above your windows. **Detect speakers** adds estimated speaker labels and downloads a 25 MiB model on first use.
-3. Press the same shortcut again or select **Stop** on the timer or in the app. Keep Whisper Windows open while it transcribes. Open **Library** to search your notes or copy the transcript.
+## Read and search your notes
 
-![Floating meeting timer with a Stop button](docs/images/meeting-timer.png)
+Open **Library** to search meeting notes and quick dictations. Meeting notes are saved as Markdown. A local AI draft can include takeaways, a prose summary and possible action items, followed by the timed transcript. Review names, decisions and commitments against the recording. Echo filtering can miss repeated speech, and speaker labels can be wrong.
 
-Closing the main window hides it in the system tray. **Recording continues until you stop it.** You can also stop a meeting from the tray menu.
+Quick dictations stay in the current session until you save them or turn on **Auto-save new dictations**. To remove notes, select one, Ctrl-click several, or Shift-click a range and choose **Delete**. Review the confirmation before continuing.
 
-### Add local AI summaries
+## Choose a local summarizer
 
-Summaries are optional. Dictation, meeting transcripts, speaker labels and search work without Ollama.
+Transcription and speaker labels work without Ollama. For notes without an AI model, choose **Use source excerpts instead of AI**. For a prose draft, turn that option off and select a local chat model.
 
-1. Install and start [Ollama for Windows](https://ollama.com/download/windows).
-2. Use a local chat model you already have, or open **Settings → Meeting summaries → Get more local models** for suggestions based on available memory.
-3. Select **Refresh** and choose a model. New meetings get a draft summary, possible attendees and action items. To summarize an earlier transcript, select it in **Library** and choose **Summarize meeting**.
+In **Settings → Meeting summaries → More models**, choose **Download & use**. The app estimates fit from available memory and detected graphics hardware. These are starting points. Check a familiar recording before relying on any model.
 
-The app connects to Ollama on `127.0.0.1:11434`. It does not start, stop or manage your Ollama installation. Review generated notes against the transcript, especially names, deadlines and overlapping speech.
+| PC | Suggested models | What to expect |
+| --- | --- | --- |
+| Entry-level | Gemma 3 1B, Granite 3.3 2B, LFM3 1.7B | Smaller downloads for quick recaps. Check omissions carefully. |
+| Mid-range | Granite 4.1 3B, Qwen 3.5 4B | A starting point for summaries and action items |
+| High-end | Granite 4.1 8B, Qwen 3.5 9B | Optional larger models. Allow extra memory and time on CPU. |
 
-## Your files and privacy
+You can use an existing local Ollama model. If the app needs a runtime, it downloads a private copy of Ollama (about 1.77 GB compressed) plus the selected model. Switching replaces the previous verified private model. Models in your own Ollama library are left alone.
 
-- **Storage** — Use **Settings → Browse** to choose where new Markdown files go. Existing files stay in their original folder. Notes are plain text, so choose a private folder for sensitive meetings.
-- **Audio** — Dictation audio stays in memory. Temporary meeting audio uses about 1.5 GB per hour with typical stereo PC audio and a microphone. The app deletes it after processing. A crash or full disk can lose a recording.
-- **Models** — The app verifies Whisper downloads and removes other recognized Whisper models after a successful switch. Ollama models are managed separately.
-- **History** — Saving dictations is opt-in. Clearing the session leaves saved files and clipboard contents in place.
+## Storage and privacy
 
-## Learn more
+- **Settings → Storage** shows the active folders. Move speech and speaker models together or change where new notes are saved. Existing notes stay in their original folder.
+- Dictation audio stays in memory. Temporary meeting audio is removed after processing. Allow about 1.5 GB per hour for a typical two-track recording. A crash can leave temporary files behind.
+- Notes are plain text. Choose a private folder and check whether it syncs to a cloud service.
+- For slower PCs, try Tiny or Base, Fast voice analysis and source excerpts. **Settings → Speech recognition** shows which device loaded Whisper. Ollama manages its own acceleration.
 
-[Meeting guide](docs/Meetings.md) · [Build from source](CONTRIBUTING.md) · [Report an issue](https://github.com/ramamoo3/Whisper-Windows/issues/new/choose) · [Releases](https://github.com/ramamoo3/Whisper-Windows/releases)
+[Meeting guide](docs/Meetings.md) · [Hardware compatibility](docs/Compatibility.md) · [Contributing](CONTRIBUTING.md) · [Report a problem](https://github.com/ramamoo3/Whisper-Windows/issues/new/choose)
 
-Please omit recordings, transcripts and personal information from public issue reports.
+Please leave private recordings, transcripts and settings out of public issue reports.
 
-Whisper Windows is licensed under [Apache 2.0](LICENSE). See the [third-party notices](src/WhisperWindows/THIRD-PARTY-NOTICES.md) for included components.
+Whisper Windows is licensed under [Apache 2.0](LICENSE). See the [third-party notices](src/WhisperWindows/THIRD-PARTY-NOTICES.md).

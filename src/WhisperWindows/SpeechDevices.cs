@@ -21,8 +21,13 @@ internal record SpeechDevice(string Id, string Name, int Index, bool Dedicated, 
     [DllImport("ggml-base-whisper.dll")] private static extern IntPtr ggml_backend_dev_description(IntPtr device);
     [DllImport("ggml-base-whisper.dll")] private static extern void ggml_backend_dev_memory(IntPtr device,out nuint free,out nuint total);
 
-    internal static List<SpeechDevice> Discover()
+    internal static List<SpeechDevice> Discover(bool cpuOnly=false)
     {
+        if (cpuOnly)
+        {
+            if (RuntimeOptions.LoadedLibrary==null) RuntimeOptions.RuntimeLibraryOrder=[RuntimeLibrary.Cpu];
+            return [Auto,Cpu];
+        }
         RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu];
         _ = WhisperFactory.GetRuntimeInfo();
         var devices = new List<SpeechDevice> { Auto };

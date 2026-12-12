@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
-using SherpaOnnx;
 using Whisper.net;
 
 namespace WhisperWindows;
@@ -11,18 +10,46 @@ internal sealed class Meeting : IDisposable
 {
     private readonly Stopwatch clock = new();
     private readonly List<Track> tracks = [];
-    public TimeSpan Elapsed => clock.Elapsed;
+    private readonly WaveStream? imported;
+    public TimeSpan Elapsed => imported?.TotalTime ?? clock.Elapsed;
+    public Meeting(string file)
+    {
+        if (!Path.IsPathFullyQualified(file) || new Uri(file).IsUnc || !File.Exists(file))
+            throw new IOException("Choose an existing local audio file.");
+        imported=Path.GetExtension(file).Equals(".wav",StringComparison.OrdinalIgnoreCase)
+            ? new WaveFileReader(file) : new MediaFoundationReader(file);
+        if(imported.Length==0) { imported.Dispose(); throw new InvalidDataException("This audio file is empty."); }
+    }
+    private ISampleProvider ReadSource(int index)
+    {
+        if(imported==null) return tracks[index].Read();
+        imported.Position=0;
+        return Mono(imported.ToSampleProvider(),imported.WaveFormat);
+    }
+
+    private static ISampleProvider Mono(ISampleProvider source,WaveFormat format)
+    {
+        if(format.Channels==2) source=source.ToMono();
+        else if(format.Channels>2)
+        {
+            var mono=new MultiplexingSampleProvider([source],1);
+            mono.ConnectInputToOutput(0,0);
+            source=mono;
+        }
+        return format.SampleRate==16000 ? source : new WdlResamplingSampleProvider(source,16000);
+    }
     public string? Error => tracks.Select(t => t.Error).FirstOrDefault(e => e != null);
 
-    public Meeting(string folder,int device,bool playback) : this(folder,
-        new WaveInEvent { DeviceNumber = device, WaveFormat = new WaveFormat(16000,16,1), BufferMilliseconds = 100 },
+    public Meeting(string folder,int? device,bool playback) : this(folder,
+        device is int index ? new WaveInEvent { DeviceNumber = index, WaveFormat = new WaveFormat(16000,16,1), BufferMilliseconds = 100 } : null,
         playback ? () => new WasapiLoopbackCapture() : null) { }
 
-    internal Meeting(string folder,IWaveIn mic,Func<IWaveIn>? playback)
+    internal Meeting(string folder,IWaveIn? mic,Func<IWaveIn>? playback)
     {
         try
         {
-            tracks.Add(new Track(folder, "Mic", mic, clock));
+            if (mic == null && playback == null) throw new ArgumentException("Choose a meeting audio source.");
+            if (mic != null) tracks.Add(new Track(folder, "Mic", mic, clock));
             if (playback != null) tracks.Add(new Track(folder,"PC",playback(),clock));
             clock.Start();
             foreach (var track in tracks) track.Start();
@@ -36,25 +63,42 @@ internal sealed class Meeting : IDisposable
         clock.Stop();
     }
 
-    private static SpeakerEmbeddingExtractor? OpenSpeakers(string? path)
-    {
-        if (path == null || !File.Exists(path)) return null;
-        try
-        {
-            return new SpeakerEmbeddingExtractor(
-                new SpeakerEmbeddingExtractorConfig { Model = path, NumThreads = 2, Provider = "cpu" });
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
-    }
-
     public async Task<bool> Transcribe(WhisperFactory model, string? voicePath, string path,
-        IProgress<string> progress, CancellationToken token)
+        IProgress<string> progress, CancellationToken token,int limit=0,CancellationToken skip=default,bool detailed=false)
     {
-        using var voices = OpenSpeakers(voicePath);
-        bool labelsUnavailable = voicePath != null && voices == null;
-        using var processor = model.CreateBuilder().WithLanguage("en").Build();
+        var names=imported==null ? tracks.Select(t=>t.Label).ToArray() : new[]{"File"};
+        var turns=new List<SpeakerAnalysis.Turn>?[names.Length];
+        bool labelsUnavailable=false;
+        if (voicePath!=null)
+        {
+            try
+            {
+                using var analysisToken=CancellationTokenSource.CreateLinkedTokenSource(token,skip);
+                var segmentation=Path.Combine(Path.GetDirectoryName(voicePath)!,ModelFile.Segmentation.Name);
+                if (!File.Exists(voicePath) || !File.Exists(segmentation)) throw new FileNotFoundException("Missing speaker model.");
+                analysisToken.Token.ThrowIfCancellationRequested();
+                using var analysis=new SpeakerAnalysis(voicePath,segmentation);
+                for (int i=0;i<names.Length;i++)
+                {
+                    var label=names[i];
+                    progress.Report($"Finding speakers · {label}…");
+                    turns[i]=analysis.Analyze(ReadSource(i),limit,seconds=>
+                        progress.Report($"Finding speakers · {label} · {Math.Min(100,seconds*100/Math.Max(1,Elapsed.TotalSeconds)):0}%"),analysisToken.Token,detailed);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException && !token.IsCancellationRequested)
+            {
+                Array.Clear(turns);
+                labelsUnavailable=true;
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        progress.Report("Transcribing…");
+        var builder=model.CreateBuilder().WithLanguage("en");
+        if (turns[0]!=null) builder.WithTokenTimestamps();
+        using var processor=builder.Build();
         await using var output = new StreamWriter(path,append:true);
-        var sources = tracks.Select(t => t.Read()).ToArray();
+        var sources = Enumerable.Range(0,names.Length).Select(ReadSource).ToArray();
         var buffer = new float[16000 * 28];
         for (var block = 0; ; block++)
         {
@@ -73,18 +117,11 @@ internal sealed class Meeting : IDisposable
                 {
                     var text = segment.Text.Trim();
                     if (text.Length == 0) continue;
-                    var time = TimeSpan.FromSeconds(28L * block) + segment.Start;
-                    var speaker = tracks[i].Label;
-                    if (voices != null && !labelsUnavailable)
+                    foreach(var part in Attribute(segment,turns[i],block*28d))
                     {
-                        try { speaker = tracks[i].Identify(voices,samples,segment.Start,segment.End); }
-                        catch (Exception ex) when (ex is not OutOfMemoryException)
-                        {
-                            // A speaker model failure must not discard the remaining conversation.
-                            labelsUnavailable = true;
-                        }
+                        var time=TimeSpan.FromSeconds(part.Start);
+                        rows.Add((time,$@"[{time:hh\:mm\:ss}] {names[i]}{part.Label}: {part.Text}"));
                     }
-                    rows.Add((time,$"[{time:hh\\:mm\\:ss}] {speaker}: {text}"));
                 }
             }
             if (!any) break;
@@ -95,9 +132,53 @@ internal sealed class Meeting : IDisposable
         return labelsUnavailable;
     }
 
+    internal static IEnumerable<(double Start,string Label,string Text)> Attribute(
+        SegmentData segment,List<SpeakerAnalysis.Turn>? turns,double offset)
+    {
+        double start=offset+segment.Start.TotalSeconds,end=offset+segment.End.TotalSeconds;
+        var text=segment.Text.Trim();
+        if (turns==null) { yield return (start,"",text); yield break; }
+        var label=SpeakerAnalysis.Match(turns,start,end);
+        // Whisper timestamps are centiseconds. Only split at word boundaries
+        // when the token text reconstructs the complete original utterance.
+        var words=new List<(double Start,double End,string Text)>();
+        foreach(var t in segment.Tokens)
+        {
+            if (string.IsNullOrEmpty(t.Text) || t.Text.StartsWith("<|") || t.Text.StartsWith("[_")) continue;
+            if (words.Count==0 || char.IsWhiteSpace(t.Text[0]))
+                words.Add((offset+t.Start*.01,offset+t.End*.01,t.Text));
+            else words[^1]=(words[^1].Start,offset+t.End*.01,words[^1].Text+t.Text);
+        }
+        if (words.Count<2 || string.Concat(words.Select(w=>w.Text)).Trim()!=text ||
+            words.Any(w=>w.Start<start-.05 || w.End>end+.05 || w.End<w.Start) ||
+            words.Zip(words.Skip(1)).Any(p=>p.Second.Start<p.First.Start))
+        {
+            yield return (start," · "+label,text);
+            yield break;
+        }
+        var parts=new List<(double Start,string Label,string Text)>();
+        foreach(var word in words)
+        {
+            var voice=SpeakerAnalysis.Match(turns,word.Start,word.End);
+            if (voice=="unknown" && word.End>=word.Start)
+                voice=SpeakerAnalysis.InPause(turns,(word.Start+word.End)/2,start,end);
+            if (parts.Count>0 && parts[^1].Label==voice)
+                parts[^1]=(parts[^1].Start,voice,parts[^1].Text+word.Text);
+            else parts.Add((word.Start,voice,word.Text));
+        }
+        if (parts.All(p=>p.Label==label) && label.StartsWith("Speaker "))
+        {
+            yield return (start," · "+label,text);
+            yield break;
+        }
+        foreach(var p in parts)
+            if (!string.IsNullOrWhiteSpace(p.Text)) yield return (p.Start," · "+p.Label,p.Text.Trim());
+    }
+
     public void Dispose()
     {
         // Always close both temporary files, even if one device fails to release.
+        imported?.Dispose();
         Exception? firstError = null;
         foreach (var track in tracks)
         {
@@ -118,7 +199,6 @@ internal sealed class Meeting : IDisposable
         private readonly Stopwatch clock;
         private readonly FileStream file;
         private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly List<float[]> centroids = [];
         private volatile bool stopping;
         private volatile string? error;
         public string? Error => error;
@@ -170,55 +250,7 @@ internal sealed class Meeting : IDisposable
         {
             file.Position = 0;
             var format = input.WaveFormat;
-            ISampleProvider source = new RawSourceWaveStream(file,format).ToSampleProvider();
-            if (format.Channels > 1)
-            {
-                var mono = new MultiplexingSampleProvider([source],1);
-                mono.ConnectInputToOutput(0,0);
-                source = format.Channels == 2 ? source.ToMono() : mono;
-            }
-            return format.SampleRate == 16000 ? source : new WdlResamplingSampleProvider(source,16000);
-        }
-
-        public string Identify(SpeakerEmbeddingExtractor? extractor,float[] samples,TimeSpan start,TimeSpan end)
-        {
-            if (extractor == null) return label;
-            int a = Math.Clamp((int)(start.TotalSeconds*16000),0,samples.Length);
-            int b = Math.Clamp((int)(end.TotalSeconds*16000),0,samples.Length);
-            if (b-a < 12800) return label + " · unknown";
-            using var stream = extractor.CreateStream();
-            stream.AcceptWaveform(16000,samples[a..b]);
-            stream.InputFinished();
-            if (!extractor.IsReady(stream)) return label + " · unknown";
-            var vector = extractor.Compute(stream);
-            Normalize(vector);
-            int best = -1;
-            float score = .55f;
-            for (int i=0;i<centroids.Count;i++)
-            {
-                float dot = 0;
-                for (int j=0;j<vector.Length;j++) dot += vector[j]*centroids[i][j];
-                if (dot > score) { score = dot; best = i; }
-            }
-            if (best < 0)
-            {
-                if (centroids.Count >= 24) return label + " · unknown";
-                best = centroids.Count;
-                centroids.Add(vector);
-            }
-            else
-            {
-                var center = centroids[best];
-                for (int j=0;j<vector.Length;j++) center[j] = .8f*center[j]+.2f*vector[j];
-                Normalize(center);
-            }
-            return $"{label} · Speaker {best+1}";
-        }
-
-        private static void Normalize(float[] vector)
-        {
-            var length = Math.Max(1e-9f,MathF.Sqrt(vector.Sum(x => x*x)));
-            for (int i=0;i<vector.Length;i++) vector[i] /= length;
+            return Mono(new RawSourceWaveStream(file,format).ToSampleProvider(),format);
         }
 
         public void Dispose()

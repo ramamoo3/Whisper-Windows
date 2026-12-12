@@ -1,0 +1,282 @@
+using NAudio.Wave;
+using SherpaOnnx;
+using System.Numerics;
+
+namespace WhisperWindows;
+
+// Use the segmenter's native ten-second window. Keep a second of context
+// on either side, retaining each instant once. Only embeddings survive a read.
+internal sealed class SpeakerAnalysis : IDisposable
+{
+    const int Rate = 16000;
+    readonly OfflineSpeakerDiarization segmenter;
+    readonly SpeakerEmbeddingExtractor extractor;
+    internal readonly record struct Turn(double Start,double End,string Label);
+    sealed record Sample(int Window,float[]? Vector,double Seconds,List<(double Start,double End)> Parts);
+
+    internal SpeakerAnalysis(string voices,string segmentation)
+    {
+        var config = new OfflineSpeakerDiarizationConfig();
+        config.Segmentation.Pyannote.Model = segmentation;
+        config.Segmentation.NumThreads = 2;
+        config.Embedding.Model = voices;
+        config.Embedding.NumThreads = 2;
+        config.MinDurationOff = .1f;
+        config.MinDurationOn = .12f;
+        segmenter = new(config);
+        try { extractor = new(config.Embedding); }
+        catch { segmenter.Dispose(); throw; }
+    }
+
+    public void Dispose()
+    {
+        try { extractor.Dispose(); }
+        finally { segmenter.Dispose(); }
+    }
+
+    internal List<Turn> Analyze(ISampleProvider source,int limit,Action<int> progress,CancellationToken token,bool detailed=false)
+    {
+        var samples = new List<Sample>();
+        var audio = new float[Rate*10];
+        int margin=detailed?3:1,step=10-2*margin;
+        int used=0;
+        for (int offset=0; ; offset+=step)
+        {
+            token.ThrowIfCancellationRequested();
+            while (used<audio.Length)
+            {
+                int n=source.Read(audio,used,audio.Length-used);
+                if (n==0) break;
+                used+=n;
+            }
+            bool last=used<audio.Length;
+            if (used==0) break;
+            if (last) Array.Clear(audio,used,audio.Length-used);
+            if (audio.AsSpan().ContainsAnyExceptInRange(-.002f,.002f))
+            {
+                var spans=segmenter.Process(audio);
+                foreach(var group in spans.GroupBy(t=>t.Speaker))
+                {
+                    var parts=new List<(double Start,double End)>();
+                    var clean=new float[used];
+                    int count=0;
+                    foreach(var span in group)
+                    {
+                        double start=Math.Max(offset==0 ? 0 : margin,span.Start);
+                        double end=Math.Min(last ? used/(double)Rate : 10-margin,span.End);
+                        if (end<=start) continue;
+                        parts.Add((offset+start,offset+end));
+                        // Exclude concurrent voices from the reference recording.
+                        int a=Math.Clamp((int)(span.Start*Rate),0,used);
+                        int b=Math.Clamp((int)(span.End*Rate),0,used);
+                        foreach(var other in spans.Where(t=>t.Speaker!=group.Key && t.End>span.Start && t.Start<span.End).OrderBy(t=>t.Start))
+                        {
+                            int stop=Math.Min(b,(int)(other.Start*Rate));
+                            if (stop>a) { Array.Copy(audio,a,clean,count,stop-a); count+=stop-a; }
+                            a=Math.Max(a,(int)(other.End*Rate));
+                        }
+                        if (b>a) { Array.Copy(audio,a,clean,count,b-a); count+=b-a; }
+                    }
+                    if (parts.Count==0) continue;
+                    float[]? vector=null;
+                    if (count>=Rate*.8)
+                    {
+                        using var stream=extractor.CreateStream();
+                        stream.AcceptWaveform(Rate,clean[..count]);
+                        stream.InputFinished();
+                        if (extractor.IsReady(stream))
+                        {
+                            var v=extractor.Compute(stream);
+                            if (Normalize(v)) vector=v;
+                        }
+                    }
+                    samples.Add(new(offset,vector,count/(double)Rate,parts));
+                }
+            }
+            progress(offset+step);
+            if (last) break;
+            used=(10-step)*Rate;
+            Array.Copy(audio,step*Rate,audio,0,used);
+        }
+        token.ThrowIfCancellationRequested();
+        return Cluster(samples,limit,token);
+    }
+
+    static bool Normalize(float[] v)
+    {
+        float norm=MathF.Sqrt(TensorDot(v,v));
+        if (!float.IsFinite(norm) || norm<1e-6) return false;
+        for(int j=0;j<v.Length;j++) v[j]/=norm;
+        return true;
+    }
+    static float TensorDot(float[] a,float[] b)
+    {
+        float result=0;
+        int i=0;
+        for(;i+Vector<float>.Count<=a.Length;i+=Vector<float>.Count)
+            result+=Vector.Dot(new Vector<float>(a,i),new Vector<float>(b,i));
+        for(;i<a.Length;i++) result+=a[i]*b[i];
+        return result;
+    }
+
+    sealed class Group(Sample seed)
+    {
+        public float[] Center=(float[])seed.Vector!.Clone();
+        public double Weight=seed.Seconds;
+        public bool IndependentExamples;
+        public double Longest=seed.Seconds;
+        public HashSet<int> Windows=[seed.Window];
+        public void Merge(Group other)
+        {
+            IndependentExamples|=other.IndependentExamples || TensorDot(Center,other.Center)<.995f;
+            Longest=Math.Max(Longest,other.Longest);
+            for(int j=0;j<Center.Length;j++)
+                Center[j]=(float)(Weight*Center[j]+other.Weight*other.Center[j]);
+            Normalize(Center);
+            Weight+=other.Weight;
+            Windows.UnionWith(other.Windows);
+        }
+        public void Add(Sample sample)
+        {
+            IndependentExamples|=TensorDot(Center,sample.Vector!)<.995f;
+            Longest=Math.Max(Longest,sample.Seconds);
+            for(int j=0;j<Center.Length;j++)
+                Center[j]=(float)(Weight*Center[j]+sample.Seconds*sample.Vector![j]);
+            Normalize(Center);
+            Weight+=sample.Seconds;
+            Windows.Add(sample.Window);
+        }
+    }
+
+    // Revisit brief replies after building references from the full conversation.
+    static List<Turn> Cluster(List<Sample> samples,int limit,CancellationToken token)
+    {
+        var groups=new List<Group>();
+        // Seed references with contrasting voices heard in the same window.
+        // Starting with single-speaker windows can blend two similar voices
+        // before the first evidence that they are distinct.
+        var windows=samples.Where(s=>s.Vector!=null).GroupBy(s=>s.Window)
+            .OrderByDescending(w=>w.Count()>1 ? w.Min(s=>s.Seconds) : 0)
+            .ThenByDescending(w=>w.Max(s=>s.Seconds));
+        foreach(var s in windows.SelectMany(w=>w.OrderByDescending(s=>s.Seconds)))
+        {
+            token.ThrowIfCancellationRequested();
+            var best=groups.Where(g=>!g.Windows.Contains(s.Window)).MaxBy(g=>TensorDot(s.Vector!,g.Center));
+            if (best!=null && TensorDot(s.Vector!,best.Center)>=.56f) best.Add(s);
+            // A brief reply can match an existing voice. Require more
+            // clean speech before declaring a new participant.
+            else if (groups.Count<96 && s.Seconds>=1.65) groups.Add(new(s));
+        }
+        // Agglomerate the closest compatible pair. A pair detected as
+        // distinct within any single window must never share a reference.
+        // Cap the expensive pairwise work independently of meeting duration.
+        while(groups.Count>1)
+        {
+            token.ThrowIfCancellationRequested();
+            int left=-1,right=-1;
+            float highest=limit>0 && groups.Count>limit ? .29f : .39f;
+            for(int i=0;i<groups.Count;i++)
+                for(int j=i+1;j<groups.Count;j++)
+                {
+                    float similarity=TensorDot(groups[i].Center,groups[j].Center);
+                    if(similarity<=highest || groups[i].Windows.Overlaps(groups[j].Windows)) continue;
+                    highest=similarity;
+                    left=i;
+                    right=j;
+                }
+            if(left<0) break;
+            groups[left].Merge(groups[right]);
+            groups.RemoveAt(right);
+        }
+        // Replays of an identical short sound (such as a stinger or
+        // notification) do not establish another participant in a long call.
+        var references=groups.OrderByDescending(g=>g.Weight)
+            .Where((g,i)=>i<2 || samples.Count<24 || g.IndependentExamples || g.Longest>=5)
+            .Take(limit>0 ? limit : 24).ToList();
+        var labels=new Dictionary<Group,string>();
+        var turns=new List<Turn>();
+        foreach(var window in samples.GroupBy(s=>s.Window))
+        {
+            token.ThrowIfCancellationRequested();
+            var assigned=new HashSet<Group>();
+            foreach(var s in window.OrderByDescending(s=>s.Seconds))
+            {
+                var label="unknown";
+                if (s.Vector!=null && references.Count>0)
+                {
+                    var ranked=references.Select(g=>(Group:g,Score:TensorDot(s.Vector,g.Center)))
+                        .OrderByDescending(x=>x.Score).ToArray();
+                    var first=ranked[0];
+                    if (first.Score>=.32f && (ranked.Length==1 || first.Score-ranked[1].Score>=.07f)
+                        && assigned.Add(first.Group))
+                    {
+                        if (!labels.TryGetValue(first.Group,out var name))
+                            labels[first.Group]=name="Speaker "+(labels.Count+1);
+                        label=name;
+                    }
+                }
+                foreach(var part in s.Parts) turns.Add(new(part.Start,part.End,label));
+            }
+        }
+        // Number speakers by first appearance, independent of reference strength.
+        var order=new Dictionary<string,string>();
+        return turns.OrderBy(t=>t.Start).Select(t=>
+        {
+            if (t.Label=="unknown") return t;
+            if (!order.TryGetValue(t.Label,out var name))
+                order[t.Label]=name="Speaker "+(order.Count+1);
+            return t with { Label=name };
+        }).ToList();
+    }
+
+    static int FirstCandidate(List<Turn> turns,double start)
+    {
+        int lo=0,hi=turns.Count;
+        while(lo<hi)
+        {
+            int mid=(lo+hi)/2;
+            if (turns[mid].Start<start-10) lo=mid+1; else hi=mid;
+        }
+        return lo;
+    }
+
+    // Native token times can drift into silence. Extend only neighbouring
+    // evidence inside this utterance, never across an unresolved turn.
+    internal static string InPause(List<Turn> turns,double time,double start,double end)
+    {
+        string label="unknown";
+        double distance=1.65;
+        for(int i=FirstCandidate(turns,time-1.65);i<turns.Count && turns[i].Start<Math.Min(end,time+1.65);i++)
+        {
+            var t=turns[i];
+            if (t.End<=start) continue;
+            double gap=Math.Max(0,Math.Max(t.Start-time,time-t.End));
+            if (gap==0) return Match(turns,time-.02,time+.02);
+            if (label!="unknown" && label!=t.Label && Math.Abs(gap-distance)<.25) return "unknown";
+            if (gap<distance) { distance=gap; label=t.Label; }
+            else if (gap==distance && label!=t.Label) return "unknown";
+        }
+        return label;
+    }
+
+    internal static string Match(List<Turn> turns,double start,double end)
+    {
+        if (end<=start) return "unknown";
+        int lo=FirstCandidate(turns,start);
+        double covered=0,until=start;
+        string? label=null;
+        bool mixed=false;
+        for(int i=lo;i<turns.Count && turns[i].Start<end;i++)
+        {
+            var t=turns[i];
+            double a=Math.Max(start,t.Start),b=Math.Min(end,t.End);
+            if (a>=b) continue;
+            if (a<until-.02) return "overlap";
+            if (label!=null && t.Label!=label) mixed=true;
+            label=t.Label;
+            until=b;
+            covered+=b-a;
+        }
+        return mixed || covered<.5*(end-start) ? "unknown" : label??"unknown";
+    }
+}

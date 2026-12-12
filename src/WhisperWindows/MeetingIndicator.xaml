@@ -1,14 +1,41 @@
 <Window x:Class="WhisperWindows.MeetingIndicator"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="Recording meeting" Width="294" Height="56" Topmost="True"
+ Title="Recording meeting" Width="310" Height="72" Topmost="True"
  ShowInTaskbar="True" ShowActivated="False" WindowStyle="None" ResizeMode="NoResize"
- UseLayoutRounding="True" Background="#1A1D26" Foreground="#F8F9FF">
- <Border BorderThickness="1" BorderBrush="#4B5264"
+ AllowsTransparency="True" UseLayoutRounding="True" Background="Transparent" Foreground="#F8F9FF">
+ <Grid Background="Transparent">
+  <!-- Only the static silhouette casts a shadow. Leave room for the full blur kernel. -->
+  <Border x:Name="Shadow" Margin="8" CornerRadius="17" Background="#161922" IsHitTestVisible="False">
+   <Border.Effect>
+    <DropShadowEffect Color="Black" BlurRadius="5" ShadowDepth="1" Direction="270" Opacity="0.22"/>
+   </Border.Effect>
+  </Border>
+  <Border x:Name="Surface" Margin="8" CornerRadius="17" BorderThickness="1" BorderBrush="#444B5C"
          Background="#1A1D26" Padding="10,7">
   <DockPanel>
    <Button DockPanel.Dock="Right" x:Name="Stop" Click="Stop_Click" AutomationProperties.Name="Stop meeting and save"
-           ToolTip="Stop recording and save the transcript" Padding="12,5" VerticalAlignment="Center">
+           ToolTip="Stop recording and save the transcript" Padding="12,6" VerticalAlignment="Center">
+    <Button.Template>
+     <ControlTemplate TargetType="Button">
+      <Border CornerRadius="11" BorderThickness="1" Background="{TemplateBinding Background}"
+              BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+     </ControlTemplate>
+    </Button.Template>
+    <Button.Style>
+     <Style TargetType="Button">
+      <Setter Property="Foreground" Value="#FFF5F6"/>
+      <Setter Property="Background" Value="#382430"/>
+      <Setter Property="BorderBrush" Value="#75404D"/>
+      <Style.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#542D39"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#652A38"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="White"/></Trigger>
+      </Style.Triggers>
+     </Style>
+    </Button.Style>
     <StackPanel Orientation="Horizontal">
      <Border Width="11" Height="11" CornerRadius="2" Background="#E7364D" Margin="0,0,7,0"/>
      <TextBlock Text="Stop" FontWeight="SemiBold"/>
@@ -28,5 +55,6 @@
     </StackPanel>
    </StackPanel>
   </DockPanel>
- </Border>
+  </Border>
+ </Grid>
 </Window>

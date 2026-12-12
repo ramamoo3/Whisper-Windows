@@ -10,5 +10,6 @@ Whisper Windows includes the following open-source components:
 - ONNX Runtime — MIT: https://github.com/microsoft/onnxruntime
 
 The speech models are downloaded from https://huggingface.co/ggerganov/whisper.cpp.
-Optional speaker detection uses the WeSpeaker English VoxCeleb ResNet34 model from the [sherpa-onnx release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
+Optional speaker detection uses 3D-Speaker CAM++ English VoxCeleb and WeSpeaker English VoxCeleb ResNet34 models from the [sherpa-onnx release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
+Speaker turn detection uses [pyannote segmentation 3.0 for sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0) under the MIT license, © 2022 CNRS. See licenses/pyannote-segmentation.txt.
 The app checks model sizes and SHA-256 digests before loading them. Model weights and Ollama are separate downloads.

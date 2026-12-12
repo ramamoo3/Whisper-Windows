@@ -1,4 +1,5 @@
 using System.Windows;
+using System.IO;
 
 namespace WhisperWindows;
 
@@ -13,13 +14,24 @@ public partial class MainWindow
         OpenTour();
     }
 
-    private void OpenTour()
+    internal void OpenTour()
     {
         Shell.Visibility = Visibility.Collapsed;
         Tour.Visibility = Visibility.Visible;
         TourModel.ItemsSource = ModelFile.Speech;
         TourModel.SelectedItem = SpeechPicker.SelectedItem ?? ModelFile.Speech[0];
+        TourModel.SelectionChanged -= TourModelChanged;
         TourModel.SelectionChanged += TourModelChanged;
+        TourNotes.ItemsSource=Notes.Templates;
+        TourNotes.SelectedIndex=NoteStyle.SelectedIndex;
+        TourVoice.ItemsSource=VoiceMode.ItemsSource;
+        TourVoice.SelectedIndex=VoiceMode.SelectedIndex;
+        TourPersist.IsChecked=_settings.Persist;
+        TourFolder.Text=Folder;
+        TourModelsPath.Text=Models;
+        TourStartup.IsChecked=StartupCheckbox.IsChecked;
+        TourSummary.Items.Clear();
+        PopulateTourModels();
         ShowStep(0);
     }
 
@@ -30,59 +42,165 @@ public partial class MainWindow
 
     private void UpdateNotice()
     {
-        TourNotice.Text = FirstSetup && TourModel.SelectedItem is ModelFile model
-            ? $"Finish or skip to download {model.Label}. You can switch models later in Settings."
-            : "You can replay this walkthrough from Settings at any time.";
+        TourNotice.Text = _step==6 ? $"Speech · {(TourModel.SelectedItem as ModelFile)?.Label}\nNotes · {TourSummary.SelectedItem}"
+            : _step==0 && FirstSetup ? "Skip uses the selected speech model. You can replay setup in Settings."
+            : "You can change these choices in Settings or replay the tour.";
     }
 
-    private void ShowStep(int step)
+    private sealed record SummaryOption(string Label,Notes.Choice? Choice=null,bool Excerpts=false)
     {
+        public override string ToString()=>Label;
+    }
+
+    private void PopulateTourModels()
+    {
+        var previous=TourSummary.SelectedItem as SummaryOption;
+        string? saved=previous==null ? _settings.Summary : previous.Choice?.Name;
+        bool excerpts=previous?.Excerpts ?? _settings.Excerpts;
+        TourSummary.Items.Clear();
+        TourSummary.Items.Add(new SummaryOption("Transcript only"));
+        TourSummary.Items.Add(new SummaryOption("Source excerpts · no AI download",null,true));
+        TourSummary.SelectedIndex=excerpts ? 1 : 0;
+        foreach(var model in Summarizer.Items.OfType<Notes.Choice>().Concat(
+            Notes.Catalog.Where(x=>Available(x.Name)==null)))
+        {
+            var item=new SummaryOption(Available(model.Name)!=null ? model+" · installed" : model.CatalogLabel+" · download",model);
+            TourSummary.Items.Add(item);
+            if(!excerpts && model.Name==saved) TourSummary.SelectedItem=item;
+        }
+    }
+
+    private void TourOptions_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if(_step==3)
+        {
+            TourSources.Text=SourceLabel(TourNotes.SelectedIndex);
+            TourTip.Text=TourNotes.SelectedIndex switch
+            {
+                1=>"Meeting · decisions and follow-ups",
+                2=>"Podcast · discussion topics",
+                3=>"Lecture · concepts and examples",
+                4=>"Interview · questions and answers",
+                5=>"Personal notes · ideas and reminders",
+                6=>"General · main points",
+                _=>"Automatic · match the conversation"
+            };
+        }
+        if(_step==5 && TourSummary.SelectedItem is SummaryOption option)
+            TourDetail.Text=option.Choice is {} model
+                ? (model.Fits(Notes.FreeGB()) ? "Likely to fit. " : "Memory may be tight. ")+
+                    (Available(model.Name)!=null ? "Uses your installed model." : DownloadHint)
+                : option.Excerpts ? "Selects timestamped quotes without Ollama." : "Only the transcript will be saved.";
+    }
+
+    private void TourFolder_Click(object sender,RoutedEventArgs e)
+    {
+        var picker=new Microsoft.Win32.OpenFolderDialog{Title="Save new notes here",InitialDirectory=TourFolder.Text};
+        if(picker.ShowDialog(this)==true) TourFolder.Text=picker.FolderName;
+    }
+
+    private void UpdateTourShortcut()
+    {
+        if (_step is not (1 or 2) || Tour.Visibility != Visibility.Visible) return;
+        bool meeting = _step == 2;
+        var selected = meeting ? _settings.MeetingShortcut : _settings.Shortcut;
+        var standard = meeting ? DictationShortcut.MeetingDefault : DictationShortcut.Default;
+        var active = meeting ? _registeredMeeting : _registeredShortcut;
+        TourKeys.Text = selected.Display();
+        System.Windows.Automation.AutomationProperties.SetName(TourKeys, meeting ? "Meeting shortcut" : "Quick dictation shortcut");
+        TourReset.Visibility = selected == standard && active != null ? Visibility.Collapsed : Visibility.Visible;
+        TourReset.ToolTip = "Use " + standard.Display();
+        TourKeyHint.Text = active == null ? "Click the field and press another combination."
+            : "Choose Next to keep this shortcut, or click the field and press new keys.";
+        TourKeyWarning.Visibility = active == null ? Visibility.Visible : Visibility.Collapsed;
+        TourKeyWarning.Text = active == null ? "Shortcut unavailable. You can still record with the button." : "";
+    }
+
+    private void TourReset_Click(object sender,RoutedEventArgs e)
+    {
+        CancelShortcutChange();
+        if (_step is 1 or 2)
+            AssignShortcut(_step == 2 ? DictationShortcut.MeetingDefault : DictationShortcut.Default);
+    }
+
+    internal void ShowStep(int step)
+    {
+        CancelShortcutChange();
         _step = step;
-        StepText.Text = $"Step {step + 1} of 4";
+        TourScroll.ScrollToTop();
+        TourShortcutPanel.Visibility = step is 1 or 2 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateTourShortcut();
+        StepText.Text = $"Step {step + 1} of 7";
         StepProgress.Value = step + 1;
         TourBack.Visibility = step == 0 ? Visibility.Collapsed : Visibility.Visible;
-        SkipTour.Visibility = step == 3 ? Visibility.Collapsed : Visibility.Visible;
-        TourModel.Visibility = step == 0 && FirstSetup ? Visibility.Visible : Visibility.Collapsed;
-        TourNext.Content = step < 3 ? "Next" : FirstSetup ? "Download & start" : "Done";
+        SkipTour.Visibility = step == 6 ? Visibility.Collapsed : Visibility.Visible;
+        TourModel.Visibility = step == 0 ? Visibility.Visible : Visibility.Collapsed;
+        TourNext.Content = step < 6 ? "Next" : "Apply & start";
+        TourRecording.Visibility=step==3 ? Visibility.Visible : Visibility.Collapsed;
+        TourStorage.Visibility=step==4 ? Visibility.Visible : Visibility.Collapsed;
+        TourSummary.Visibility=step==5 ? Visibility.Visible : Visibility.Collapsed;
+        TourStartup.Visibility=step==6 ? Visibility.Visible : Visibility.Collapsed;
         (TourIcon.Text,TourTitle.Text,TourBody.Text,TourTip.Text,TourDetail.Text) = step switch
         {
             0 => ("\uE720","Your voice, processed on this PC",
                 "Dictate into a text field or record a meeting. Whisper transcribes English locally. Recording starts only when you ask.",
-                FirstSetup ? "Choose your speech model" : "Your speech model",
-                FirstSetup ? "Large v3 Turbo is the default. For a smaller download, choose Base or Tiny. Once downloaded, speech recognition works offline."
-                    : $"{((ModelFile)TourModel.SelectedItem).Label}. Change it in Settings. Switching removes the previous Whisper model after setup succeeds."),
+                "Choose your speech model",
+                "Large v3 Turbo favors accuracy. For lower memory use, try Base or Tiny. Switching removes the old speech model after setup succeeds."),
             1 => ("\uE765","Hold to talk, release to type",
                 "Click where you want text. Hold the shortcut to see the voice meter by your pointer. Release to transcribe. If the app cannot paste safely, the text stays on your clipboard.",
-                _registeredShortcut == null ? "Shortcut unavailable. Choose another in Settings." : _settings.Shortcut.Display(),
-                "Use Record here to copy without pasting. In Settings you can change your microphone, remove fillers or save dictations to the Library."),
+                "Quick dictation · hold to speak",
+                "Use Record here to copy without pasting. You can change shortcuts later in Settings."),
             2 => ("\uE720","Record a meeting",
-                "Ask everyone first. Press the red circle to start. A movable timer appears above other windows. Press the square to finish and transcribe.",
-                _registeredMeeting == null ? "Meeting shortcut unavailable. Choose another in Settings." : $"Press {_settings.MeetingShortcut.Display()} to start or stop",
-                "PC audio includes all sounds and notifications. Headphones reduce echo. Speaker labels are estimates and need a one-time 25 MiB download. Use Win+Tab to move the floating window."),
-            _ => ("\uE8F1","Find your notes and add summaries",
-                "Open Library to search saved transcripts. Settings lets you choose the folder, appearance and summary model. Closing the window keeps the app in the tray.",
-                "AI summaries are optional",
-                "Use Settings → Meeting summaries to select a local Ollama chat model. Ollama and chat models are separate installs. Without them, you still get transcripts and can summarize later.")
+                "Ask everyone first. Use the shortcut or the red button to record. A movable timer stays visible until you stop.",
+                "Meeting · press to start or stop",
+                "Press again or click Stop on the timer. Use headphones on calls. Import audio transcribes a saved file without recording."),
+            3 => ("\uE720","Choose how to record",
+                "Automatic, Meeting and General record the mic and PC. Automatic adapts notes to the transcript. Podcast captures PC sound, including notifications. Lecture, Interview and Personal notes use the mic.",
+                "Your recording defaults",
+                "Auto estimates speakers using an installed model or Fast. Detailed analyzes more audio and takes longer. Off skips labels. The first recording with analysis downloads 31–34 MiB."),
+            4 => ("\uE8B7","Choose where files go",
+                "Library searches the selected notes folder. Existing notes stay where they are. Speech models move to a dedicated folder on the selected drive.",
+                "Local folders",
+                $"App data · {_data}\nSettings, temporary audio (Temp) and private downloads (LocalOllama) stay here."),
+            5 => ("\uE8F1","Choose meeting summaries",
+                "Search transcripts in Library, review quotes or add AI notes. Downloads run when you apply setup. Changing models removes the old private copy. Personal Ollama models stay untouched.",
+                Notes.Suggest(Notes.FreeGB(),GpuCapacity).Fits(Notes.FreeGB()) ? "Suggested for this PC · "+Notes.Suggest(Notes.FreeGB(),GpuCapacity).Name : "Low memory · Try source excerpts",""),
+            _ => ("\uE713","Ready to start",
+                "Launch at sign-in to keep shortcuts available. Closing the window leaves Whisper Windows in the tray. Choose Quit there to exit.",
+                "Windows startup","Recording always requires a button or shortcut. Review speaker labels and action items in Library.")
         };
+        TourOptions_Changed(this,null!);
         UpdateNotice();
-        TourNext.Focus();
+        if(TourScroll.ActualHeight>610) TourNext.Focus();
+        TourScroll.ScrollToTop();
     }
 
     private void TourBack_Click(object sender,RoutedEventArgs e) => ShowStep(Math.Max(0,_step-1));
     private void TourNext_Click(object sender,RoutedEventArgs e)
     {
-        if (_step < 3) ShowStep(_step+1);
+        if (_step < 6) ShowStep(_step+1);
         else TourFinish_Click(sender,e);
     }
 
     private void TourFinish_Click(object sender,RoutedEventArgs e)
     {
+        if(_setupCancel!=null) { _setupCancel.Cancel(); return; }
+        if(sender==SkipTour) { CloseTour(FirstSetup ? TourModel.SelectedItem as ModelFile : null); return; }
+        if(_modelTask is { IsCompleted:false }) { TourNotice.Text="Finishing speech setup. Try again shortly."; return; }
+        if(_refreshing) { TourNotice.Text="Checking installed models. Try Apply again shortly."; return; }
+        var choice=(SummaryOption)TourSummary.SelectedItem;
+        _setupTask=Configure(TourModelsPath.Text,TourModel.SelectedItem as ModelFile,choice.Choice,choice.Excerpts,true);
+    }
+
+    private void CloseTour(ModelFile? speech)
+    {
+        CancelShortcutChange();
         TourModel.SelectionChanged -= TourModelChanged;
         Tour.Visibility = Visibility.Collapsed;
         Shell.Visibility = Visibility.Visible;
         _settings.TourSeen = true;
         SaveSettings();
-        if (_modelTask == null) _modelTask = LoadModelAsync(TourModel.SelectedItem as ModelFile);
+        if (_modelTask == null || speech!=null) _modelTask = LoadModelAsync(speech);
         if (SettingsPage.IsVisible) ReplayTour.Focus();
         else HomeNavButton.Focus();
     }

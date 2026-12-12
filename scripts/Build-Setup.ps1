@@ -57,6 +57,20 @@ foreach ($relative in @('win-arm64', 'win-x86', 'vulkan\linux-x64')) {
     }
 }
 
+# Embed only the published payload paths. The uninstaller never recursively
+# deletes an installation or a user-selected notes folder.
+$uninstallName = 'Uninstall-WhisperWindows.ps1'
+$template = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot $uninstallName)
+$files = @(Get-ChildItem -LiteralPath $publish -File -Recurse | ForEach-Object {
+    $relative = $_.FullName.Substring($publish.Length + 1)
+    if ($relative -match "['\r\n]") { throw "Invalid payload path: $relative" }
+    $relative
+})
+$script = $template -replace '(?m)^__WHISPER_PACKAGE_FILES__\r?$', ($files -join [Environment]::NewLine)
+$uninstall = Join-Path $publish $uninstallName
+Set-Content -LiteralPath $uninstall -Value $script -Encoding UTF8
+Copy-Item -LiteralPath $uninstall -Destination (Join-Path $artifactRoot $uninstallName) -Force
+
 Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $package -CompressionLevel Optimal -Force
 if (!(Test-Path -LiteralPath $package)) { throw 'The app package was not created.' }
 

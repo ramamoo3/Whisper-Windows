@@ -68,10 +68,51 @@ public partial class MainWindow : Window
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Whisper Windows");
     }
 
-    public MainWindow()
+    public MainWindow() : this(false) { }
+
+    // Offscreen layout checks must not initialize audio, hotkeys, tray or Ollama.
+    internal MainWindow(bool layoutOnly)
     {
         InitializeComponent();
-        _settings = LoadSettings();
+        _settings = layoutOnly ? new UserSettings() : LoadSettings();
+        if(!layoutOnly && Environment.GetCommandLineArgs().Contains("--cpu-excerpts"))
+        {
+            _settings.Device=SpeechDevice.Cpu.Id;
+            _settings.Excerpts=true;
+            _settings.VoiceMode=1;
+            SaveSettings();
+        }
+        // Preserve single-source privacy preferences from earlier previews.
+        if (_settings.MeetingMic != _settings.MeetingPC)
+            _settings.Template = !_settings.MeetingMic ? 2 : _settings.Template is 3 or 4 or 5 ? _settings.Template : 5;
+        _changingSources=true;
+        LibraryTemplate.ItemsSource=NoteStyle.ItemsSource=Notes.Templates;
+        NoteStyle.SelectedIndex=Math.Clamp(_settings.Template,0,Notes.Templates.Length-1);
+        LibraryTemplate.SelectedIndex=NoteStyle.SelectedIndex;
+        VoiceMode.ItemsSource=new[]{"Auto","Fast","Detailed","Off"};
+        VoiceMode.SelectedIndex=_settings.DetectSpeakers ? Math.Clamp(_settings.VoiceMode,0,3) : 3;
+        AutoOllama.IsChecked=_settings.AutoOllama;
+        UseQuotes.IsChecked=_settings.Excerpts;
+        if(!_settings.MeetingMic && !_settings.MeetingPC)
+        {
+            NoteStyle.SelectedIndex=-1;
+            Sources.Text="Choose Notes to enable meeting audio.";
+        }
+        else UpdateSources();
+        _changingSources=false;
+        if(layoutOnly)
+        {
+            _tray=null!;
+            _trayIcon=null!;
+            _trayCopy=null!;
+            _trayMenu=null!;
+            SpeechPicker.ItemsSource=ModelFile.Speech;
+            SpeechPicker.SelectedIndex=0;
+            SetActivePage(false);
+            SetStatus(State.Ready,"Ready to dictate","Hold your shortcut in a text field, then release to transcribe.");
+            UpdateShortcutLabel();
+            return;
+        }
         InitNotes();
         HistoryList.ItemsSource = _history;
         VersionText.Text = "Version " + Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0].Replace("-preview.", " Preview ");
@@ -214,7 +255,7 @@ public partial class MainWindow : Window
 
     private void BeginCapture(bool held)
     {
-        if (_closing || Tour.IsVisible || _state != State.Ready) return;
+        if (_closing || _deleting || Tour.IsVisible || _state != State.Ready) return;
 
         var foreground = held ? PasteTarget.ForegroundWindow : IntPtr.Zero;
         var target = foreground != IntPtr.Zero && foreground != _windowSource?.Handle
@@ -308,11 +349,15 @@ public partial class MainWindow : Window
             if (capture.Audio.Length < 8000)
             {
                 SetStatus(State.Ready, "Recording was too short", "Hold the shortcut a little longer.");
+                _overlay.ShowResult(OverlayResult.TooShort);
+                showResult = true;
                 return;
             }
             if (!capture.HasSignal)
             {
                 SetStatus(State.Ready, "No microphone signal detected", "Check whether your microphone is muted.");
+                _overlay.ShowResult(OverlayResult.NoSignal);
+                showResult = true;
                 return;
             }
 
@@ -325,36 +370,44 @@ public partial class MainWindow : Window
                 return text.ToString().Trim();
             }, token);
             token.ThrowIfCancellationRequested();
-            if (transcript.Length == 0)
+            if (!TranscriptClipboard.HasWords(transcript))
             {
-                SetStatus(State.Ready, "No speech detected", "Check your microphone and try again.");
+                SetStatus(State.Ready, "No words recognized", "Nothing copied. Check your microphone in Settings and try again.");
+                _overlay.ShowResult(OverlayResult.NoSpeech);
+                showResult = true;
                 return;
             }
 
             if (_settings.Clean) transcript = Notes.Clean(transcript);
-            if (transcript.Length == 0)
+            if (!TranscriptClipboard.HasWords(transcript))
             {
                 SetStatus(State.Ready,"Only filler words detected","Nothing copied.");
+                _overlay.ShowResult(OverlayResult.NoSpeech);
+                showResult = true;
                 return;
             }
             string? saveError = null;
+            var item = new Dictation(DateTime.Now, transcript, Guid.NewGuid());
             if (_settings.Persist)
             {
-                try { await SaveDictation(transcript, token); }
+                try { await SaveDictation(item, token); item = item with { Saved = true }; }
                 catch (Exception ex) { saveError = ex.Message; }
             }
-            _history.Insert(0, new Dictation(DateTime.Now.ToString("t"), transcript));
+            _history.Insert(0, item);
             while (_history.Count > 8) _history.RemoveAt(_history.Count - 1);
             UpdateHistory();
             var copied = await TryCopyAsync(transcript, token);
             var result = copied ? await PasteTarget.TryPasteAsync(target, token, transcript) : PasteOutcome.NoTarget;
             token.ThrowIfCancellationRequested();
-            var title = !copied ? "Transcript ready in history" : result == PasteOutcome.Sent ? "Paste sent" : "Copied to clipboard";
-            var detail = !copied ? "The clipboard was busy. Use Copy in recent dictation."
+            // Finding and checking the paste target can take over a second.
+            if (copied && target != null)
+                copied = await TranscriptClipboard.MatchesAsync(transcript, System.Windows.Clipboard.GetText, token);
+            var title = !copied ? "Clipboard copy unconfirmed" : result == PasteOutcome.Sent ? "Paste sent" : "Copied to clipboard";
+            var detail = !copied ? "Go to Record → Recent dictations and select Copy."
                 : result == PasteOutcome.Sent ? "The transcript is also on the clipboard."
                 : result == PasteOutcome.Blocked ? "The paste shortcut could not be sent."
                 : "No matching text field was available for automatic paste.";
-            SetStatus(State.Ready, title, saveError == null ? detail : "Could not save dictation. " + saveError);
+            SetStatus(State.Ready, title, saveError == null ? detail : detail + " Could not save dictation. " + saveError);
             _overlay.ShowResult(!copied ? OverlayResult.TranscriptReady
                 : result == PasteOutcome.Sent ? OverlayResult.PasteSent : OverlayResult.Copied);
             showResult = true;
@@ -398,7 +451,7 @@ public partial class MainWindow : Window
         var shortcut = id == _hotkeyId ? _registeredShortcut : id == _meetingHotkeyId ? _registeredMeeting : null;
         if (shortcut is not { } binding) return IntPtr.Zero;
         handled = true;
-        if (_closing || Tour.IsVisible) return IntPtr.Zero;
+        if (_closing || (Tour.IsVisible && _listening != TourKeys)) return IntPtr.Zero;
         if (_listening != null)
         {
             AssignShortcut(binding);
@@ -421,6 +474,12 @@ public partial class MainWindow : Window
         _shortcutTimer.Start();
         _listening.Text = "Press shortcut…";
         _lastShortcutKey = 0;
+        if (_listening == TourKeys)
+        {
+            TourKeyWarning.Visibility = Visibility.Collapsed;
+            TourKeyHint.Text = "Use Win, Ctrl or Alt with a key. Press Esc to cancel.";
+            return;
+        }
         ShortcutWarning.Visibility = Visibility.Collapsed;
         ShortcutHelp.Text = "Use Win, Ctrl or Alt with a key. Press Esc to cancel.";
     }
@@ -472,7 +531,8 @@ public partial class MainWindow : Window
     private void AssignShortcut(DictationShortcut shortcut)
     {
         _lastShortcutKey = shortcut.Key;
-        bool meeting = _listening == MeetingKeys;
+        bool tour = Tour.Visibility == Visibility.Visible;
+        bool meeting = tour ? _step == 2 : _listening == MeetingKeys;
         if (!shortcut.IsValid)
         {
             ShowShortcutWarning("Use Win, Ctrl or Alt with a letter, number, punctuation key or F1–F11.");
@@ -499,14 +559,27 @@ public partial class MainWindow : Window
             _settings.TriggerVirtualKey = shortcut.Key;
             _settings.TriggerModifiers = shortcut.Modifiers;
         }
-        CancelShortcutChange();
-        ShortcutHelp.Text = SaveSettings() ? "Shortcut saved. Click either field to change it."
+        if (_listening != null) CancelShortcutChange();
+        else UpdateShortcutLabel();
+        var saved = SaveSettings();
+        if (tour)
+        {
+            TourKeyHint.Text = saved ? "Shortcut saved. Choose Next to continue." : "Shortcut active for this session only.";
+            TourNext.Focus();
+        }
+        else ShortcutHelp.Text = saved ? "Shortcut saved. Click either field to change it."
             : "Shortcut active for this session only. Settings could not be saved.";
     }
 
     private void ShowShortcutWarning(string text)
     {
         if (_listening != null) _listening.Text = "Try again…";
+        if (Tour.Visibility == Visibility.Visible && _step is 1 or 2)
+        {
+            TourKeyWarning.Text = text;
+            TourKeyWarning.Visibility = Visibility.Visible;
+            return;
+        }
         ShortcutWarning.Text = text;
         ShortcutWarning.Visibility = Visibility.Visible;
     }
@@ -523,6 +596,7 @@ public partial class MainWindow : Window
 
     private void UpdateShortcutLabel()
     {
+        UpdateTourShortcut();
         DictationKeys.Text = _settings.Shortcut.Display();
         MeetingKeys.Text = _settings.MeetingShortcut.Display();
         HotkeyHint.Text = _registeredShortcut == null ? "Shortcut unavailable" : DictationKeys.Text;
@@ -535,19 +609,14 @@ public partial class MainWindow : Window
             var missing = new List<string>();
             if (_registeredShortcut == null) missing.Add(DictationKeys.Text);
             if (_registeredMeeting == null) missing.Add(MeetingKeys.Text);
-            ShowShortcutWarning("Unavailable shortcut · " + string.Join(" / ", missing) + ". Click to reassign.");
+            ShortcutWarning.Text = "Unavailable shortcut · " + string.Join(" / ", missing) + ". Click to reassign.";
+            ShortcutWarning.Visibility = Visibility.Visible;
         }
     }
 
     private void Window_Deactivated(object? sender, EventArgs e) => CancelShortcutChange();
     private void HomeNav_Click(object sender, RoutedEventArgs e) => SetActivePage(false);
     private void SettingsNav_Click(object sender, RoutedEventArgs e) => SetActivePage(true);
-
-    private void SummaryLink_Click(object sender, RoutedEventArgs e)
-    {
-        SetActivePage(true);
-        Dispatcher.InvokeAsync(() => SummaryCard.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
-    }
 
     private void SetActivePage(bool settings)
     {
@@ -559,6 +628,7 @@ public partial class MainWindow : Window
         PageTitle.Text = settings ? "Settings" : "Record";
         HomeNavButton.IsChecked = !settings;
         SettingsNavButton.IsChecked = settings;
+        if(settings && !_ollamaOnline && !_refreshing && !_settings.Excerpts) _ = RefreshModels();
     }
 
     private void ShowPage(bool settings)
@@ -602,19 +672,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OpenModelFolder_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var folder = Path.Combine(_data, "Models");
-            Directory.CreateDirectory(folder);
-            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
-        }
-        catch (Exception ex) { SettingsMessage.Text = ex.Message; }
-    }
-
     private void UpdateHistory()
     {
+        if (LibraryPage.IsVisible) Search();
         HistoryEmptyText.Visibility = _history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClearHistoryButton.IsEnabled = _history.Count != 0;
         ClearHistoryButton.Visibility = _history.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -635,19 +695,11 @@ public partial class MainWindow : Window
     {
         var copied = await TryCopyAsync(transcript, CancellationToken.None);
         if (_state == State.Ready && !_closing)
-            StatusDetail.Text = copied ? "Dictation copied to the clipboard." : "Clipboard is busy. Try Copy again.";
+            StatusDetail.Text = copied ? "Dictation copied to the clipboard." : "Could not verify clipboard text. Try Copy again.";
     }
 
-    private static async Task<bool> TryCopyAsync(string text, CancellationToken token)
-    {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            token.ThrowIfCancellationRequested();
-            try { System.Windows.Clipboard.SetText(text); return true; }
-            catch (COMException) { await Task.Delay(35, token); }
-        }
-        return false;
-    }
+    private static Task<bool> TryCopyAsync(string text, CancellationToken token) =>
+        TranscriptClipboard.CopyAsync(text, System.Windows.Clipboard.SetText, System.Windows.Clipboard.GetText, token);
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
@@ -677,6 +729,7 @@ public partial class MainWindow : Window
         _capture = null;
         capture?.Dispose();
         if (_processing is not null) await _processing;
+        if (_setupTask != null) await _setupTask;
         if (_modelTask is not null) await _modelTask;
         if (_meetingTask != null) await _meetingTask;
         _model?.Dispose();
@@ -700,7 +753,27 @@ public partial class MainWindow : Window
 
     private enum State { Meeting, Preparing, SetupError, Ready, Recording, Processing }
 
-    public sealed record Dictation(string Timestamp, string Transcript);
+    public sealed record Dictation(DateTime Recorded, string Transcript, Guid Id, bool Saved = false)
+    {
+        public string Timestamp => Recorded.ToString("t");
+        public bool CanSave => !Saved;
+        public string SaveLabel => Saved ? "Saved" : "Save";
+        internal string FileName => $"Whisper Dictation {Recorded:yyyy-MM-dd HH-mm-ss} {Id:N}.md";
+
+        internal async Task WriteAsync(string folder, CancellationToken token)
+        {
+            Directory.CreateDirectory(folder);
+            var path = Path.Combine(folder,FileName);
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await File.WriteAllTextAsync(temp,Transcript,token);
+                token.ThrowIfCancellationRequested();
+                File.Move(temp,path);
+            }
+            finally { File.Delete(temp); }
+        }
+    }
 
     internal sealed class UserSettings
     {
@@ -739,6 +812,15 @@ public partial class MainWindow : Window
         public string? Summary { get; set; }
         public string Appearance { get; set; } = "System";
         public bool Clean { get; set; }
+        public bool MeetingMic { get; set; } = true;
+        public int VoiceMode { get; set; }
+        public int Template { get; set; }
+        public bool AutoOllama { get; set; } = true;
+        public bool Excerpts { get; set; }
+        public string? ModelFolder { get; set; }
+        public string? ManagedId { get; set; }
+        public bool DetectSpeakers { get; set; } = true;
+        public bool MeetingPC { get; set; } = true;
         public bool Persist { get; set; }
         public bool StartAtLogin { get; set; }
     }

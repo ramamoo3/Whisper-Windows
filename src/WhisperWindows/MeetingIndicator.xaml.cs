@@ -16,7 +16,12 @@ public partial class MeetingIndicator : Window
         InitializeComponent();
         if (SystemParameters.HighContrast)
         {
-            Background = ((System.Windows.Controls.Border)Content).Background = System.Windows.SystemColors.WindowBrush;
+            Stop.Foreground = System.Windows.SystemColors.ControlTextBrush;
+            Stop.Background = System.Windows.SystemColors.ControlBrush;
+            Stop.BorderBrush = System.Windows.SystemColors.ControlTextBrush;
+            Shadow.Visibility = Visibility.Collapsed;
+            Surface.Background = System.Windows.SystemColors.WindowBrush;
+            Surface.BorderBrush = System.Windows.SystemColors.WindowTextBrush;
             Foreground = System.Windows.SystemColors.WindowTextBrush;
         }
     }

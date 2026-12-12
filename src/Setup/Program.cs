@@ -27,7 +27,7 @@ internal static class Program
         {
             using var dialog = new Form
             {
-                Text = Title, ClientSize = new Size(420, 128), StartPosition = FormStartPosition.CenterScreen,
+                Text = Title, ClientSize = new Size(440, 178), StartPosition = FormStartPosition.CenterScreen,
                 FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
                 ControlBox = false, BackColor = Color.FromArgb(238, 238, 240),
                 Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!)
@@ -41,15 +41,36 @@ internal static class Program
             {
                 Style = ProgressBarStyle.Marquee, Location = new Point(24, 73), Size = new Size(372, 13)
             };
+            var cpu = new CheckBox
+            {
+                Text="Use CPU transcription and source excerpts",
+                AutoSize=true,Location=new Point(24,98),TabIndex=0
+            };
+            var begin=new Button {Text="Install",Location=new Point(316,134),Size=new Size(92,32),TabIndex=1};
+            var cancel=new Button {Text="Cancel",Location=new Point(216,134),Size=new Size(92,32),TabIndex=2};
+            label.Text="Set up Whisper Windows";
+            progress.Visible=false;
+            dialog.Controls.Add(new Label {Text="Leave unchecked to use your saved settings or automatic GPU selection.",Location=new Point(24,58),Size=new Size(400,38)});
+            dialog.Controls.AddRange([cpu,begin,cancel]);
+            cancel.Click+=(_,_)=>dialog.Close();
+            dialog.AcceptButton=begin;
+            dialog.CancelButton=cancel;
             dialog.Controls.Add(label);
             dialog.Controls.Add(progress);
-            dialog.Shown += async (_, _) =>
+            begin.Click += async (_, _) =>
             {
                 try
                 {
+                    begin.Enabled=cancel.Enabled=cpu.Enabled=false;
+                    dialog.CancelButton=null;
+                    label.Text="Installing Whisper Windows";
+                    foreach(Control control in dialog.Controls)
+                        if(control is Label && control!=label) control.Visible=false;
+                    progress.Visible=true;
                     var executable = await Task.Run(Install);
                     Process.Start(new ProcessStartInfo(executable)
                     {
+                        Arguments=cpu.Checked ? "--cpu-excerpts" : "",
                         WorkingDirectory = Path.GetDirectoryName(executable)!, UseShellExecute = true
                     });
                 }
@@ -80,7 +101,7 @@ internal static class Program
             using var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("WhisperWindows.zip")
                 ?? throw new InvalidDataException("The setup payload is missing.");
             ZipFile.ExtractToDirectory(payload, staging);
-            foreach (var file in new[] { Executable, @"Assets\whisper-windows-neon.ico", @"runtimes\win-x64\whisper.dll", @"runtimes\vulkan\win-x64\whisper.dll" })
+            foreach (var file in new[] { Executable, "Uninstall-WhisperWindows.ps1", @"Assets\whisper-windows-neon.ico", @"runtimes\win-x64\whisper.dll", @"runtimes\vulkan\win-x64\whisper.dll" })
                 if (!File.Exists(Path.Combine(staging, file)))
                     throw new InvalidDataException("The setup payload is incomplete. Download setup again.");
 
@@ -100,6 +121,7 @@ internal static class Program
         var appPath = Path.Combine(destination, Executable);
         CreateStartMenuShortcut(destination, appPath);
         UpdateStartupPath(local, appPath);
+        RegisterUninstall(destination, appPath);
         return appPath;
     }
 
@@ -129,6 +151,21 @@ internal static class Program
         shortcut.WorkingDirectory = directory;
         shortcut.IconLocation = Path.Combine(directory, @"Assets\whisper-windows-neon.ico") + ",0";
         shortcut.Save();
+    }
+
+    private static void RegisterUninstall(string directory, string executable)
+    {
+        var script = Path.Combine(directory,"Uninstall-WhisperWindows.ps1");
+        var shell = Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
+        using var key = Registry.CurrentUser.CreateSubKey(
+            @"Software\Microsoft\Windows\CurrentVersion\Uninstall\WhisperWindows");
+        key.SetValue("DisplayName", AppName);
+        key.SetValue("DisplayIcon", executable);
+        key.SetValue("DisplayVersion", FileVersionInfo.GetVersionInfo(executable).ProductVersion?.Split('+')[0] ?? "");
+        key.SetValue("InstallLocation", directory);
+        key.SetValue("UninstallString", $"\"{shell}\" -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{script}\"");
+        key.SetValue("NoModify",1,RegistryValueKind.DWord);
+        key.SetValue("NoRepair",1,RegistryValueKind.DWord);
     }
 
     private static void UpdateStartupPath(string local, string appPath)

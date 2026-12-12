@@ -16,6 +16,12 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
     internal static readonly ModelFile Voices = new("Speaker detection · 25 MiB","wespeaker_en_voxceleb_resnet34.onnx",26534404,
         "6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx");
+    internal static readonly ModelFile FastVoices = new("3D-Speaker CAM++ · 28 MiB","3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",29596979,
+        "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5",
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx");
+    internal static readonly ModelFile Segmentation = new("Speaker turns · 5.7 MiB","pyannote-segmentation-3.0.onnx",5992913,
+        "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+        "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/main/model.onnx");
     private static readonly HttpClient Downloads = new();
 
     internal async Task<bool> Valid(string path, CancellationToken token)
@@ -64,7 +70,7 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
 
 public partial class MainWindow
 {
-    private string Models => Path.Combine(_data,"Models");
+    private string Models => _settings.ModelFolder ?? Path.Combine(_data,"Models");
 
     private string _backendLabel = "Dictation";
     private bool _settingDevice;
@@ -91,11 +97,12 @@ public partial class MainWindow
             var path = await selected.Ensure(Models,progress,token);
             DeviceStatus.Text = "Loading speech engine…";
             ModelDetail.Text = "Loading " + selected.Label;
-            var devices = await Task.Run(SpeechDevice.Discover,token);
+            var devices = await Task.Run(()=>SpeechDevice.Discover(preference==SpeechDevice.Cpu.Id),token);
             _settingDevice = true;
             try
             {
                 DevicePicker.ItemsSource = devices;
+                if (_initialLoad) Suggestions.SelectedItem=Notes.Suggest(Notes.FreeGB(),GpuCapacity);
                 DevicePicker.SelectedItem = devices.FirstOrDefault(d => d.Id == preference) ?? SpeechDevice.Auto;
             }
             finally { _settingDevice = false; }
@@ -112,6 +119,7 @@ public partial class MainWindow
                 }
             },token);
             _model = result.Model;
+            bool retryGpuOnRestart=_settings.Device==SpeechDevice.Cpu.Id && preference==SpeechDevice.Auto.Id && result.Active.Index<0;
             _settings.Device = preference;
             _settings.Speech = selected.Name;
             SpeechPicker.SelectedItem = selected;
@@ -119,6 +127,7 @@ public partial class MainWindow
             DeviceStatus.Text = result.Active.Index >= 0
                 ? $"{result.Warning}Active GPU · {result.Active.Name} ({result.Active.Backend})"
                 : result.Warning.Length > 0 ? result.Warning : "Active device · CPU";
+            if (retryGpuOnRestart) DeviceStatus.Text="CPU session · Quit from the tray and reopen to scan for a GPU.";
             ModelDetail.Text = $"{selected.Label} · {result.Active.Backend}";
             if (SaveSettings() && (selected != previous || _initialLoad))
             {
