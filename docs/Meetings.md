@@ -1,6 +1,6 @@
 # Recording and meeting notes
 
-**Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under Speech recognition and quit from the tray before reopening. To use AI summaries again, uncheck source excerpts and select a local model.
+**Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under Speech recognition and quit from the tray before reopening. To use AI summaries again, select a local model in Meeting summaries.
 
 ## Start a meeting
 
@@ -35,7 +35,7 @@ The uninstaller removes the installed application, its Start menu and sign-in en
 
 ## Build and checks
 
-From the repository root with .NET 10 SDK on Windows x64, run `dotnet publish src/WhisperWindows -c Release -r win-x64 --self-contained true -o artifacts/Preview`. The source checkout excludes generated builds, private notes and model caches. Double-click **Start-Preview.cmd** in the project root after building. A fresh checkout uses Large v3 Turbo by default and can download llama.cpp for summaries.
+From the repository root with .NET 10 SDK on Windows x64, run `dotnet publish src/WhisperWindows -c Release -r win-x64 --self-contained true -o artifacts/Preview`. The source checkout excludes generated builds, private notes and model caches. Double-click **Start-Preview.cmd** in the project root after building. A fresh checkout uses Large v3 Turbo by default and includes llama.cpp for summaries.
 
 Run `dotnet run --project tests/Checks` for the basic checks. For speaker benchmarks place the verified speaker models in `local-data/Models` and append `-- --voices <16k-mono.wav> 1800 0` to replay 30 minutes in Auto. Set duration to 0 to use the clip once. The final argument is the maximum voices per source (0 for Auto). For integration tests place `pyannote-segmentation-3.0.onnx` next to the voice model and append `-- <original-whisper-model-filename.bin> <wespeaker.onnx> <mono.wav>`. Use a short English sample starting immediately with a commitment due Friday. Use `--storage-live` for the optional model-download and replacement test (about 4.4 GB of network traffic).
 
@@ -84,6 +84,6 @@ Summaries run in a private local process. The app stops it after writing a draft
 
 ## Reading and removing notes
 
-Choose **Library** and select a note. The list stays narrow so the reading area can grow. Select **Summarize meeting** to regenerate a draft from an existing transcript. To get prose, select a local chat model and turn off **Source excerpts**.
+Choose **Library** and select a note. The list stays narrow so the reading area can grow. Select **Summarize meeting** to regenerate a draft from an existing transcript. To get prose, choose a local model under **Meeting summaries**.
 
 Choose one note, Ctrl-click several, or Shift-click a range. Select **Delete** and review the confirmation. Saved Markdown files go to the Windows Recycle Bin where supported. Other drives may delete permanently. Removing a session-only dictation cannot be undone. Original imported audio files stay in place.

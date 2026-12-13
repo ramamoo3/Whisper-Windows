@@ -1,4 +1,4 @@
-# Whisper Windows · v0.63 preview
+# Whisper Windows · v0.63
 
 **Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under Speech recognition and quit from the tray before reopening. To use AI summaries again, select a local model in Meeting summaries.
 
@@ -86,6 +86,6 @@ Summaries run in a private local process. The app stops it after writing a draft
 
 ## Reading and removing notes
 
-Choose **Library** and select a note. The list stays narrow so the reading area can grow. Select **Summarize meeting** to regenerate a draft from an existing transcript. To get prose, select a local chat model and turn off **Source excerpts**.
+Choose **Library** and select a note. The list stays narrow so the reading area can grow. Select **Summarize meeting** to regenerate a draft from an existing transcript. To get prose, choose a local model under **Meeting summaries**.
 
 Choose one note, Ctrl-click several, or Shift-click a range. Select **Delete** and review the confirmation. Saved Markdown files go to the Windows Recycle Bin where supported. Other drives may delete permanently. Removing a session-only dictation cannot be undone. Original imported audio files stay in place.
