@@ -14,6 +14,7 @@ internal readonly record struct FeedbackPalette(int First,int Last,int Base)
         FeedbackTheme.Cyberpunk=>new(0x00fafa,0xff158d,0x100922),
         FeedbackTheme.Psychedelic=>new(0xff9b52,0xe151ff,0x200e26),
         FeedbackTheme.PointCloud=>new(0xb6afff,0x467eff,0x0e0d20),
+        FeedbackTheme.TheOG=>new(0x3de0fa,0xfd68ba,0x15122c),
         _=>new(0x86b7ff,0xcebafa,0x171921)
     };
     private static Color Tone(int c,byte a=255)=>Color.FromArgb(a,(byte)(c>>16),(byte)(c>>8),(byte)c);
@@ -36,6 +37,9 @@ public partial class MainWindow
         "AccentFillColorDefaultBrush","SubtleFillColorSecondaryBrush","ControlFillColorDefaultBrush"];
     private bool ApplyPalette(bool light)
     {
+        Resources["ConfirmSurface"]=SystemParameters.HighContrast ? System.Windows.SystemColors.WindowBrush : FeedbackPalette.Paint(light?0xFAFAFC:0x25262D);
+        Resources["DeleteInk"]=SystemParameters.HighContrast ? Foreground : FeedbackPalette.Paint(light?0x993C45:0xE7A0A5);
+        Resources["SaveInk"]=SystemParameters.HighContrast ? Foreground : FeedbackPalette.Paint(light?0x31755F:0x91CBBA);
         bool custom=_preset!=FeedbackTheme.Default && !SystemParameters.HighContrast;
         Stage.Visibility=custom ? Visibility.Visible : Visibility.Collapsed;
         LeftWave.Visibility=RightWave.Visibility=custom ? Visibility.Collapsed : Visibility.Visible;

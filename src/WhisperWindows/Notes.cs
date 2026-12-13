@@ -11,15 +11,17 @@ internal static partial class Notes
 {
     public const string Divider = "\n## Transcript\n";
     internal static readonly AsyncLocal<HttpClient?> PrivateClient = new();
-    private static HttpClient Client => PrivateClient.Value ?? SharedClient;
-    private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect=false, UseProxy=false })
+    private static HttpClient Client => PrivateClient.Value ?? throw new InvalidOperationException("No local summary session.");
+
+    public static string RemoveFillers(string input)
     {
-        BaseAddress = new Uri("http://127.0.0.1:11434/api/"), Timeout = TimeSpan.FromMinutes(4)
-    };
+        var text = Regex.Replace(input,@"(?i)\b(?:u+h+m*|u+m+|e+r+m+|a+h+m+)\b[, ]*", "");
+        return Regex.Replace(text,@"[ \t]+([.,?!])","$1").Trim(' ', ',');
+    }
 
     public static string Clean(string input)
     {
-        var text = Regex.Replace(input,@"(?i)\b(?:u+h+m*|u+m+|e+r+m+|a+h+m+)\b[, ]*", "");
+        var text=RemoveFillers(input);
         // Limit replacements to explicit, short corrections with a clear boundary.
         text = Regex.Replace(text,@"(?i)\b[\w'-]+,\s*(?:no,?\s+I mean|I mean|sorry,?\s+make that|no,?\s+make that),?\s+(?=\w)", "");
         text = Regex.Replace(text,@"\s+([.,?!])","$1");
@@ -39,68 +41,22 @@ internal static partial class Notes
         return GlobalMemoryStatusEx(ref info) ? info.Free / 1e9 : 0;
     }
 
-    internal record Choice(string Name,long Size,string Description="",long MinimumSize=0,string Tier="")
+    internal record Choice(string Name,long Size,string Description="",string Tier="")
     {
         public string CatalogLabel => Tier.Length==0 ? ToString() : $"{Tier} · {this}";
-        public bool Matches(string tag) => Name==tag || (!tag.Contains(':') && Name==tag+":latest");
-        public string Download => MinimumSize > 0 ? $"{MinimumSize/1e9:0.0}–{Size/1e9:0.0} GB"
-            : Size < 1000000000 ? $"{Size/1e6:0} MB" : $"{Size/1e9:0.0} GB";
+        public string Download => $"{Size/1e9:0.00} GB";
         public override string ToString() => $"{Name} · {Download}";
         public double EstimatedGB => Size/1e9 * 1.3 + 3;
         public bool Fits(double free) => EstimatedGB < free;
     }
 
-    // The picker is ordered by hardware tier. Keep download size separate
-    // from the conservative memory estimate and never pull during discovery.
-    internal static readonly Choice[] Catalog = [
-        new("gemma3:1b",806_000_000,"Smallest download. Use for brief notes and check details.",Tier:"Entry-level"),
-        new("granite3.3:2b",1_500_000_000,"Compact model for meeting summaries on CPU.",Tier:"Entry-level"),
-        new("lfm3:1.7b",1_700_000_000,"For quick recaps on limited hardware. May fall back to excerpts.",1_100_000_000,"Entry-level"),
-        new("granite4.1:3b",2_100_000_000,"For extracting decisions and tasks from meeting transcripts.",Tier:"Mid-range"),
-        new("qwen3.5:4b",4_000_000_000,"For discussions with several topics. Allow extra time on CPU.",3_300_000_000,"Mid-range"),
-        new("granite4.1:8b",5_300_000_000,"For detailed summaries and action items on PCs with ample memory.",Tier:"High-end"),
-        new("qwen3.5:9b",7_600_000_000,"Optional for complex discussions. Expect a larger download and longer processing.",6_600_000_000,"High-end")
-    ];
-
-    // Preserve existing private selections and their cleanup receipts even
-    // after retiring a tag from new downloads.
-    private static readonly Choice[] EarlierModels = [
-        new("qwen3.5:2b",3_100_000_000),new("granite4:3b",2_100_000_000),
-        new("phi4-mini:3.8b",2_500_000_000),new("gemma4:e2b",7_500_000_000),
-        new("gemma",5_000_000_000),new("qwen2.5:3b",1_900_000_000)
-    ];
-    internal static Choice? Known(string? tag)=>Catalog.Concat(EarlierModels).FirstOrDefault(m=>m.Name==tag);
-
-    internal static Choice Suggest(double free,ulong dedicatedBytes=0)
-    {
-        if(free>=12 && dedicatedBytes>=8_000_000_000) return Known("granite4.1:8b")!;
-        if(free>=9 && (dedicatedBytes==0 || dedicatedBytes>=4_000_000_000)) return Known("qwen3.5:4b")!;
-        if(free>=6.5) return Known("granite4.1:3b")!;
-        return Known("granite3.3:2b")!.Fits(free) ? Known("granite3.3:2b")! : Known("gemma3:1b")!;
-    }
-
-    internal static async Task<List<Choice>> Installed(CancellationToken token)
-    {
-        var data = await Client.GetFromJsonAsync<JsonElement>("tags",token);
-        return data.GetProperty("models").EnumerateArray()
-            .Select(m => new Choice(m.GetProperty("name").GetString()!,m.GetProperty("size").GetInt64()))
-            .Where(m => m.Size > 0 && !m.Name.Contains("cloud",StringComparison.OrdinalIgnoreCase))
-            .OrderBy(m => m.Size).ToList();
-    }
+    internal static Choice? Known(string? tag)=>LocalSummary.Downloads.FirstOrDefault(m=>m.Name==tag);
 
     private static async Task<JsonElement> Post(string endpoint,object request,CancellationToken token)
     {
         using var response = await Client.PostAsJsonAsync(endpoint,request,token);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<JsonElement>(token);
-    }
-
-    internal static async Task<bool> IsLocalChat(string model,CancellationToken token)
-    {
-        var details = await Post("show",new {model},token);
-        return !details.TryGetProperty("remote_host",out _) && !details.TryGetProperty("remote_model",out _) &&
-            details.TryGetProperty("model_info",out var info) && info.TryGetProperty("general.architecture",out _) &&
-            details.TryGetProperty("capabilities",out var skills) && skills.EnumerateArray().Any(v=>v.GetString()=="completion");
     }
 
     private static readonly Regex TrackLine = new(
@@ -119,6 +75,23 @@ internal static partial class Notes
             if (m.Success) result.Add(new(i,m.Groups["source"].Value,m.Groups["speaker"].Value,lines[i].TrimEnd('\r')));
         }
         return result;
+    }
+
+    internal static string CorrectTurn(string note,ReviewLine row,int offset,string heard,string replacement)
+    {
+        if(!TextRules.Phrase(heard) || !TextRules.Phrase(replacement) || heard==replacement)
+            throw new ArgumentException("Use two different words or short phrases of up to 64 characters.");
+        if(!Review(note).Contains(row)) throw new IOException("Transcript changed. Reopen this note.");
+        var speech=TrackLine.Match(row.Display).Groups["speech"];
+        if(offset<0 || offset>speech.Length-heard.Length || speech.Value.Substring(offset,heard.Length)!=heard)
+            throw new ArgumentException("Select a word or phrase within one spoken line.");
+        if(offset>0 && char.IsLetterOrDigit(speech.Value[offset-1]) ||
+           offset+heard.Length<speech.Length && char.IsLetterOrDigit(speech.Value[offset+heard.Length]))
+            throw new ArgumentException("Select complete words.");
+        var lines=note.Split('\n');
+        int start=speech.Index+offset;
+        lines[row.Index]=lines[row.Index].Remove(start,heard.Length).Insert(start,replacement);
+        return string.Join("\n",lines);
     }
 
     internal static string Relabel(string note,ReviewLine selected,string name,bool all)
@@ -199,7 +172,7 @@ internal static partial class Notes
         return notes.TrimEnd('\n')+"\n\n"+DraftStart+Digest(draft)+" -->\n"+draft+DraftEnd+"\n"+original[start..];
     }
 
-    internal static async Task Summarize(string path,string model,CancellationToken token,Template template=Template.Automatic,bool excerpts=false,IProgress<string>? progress=null)
+    internal static async Task<bool> Summarize(string path,string model,CancellationToken token,Template template=Template.Automatic,bool excerpts=false,IProgress<string>? progress=null)
     {
         var snapshot = await File.ReadAllTextAsync(path,token);
         var original = snapshot.Replace("\r\n","\n");
@@ -207,14 +180,8 @@ internal static partial class Notes
         if (start < 0) throw new InvalidDataException("This file has no meeting transcript.");
         var transcript = original[(start+Divider.Length)..].Trim();
         if (transcript.Length == 0) throw new InvalidDataException("No speech detected.");
-        if (!excerpts)
-        {
-            var local = (await Installed(token)).FirstOrDefault(m => m.Matches(model))
-                ?? throw new InvalidOperationException("Select an installed local Ollama model in Settings.");
-            if (!await IsLocalChat(model,token))
-                throw new InvalidOperationException("Choose a verified local model.");
-            if (!local.Fits(FreeGB())) throw new InvalidOperationException("Low available RAM. Free memory or choose a smaller model.");
-        }
+        if(!excerpts && (!LocalSummary.IsLlama(model) || PrivateClient.Value==null))
+            throw new InvalidOperationException("Select a downloaded model in Settings.");
         var summary=await Task.Run(async ()=>
         {
             var source=Passages(transcript);
@@ -235,6 +202,7 @@ internal static partial class Notes
             if (snapshot != await File.ReadAllTextAsync(path,token)) throw new IOException("Meeting edited during summary. Retry.");
             token.ThrowIfCancellationRequested();
             File.Move(temp,path,true);
+            return summary.Split('\n').Contains("## Summary");
         }
         finally { File.Delete(temp); }
     }

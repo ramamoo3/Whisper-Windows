@@ -11,17 +11,15 @@ public partial class MainWindow
 {
     private string Folder => _settings.Folder ?? Path.Combine(_data,"Notes");
     private CancellationTokenSource? _search;
-    private bool _refreshing;
-    private bool _ollamaOnline;
-    private bool AutoStartSummary => _settings.ManagedId==null && OllamaStartup.ShouldStart(_settings.AutoOllama,_settings.Excerpts,_settings.Summary);
+    private string PrivateReady => $"Active · {_settings.Summary}";
 
-    private void LaunchOllama_Click(object sender,RoutedEventArgs e) => _=RefreshModels(true);
-    private void AutoOllama_Click(object sender,RoutedEventArgs e)
+    private void NoteToolbar_SizeChanged(object sender,SizeChangedEventArgs e)
     {
-        if(_setupCancel!=null) return;
-        _settings.AutoOllama=AutoOllama.IsChecked==true;
-        if(!SaveSettings()) Advice.Text="Startup preference applies to this session only.";
-        if(AutoStartSummary && !_ollamaOnline) _=RefreshModels(true);
+        var width=e.NewSize.Width;
+        NoteToolbar.Tag=width<860 ? "Compact" : "Full";
+        LibraryPersist.Content=width<860 ? "Auto-save" : "Auto-save new dictations";
+        NotesFolderButton.Content=width<610 ? "Folder" : width<660 ? "Open folder" : "Open notes folder";
+        ReviewSpeakers.Content=width<550 ? "" : width<610 ? "Speakers" : "Edit speakers";
     }
 
     private void InitNotes()
@@ -29,24 +27,58 @@ public partial class MainWindow
         FolderLabel.Text = Folder;
         ModelsPath.Text = Models;
         DataPath.Text = _data;
-        PrivatePath.Text="Private summary downloads · "+PrivateRoot;
+        PrivatePath.Text="Private summary downloads · "+ActiveRoot;
         AudioPath.Text = Path.Combine(_data,"Temp");
         UpdateStorageHint();
-        Cleanup.IsChecked = _settings.Clean;
-        LibraryPersist.IsChecked = Persist.IsChecked = _settings.Persist;
+        InitTextOptions();
         Theme.ItemsSource = new[] { "System","Light","Dark" };
         Theme.SelectedItem = _settings.Appearance;
         SpeechPicker.ItemsSource = ModelFile.Speech;
         SpeechPicker.SelectedItem = ModelFile.Speech.FirstOrDefault(m => m.Name == _settings.Speech) ?? ModelFile.Speech[0];
-        _ = RefreshModels(AutoStartSummary);
+        InitSummaries();
     }
 
-    private void Help_Click(object sender,RoutedEventArgs e) =>
-        System.Windows.MessageBox.Show(this,((Button)sender).ToolTip.ToString(),"Whisper Windows");
+    private TaskCompletionSource<bool>? _answer;
+    internal async Task<bool> ConfirmAsync(string title,string message,string action)
+    {
+        if(_answer!=null || _closing) return false;
+        var previous=System.Windows.Input.Keyboard.FocusedElement;
+        _answer=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ConfirmTitle.Text=title;
+        ConfirmDetails.Text=message;
+        ConfirmAccept.Content=action;
+        ConfirmAccept.SetResourceReference(ForegroundProperty,action=="Delete" ? "DeleteInk" : "TextFillColorPrimaryBrush");
+        Shell.IsEnabled=false;
+        Confirmation.Visibility=Visibility.Visible;
+        ConfirmCancel.Focus();
+        try { return await _answer.Task; }
+        finally
+        {
+            Confirmation.Visibility=Visibility.Collapsed;
+            ConfirmDetails.Text="";
+            Shell.IsEnabled=true;
+            _answer=null;
+            if(!_closing && previous is UIElement { IsVisible:true } control) control.Focus();
+        }
+    }
+
+    private void ConfirmCancel_Click(object sender,RoutedEventArgs e)=>_answer?.TrySetResult(false);
+    private void ConfirmAccept_Click(object sender,RoutedEventArgs e)=>_answer?.TrySetResult(true);
+
+    private void Help_Click(object sender,RoutedEventArgs e)
+    {
+        var tip=sender==AnalysisHelp ? AnalysisTip : VoiceTip;
+        var message=((Button)sender).Tag.ToString();
+        tip.Visibility=tip.Text==message && tip.Visibility==Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        tip.Text=message;
+        if(tip.Visibility==Visibility.Visible) tip.BringIntoView();
+    }
 
     private void Preferences_Click(object sender,RoutedEventArgs e)
     {
-        _settings.Clean = Cleanup.IsChecked == true;
+        _settings.SpokenLists=SpokenLists.IsChecked==true;
+        _settings.SmartFormat=SmartFormat.IsChecked==true;
+        _settings.SmartEdit=SmartEdit.IsChecked==true;
         _settings.Persist = (sender == LibraryPersist ? LibraryPersist : Persist).IsChecked == true;
         LibraryPersist.IsChecked = Persist.IsChecked = _settings.Persist;
         UpdateStorageHint();
@@ -102,141 +134,60 @@ public partial class MainWindow
 
     private void Switch_Click(object sender,RoutedEventArgs e)
     {
+        if(_speechDownload!=null) { _speechDownload.Cancel(); return; }
         if (_state is State.Ready or State.SetupError && SpeechPicker.SelectedItem is ModelFile model)
             _modelTask = LoadModelAsync(model);
     }
 
-    private void Models_Click(object sender,RoutedEventArgs e) => _ = RefreshModels();
+    private void InitSummaries()
+    {
+        _installed=LocalSummary.Owned(ActiveRoot,_settings.ManagedId,_settings.Summary,true) ? Notes.Known(_settings.Summary) : null;
+        Suggestions.ItemsSource=SummaryOptions();
+        SelectActiveOption();
+    }
+
+    private void SelectActiveOption()
+    {
+        var options=Suggestions.Items.Cast<SummaryOption>();
+        Suggestions.SelectedItem=options.First(x=>x.Choice==_installed && x.Excerpts==(_installed==null && _settings.Excerpts));
+        Advice.Text=_installed!=null ? PrivateReady : _settings.Excerpts ? "Active · Source excerpts" :
+            _settings.Summary!=null ? "Choose a new local model below." : "Active · Transcript only";
+        ShowSuggestion();
+    }
+
     private void Suggestion_Changed(object sender,SelectionChangedEventArgs e) => ShowSuggestion();
+
+    private bool DifferentSummary => Suggestions.SelectedItem is SummaryOption choice &&
+        (choice.Choice!=_installed || choice.Excerpts!=_settings.Excerpts);
+
     private void ShowSuggestion()
     {
-        if (Suggestions.SelectedItem is not Notes.Choice choice) return;
-        var free = Notes.FreeGB();
-        var fit = !choice.Fits(free) ? "May need more memory" :
-            choice.Tier=="High-end" && GpuCapacity<8_000_000_000 ? "CPU processing may be slow" : "Likely to fit";
-        SuggestionDetail.Text = $"{choice.Description} {fit} · {choice.EstimatedGB:0.0} GB estimated, {free:0.0} GB RAM available.";
-        bool installed=Available(choice.Name)!=null;
-        if(_setupCancel==null)
-        {
-            GetSummary.Content=installed ? "Use installed" : "Download & use";
-            InstallHint.Text=installed ? "Already available on this PC." : DownloadHint;
-        }
+        if (_setupCancel!=null || Suggestions.SelectedItem is not SummaryOption option) return;
+        var model=option.Choice;
+        GetSummary.Content=!DifferentSummary ? "In use" : model!=null ? "Download & use" : "Apply";
+        GetSummary.IsEnabled=DifferentSummary && _state is State.Ready or State.SetupError;
+        var free=Notes.FreeGB();
+        SuggestionDetail.Text=model==null ? (option.Excerpts ? "Save timestamped quotes without AI." : "Save only the transcript.") :
+            $"{model.Description} {(model.Fits(free)?"Likely to fit":"Low memory")} · {model.EstimatedGB:0.0} GB estimated, {free:0.0} GB available.";
+        InstallHint.Text=DifferentSummary && _installed!=null ? "Applying this choice removes the previous summary model after setup succeeds." :
+            model==null ? (LocalSummary.Recommended(free,GpuCapacity).Fits(free)
+                ? "Suggested · "+LocalSummary.Recommended(free,GpuCapacity).Name : "Low memory · Try source excerpts") : DownloadHint;
     }
 
     private ulong GpuCapacity=>DevicePicker.Items.OfType<SpeechDevice>().Where(d=>d.Dedicated).Select(d=>d.Bytes).DefaultIfEmpty().Max();
-
-    private async Task RefreshModels(bool start=false)
-    {
-        if (_refreshing || _closing || _setupCancel!=null) return;
-        _refreshing = true;
-        RefreshOllama.IsEnabled=LaunchOllama.IsEnabled=false;
-        AutoOllama.IsEnabled=UseQuotes.IsEnabled=false;
-        _ollamaOnline=false;
-        Summarizer.IsEnabled = false;
-        ReplayTour.IsEnabled=false;
-        Advice.Text = "Checking Ollama on this PC…";
-        var free = Notes.FreeGB();
-        var selection = Suggestions.SelectedItem as Notes.Choice;
-        Suggestions.ItemsSource = Notes.Catalog;
-        var gpu=GpuCapacity;
-        Suggestions.SelectedItem = selection ?? Notes.Suggest(free,gpu);
-        ShowSuggestion();
-        void ResetList()
-        {
-            Summarizer.Items.Clear();
-            Summarizer.Items.Add("Off · transcript only");
-            Summarizer.SelectedIndex=0;
-            if(LocalSummary.Owned(PrivateRoot,_settings.ManagedId,_settings.Summary) && LocalSummary.Executable(PrivateRoot)!=null)
-            {
-                Summarizer.Items.Add(Notes.Known(_settings.Summary)!);
-                Summarizer.SelectedIndex=1;
-            }
-        }
-        if(Summarizer.Items.Count==0) ResetList();
-        try
-        {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
-            timeout.CancelAfter(15000);
-            var models=await OllamaStartup.Connect(Notes.Installed,start ? () =>
-            {
-                Advice.Text="Starting Ollama on this PC…";
-                OllamaStartup.Launch();
-            } : null,timeout.Token);
-            _ollamaOnline=true;
-            ResetList();
-            models=models.OrderByDescending(m=>m.Name==_settings.Summary).ToList();
-            var failed = 0;
-            foreach (var item in models)
-            {
-                try
-                {
-                    if (Available(item.Name)!=null || !await Notes.IsLocalChat(item.Name, timeout.Token)) continue;
-                    Summarizer.Items.Add(item);
-                    if (item.Name == _settings.Summary) Summarizer.SelectedItem = item;
-                }
-                catch (Exception) when (!timeout.IsCancellationRequested) { failed++; }
-            }
-            var count = Summarizer.Items.Count-1;
-            Advice.Text = "Ollama connected · "+(count switch
-            {
-                0 => "No local chat models found. Get a model below, then refresh.",
-                1 => "One local chat model available.",
-                _ => $"{count} local chat models available."
-            }) + (failed > 0 ? $" Could not check {failed}. Refresh to retry." : "");
-        }
-        catch (Exception ex)
-        {
-            if(!_ollamaOnline) ResetList();
-            Advice.Text=ex switch
-            {
-                FileNotFoundException or TimeoutException => ex.Message,
-                OperationCanceledException => "Checking models timed out. Select Refresh to retry.",
-                System.Net.Http.HttpRequestException http when OllamaStartup.Refused(http) =>
-                    "Ollama is offline. Start it here or use source excerpts.",
-                _ => "Couldn't check Ollama on this PC. Open Ollama and select Refresh."
-            };
-        }
-        finally
-        {
-            gpu=GpuCapacity;
-            var candidate=Notes.Suggest(free,gpu);
-            if(_ollamaOnline) Advice.Text+=candidate.Fits(free) ? $" Suggested · {candidate.Name} based on available RAM"+(gpu>0?$" and {gpu/1e9:0.#} GB dedicated GPU capacity.":".")
-                : " Low available memory. Try source excerpts.";
-            if (_settings.ManagedId!=null && Summarizer.SelectedIndex>0)
-                Advice.Text="Private model ready · Ollama runs only while writing notes.";
-            else if(!_ollamaOnline && OllamaStartup.Find()==null)
-                Advice.Text="Choose More models to download Ollama and a model, or use source excerpts.";
-            if (UseQuotes.IsChecked!=true && _settings.Summary is string saved && Summarizer.SelectedIndex == 0)
-                Advice.Text += _ollamaOnline ? $" Saved model {saved} unavailable." : $" Saved choice · {saved}.";
-            LaunchOllama.Visibility=_ollamaOnline || _settings.Excerpts || OllamaStartup.Find()==null ? Visibility.Collapsed : Visibility.Visible;
-            RefreshOllama.IsEnabled=LaunchOllama.IsEnabled=UseQuotes.IsEnabled=true;
-            AutoOllama.IsEnabled=!_settings.Excerpts;
-            _refreshing = false;
-            Summarizer.IsEnabled = true;
-            ShowSuggestion();
-            if(Tour.Visibility==Visibility.Visible) PopulateTourModels();
-            UpdateControls();
-        }
-    }
-
-    private void Summary_Changed(object sender,SelectionChangedEventArgs e)
-    {
-        if (_refreshing || Summarizer.SelectedIndex > 0 && Summarizer.SelectedItem is string) return;
-        var selected=(Summarizer.SelectedItem as Notes.Choice)?.Name;
-        SelectSummary(selected,selected==_settings.Summary ? _settings.ManagedId : null,false);
-        ShowSuggestion();
-        UpdateControls();
-    }
 
     private void Browse_Click(object sender,RoutedEventArgs e)
     {
         var picker = new Microsoft.Win32.OpenFolderDialog {Title="Save new meeting notes and dictations here",InitialDirectory=Folder};
         if (picker.ShowDialog(this) != true) return;
         _search?.Cancel();
-        FolderLabel.Text = _settings.Folder = picker.FolderName;
-        SaveSettings();
+        var old=_settings.Folder;
+        _settings.Folder=picker.FolderName;
+        if(!SaveSettings()) { _settings.Folder=old; StorageError.Text="Could not save the new folder."; return; }
+        FolderLabel.Text=Folder;
+        StorageError.Text="New recordings will use this folder. Existing notes stay where they are.";
         CloseReview();
-        Preview.Document.Blocks.Clear();
+        ClearPreview();
         Files.ItemsSource = null;
     }
 
@@ -283,7 +234,7 @@ public partial class MainWindow
             await SaveDictation(item,_shutdown.Token);
             int index = _history.IndexOf(item);
             if (index >= 0) _history[index] = item with { Saved = true };
-            if (!_closing && LibraryPage.IsVisible) Search();
+            if (!_closing) UpdateHistory();
         }
         catch (OperationCanceledException) when (_closing) { }
         catch (Exception ex)
@@ -299,12 +250,25 @@ public partial class MainWindow
         }
     }
 
+    private string? _copyText;
+    private async void CopyHistory_Click(object sender,RoutedEventArgs e)
+    {
+        if(_copyText is not string text || _closing) return;
+        var copied=await TryCopyAsync(text,CancellationToken.None);
+        if(ReferenceEquals(_copyText,text))
+            LibraryStatus.Text=copied ? "Dictation copied." : "Could not confirm the copy. Try again.";
+    }
+
     private void Library_Click(object sender,RoutedEventArgs e)
     {
         CancelShortcutChange();
         HomePage.Visibility = SettingsPage.Visibility = Visibility.Collapsed;
+        DictionaryPage.Visibility=KeysPage.Visibility=DocsPage.Visibility=AnalyticsPage.Visibility=Visibility.Collapsed;
+        bool history=sender==HistoryNav;
+        LibraryFilter.Visibility=history ? Visibility.Collapsed : Visibility.Visible;
+        Query.Clear();
         LibraryPage.Visibility = Visibility.Visible;
-        PageTitle.Text = "Library";
+        PageTitle.Text = history ? "History" : "Library";
         Search();
         Query.Focus();
     }
@@ -348,7 +312,7 @@ public partial class MainWindow
                 if (split <= 8 || !Guid.TryParseExact(name[(split+1)..],"N",out _)) continue;
                 var title = name[8..split];
                 bool meeting = title.StartsWith("Meeting ",StringComparison.Ordinal);
-                if (filter == 1 && !meeting || filter == 2 && meeting) continue;
+                if (filter == 1 && !meeting || filter == 2 && !title.StartsWith("Dictation ",StringComparison.Ordinal)) continue;
                 if (pendingPaths.Contains(path)) continue;
                 if (!title.Contains(query,StringComparison.OrdinalIgnoreCase) &&
                     !File.ReadLines(path).Any(line =>
@@ -377,20 +341,21 @@ public partial class MainWindow
         {
             await Task.Delay(200,token);
             var session = _history.ToArray();
-            var filter = LibraryFilter.SelectedIndex;
+            bool history=HistoryNav.IsChecked==true;
+            var filter = history ? 2 : LibraryFilter.SelectedIndex;
             var entries = await Task.Run(() => LibraryEntries(folder,session,query,filter,token),token);
             token.ThrowIfCancellationRequested();
             var selected = (Files.SelectedItem as Entry)?.Path;
             Files.ItemsSource = entries;
             LibraryResults.Visibility = entries.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             LibraryEmpty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            EmptyTitle.Text = query.Length == 0 && filter == 0 ? "Your library is empty" : "No matching notes";
-            EmptyHelp.Text = query.Length == 0 && filter == 0 ? "Select Save on a recent dictation to keep it here. Auto-save applies to new dictations only."
+            EmptyTitle.Text = history && query.Length==0 ? "No dictations yet" : query.Length == 0 && filter == 0 ? "Your library is empty" : "No matching notes";
+            EmptyHelp.Text = history ? "Search saved dictations and the last 50 from this session. Enable auto-save to keep new ones after quitting." : query.Length == 0 && filter == 0 ? "Select Save on a recent dictation to keep it here. Auto-save applies to new dictations only."
                 : "Try another word or select All notes.";
             LibraryStatus.Text = entries.Count switch { 0 => "", 1 => "1 note", _ => $"{entries.Count} notes · newest first" };
-            if (entries.Any(e=>e.Session!=null)) LibraryStatus.Text += " · Session only · Last 8 dictations, cleared on quit. Save to keep one.";
+            if (entries.Any(e=>e.Session!=null)) LibraryStatus.Text += " · Session only · Last 50 dictations, cleared on quit. Save to keep one.";
             if (entries.Count > 0) Files.SelectedIndex = Math.Max(0,entries.FindIndex(entry=>entry.Path==selected));
-            else Preview.Document.Blocks.Clear();
+            else ClearPreview();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { LibraryStatus.Text = ex.Message; }
@@ -400,7 +365,9 @@ public partial class MainWindow
     private async void File_Selected(object sender,SelectionChangedEventArgs e)
     {
         CloseReview();
-        Preview.Document.Blocks.Clear();
+        Teach.Visibility=CopyHistory.Visibility=Visibility.Collapsed;
+        _copyText=null;
+        ClearPreview();
         UpdateControls();
         SaveSession.Visibility = Files.SelectedItems.Count==1 && Files.SelectedItem is Entry {Session: not null} ? Visibility.Visible : Visibility.Collapsed;
         if (Files.SelectedItems.Count>1)
@@ -412,12 +379,18 @@ public partial class MainWindow
         if (item.Session != null)
         {
             ShowNote(item.Session.Transcript,false);
+            _copyText=item.Session.Transcript;
+            Teach.Visibility=CopyHistory.Visibility=Visibility.Visible;
             return;
         }
         try
         {
             var text = await File.ReadAllTextAsync(item.Path,_shutdown.Token);
-            if (Files.SelectedItems.Count==1 && ReferenceEquals(Files.SelectedItem,item)) ShowNote(text,item.Meeting);
+            if (Files.SelectedItems.Count==1 && ReferenceEquals(Files.SelectedItem,item))
+            {
+                ShowNote(text,item.Meeting);
+                if(!item.Meeting) { _copyText=text; Teach.Visibility=CopyHistory.Visibility=Visibility.Visible; }
+            }
         }
         catch (Exception ex) { LibraryStatus.Text = ex.Message; }
     }

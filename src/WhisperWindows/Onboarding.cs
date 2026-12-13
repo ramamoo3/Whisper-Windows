@@ -52,21 +52,24 @@ public partial class MainWindow
         public override string ToString()=>Label;
     }
 
+    private SummaryOption[] SummaryOptions() =>
+    [
+        new("Transcript only"),
+        new("Source excerpts · no AI download",null,true),
+        ..LocalSummary.Downloads.OrderBy(m=>m.Tier switch {"CPU"=>0,"Light"=>1,"Medium"=>2,_=>3})
+            .Select(m=>new SummaryOption(m.CatalogLabel+(m==_installed?" · installed":""),m))
+    ];
+
     private void PopulateTourModels()
     {
-        var previous=TourSummary.SelectedItem as SummaryOption;
-        string? saved=previous==null ? _settings.Summary : previous.Choice?.Name;
-        bool excerpts=previous?.Excerpts ?? _settings.Excerpts;
-        TourSummary.Items.Clear();
-        TourSummary.Items.Add(new SummaryOption("Transcript only"));
-        TourSummary.Items.Add(new SummaryOption("Source excerpts · no AI download",null,true));
-        TourSummary.SelectedIndex=excerpts ? 1 : 0;
-        foreach(var model in Summarizer.Items.OfType<Notes.Choice>().Concat(
-            Notes.Catalog.Where(x=>Available(x.Name)==null)))
+        var recommended=LocalSummary.Recommended(Notes.FreeGB(),GpuCapacity);
+        var choice=_installed;
+        if(FirstSetup && !_settings.TourSeen && !_settings.Excerpts && recommended.Fits(Notes.FreeGB()))
+            choice??=recommended;
+        foreach(var option in SummaryOptions())
         {
-            var item=new SummaryOption(Available(model.Name)!=null ? model+" · installed" : model.CatalogLabel+" · download",model);
-            TourSummary.Items.Add(item);
-            if(!excerpts && model.Name==saved) TourSummary.SelectedItem=item;
+            TourSummary.Items.Add(option);
+            if(option.Choice==choice && option.Excerpts==(_settings.Excerpts && choice==null)) TourSummary.SelectedItem=option;
         }
     }
 
@@ -88,9 +91,9 @@ public partial class MainWindow
         }
         if(_step==5 && TourSummary.SelectedItem is SummaryOption option)
             TourDetail.Text=option.Choice is {} model
-                ? (model.Fits(Notes.FreeGB()) ? "Likely to fit. " : "Memory may be tight. ")+
+                ? (model.Fits(Notes.FreeGB()) ? "Likely to fit. " : "Memory may be tight. ")+model.Description+" "+
                     (Available(model.Name)!=null ? "Uses your installed model." : DownloadHint)
-                : option.Excerpts ? "Selects timestamped quotes without Ollama." : "Only the transcript will be saved.";
+                : option.Excerpts ? "Selects timestamped quotes without a model." : "Only the transcript will be saved.";
     }
 
     private void TourFolder_Click(object sender,RoutedEventArgs e)
@@ -147,9 +150,9 @@ public partial class MainWindow
                 "Choose your speech model",
                 "Large v3 Turbo favors accuracy. For lower memory use, try Base or Tiny. Switching removes the old speech model after setup succeeds."),
             1 => ("\uE765","Hold to talk, release to type",
-                "Click where you want text. Hold the shortcut to see the voice meter by your pointer. Release to transcribe. If the app cannot paste safely, the text stays on your clipboard.",
+                "Click where you want text. Hold the shortcut to see the voice meter at the bottom of the primary screen. Release to transcribe. If the app cannot paste safely, the text stays on your clipboard.",
                 "Quick dictation · hold to speak",
-                "Use Record here to copy without pasting. You can change shortcuts later in Settings."),
+                "Use Record here to copy without pasting. Change your keys later under Shortcuts."),
             2 => ("\uE720","Record a meeting",
                 "Ask everyone first. Use the shortcut or the red button to record. A movable timer stays visible until you stop.",
                 "Meeting · press to start or stop",
@@ -159,12 +162,12 @@ public partial class MainWindow
                 "Your recording defaults",
                 "Auto estimates speakers using an installed model or Fast. Detailed analyzes more audio and takes longer. Off skips labels. The first recording with analysis downloads 31–34 MiB."),
             4 => ("\uE8B7","Choose where files go",
-                "Library searches the selected notes folder. Existing notes stay where they are. Speech models move to a dedicated folder on the selected drive.",
+                "Library searches the selected notes folder. Existing notes stay where they are. Speech, speaker and summary models move together with llama.cpp.",
                 "Local folders",
-                $"App data · {_data}\nSettings, temporary audio (Temp) and private downloads (LocalOllama) stay here."),
+                $"App data · {_data}\nSettings and temporary audio stay here."),
             5 => ("\uE8F1","Choose meeting summaries",
-                "Search transcripts in Library, review quotes or add AI notes. Downloads run when you apply setup. Changing models removes the old private copy. Personal Ollama models stay untouched.",
-                Notes.Suggest(Notes.FreeGB(),GpuCapacity).Fits(Notes.FreeGB()) ? "Suggested for this PC · "+Notes.Suggest(Notes.FreeGB(),GpuCapacity).Name : "Low memory · Try source excerpts",""),
+                "The app includes llama.cpp. Apply setup to download the selected model. Switching removes the previous model once the new one is ready.",
+                LocalSummary.Recommended(Notes.FreeGB(),GpuCapacity).Fits(Notes.FreeGB()) ? "Suggested for this PC · "+LocalSummary.Recommended(Notes.FreeGB(),GpuCapacity).Name : "Low memory · Try source excerpts",""),
             _ => ("\uE713","Ready to start",
                 "Launch at sign-in to keep shortcuts available. Closing the window leaves Whisper Windows in the tray. Choose Quit there to exit.",
                 "Windows startup","Recording always requires a button or shortcut. Review speaker labels and action items in Library.")
@@ -187,7 +190,6 @@ public partial class MainWindow
         if(_setupCancel!=null) { _setupCancel.Cancel(); return; }
         if(sender==SkipTour) { CloseTour(FirstSetup ? TourModel.SelectedItem as ModelFile : null); return; }
         if(_modelTask is { IsCompleted:false }) { TourNotice.Text="Finishing speech setup. Try again shortly."; return; }
-        if(_refreshing) { TourNotice.Text="Checking installed models. Try Apply again shortly."; return; }
         var choice=(SummaryOption)TourSummary.SelectedItem;
         _setupTask=Configure(TourModelsPath.Text,TourModel.SelectedItem as ModelFile,choice.Choice,choice.Excerpts,true);
     }

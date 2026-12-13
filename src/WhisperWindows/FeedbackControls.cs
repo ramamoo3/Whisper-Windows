@@ -14,7 +14,7 @@ public partial class MainWindow
     private FeedbackTheme _preset;
     private const string SampleHelp="App colors, recording and transcription.";
 
-    internal static readonly string[] ThemeNames=["Default","Snow Globe","Aurora","Cyberpunk","Psychedelic","Point Cloud"];
+    internal static readonly string[] ThemeNames=["Default","Snow Globe","Aurora","Cyberpunk","Psychedelic","Point Cloud","The OG"];
 
     internal static FeedbackTheme ParseAnimation(string? name) =>
         name=="Orbit" ? FeedbackTheme.Cyberpunk : name=="Ember" ? FeedbackTheme.Psychedelic :
@@ -125,6 +125,7 @@ public partial class MeetingIndicator
 {
     internal void DrawFeedback(FeedbackTheme theme,double seconds,bool motion,double level=.32)
     {
+        if(_savedFolder!=null) return;
         if(MeetingArt.Preset!=theme && !SystemParameters.HighContrast)
         {
             var colors=FeedbackPalette.For(theme);
@@ -137,11 +138,12 @@ public partial class MeetingIndicator
         {
             MeetingArt.Visibility=show ? Visibility.Visible : Visibility.Collapsed;
             LightHost.Width=show ? 48 : 28;
-            Halo.Visibility=show ? Visibility.Collapsed : Visibility.Visible;
+            Halo.Visibility=show || _processing ? Visibility.Collapsed : Visibility.Visible;
+            StageIcon.Visibility=!show && _processing ? Visibility.Visible : Visibility.Collapsed;
             RedDot.HorizontalAlignment=show ? System.Windows.HorizontalAlignment.Right : System.Windows.HorizontalAlignment.Center;
             RedDot.VerticalAlignment=show ? VerticalAlignment.Bottom : VerticalAlignment.Center;
         }
         if(!show) return;
-        MeetingArt.Update(RibbonPhase.Listening,seconds,level,motion);
+        MeetingArt.Update(_processing ? RibbonPhase.Processing : RibbonPhase.Listening,seconds,level,motion);
     }
 }

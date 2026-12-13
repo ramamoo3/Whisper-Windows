@@ -17,11 +17,16 @@ static class Layout
         window.MeetingHint.Text=DictationShortcut.MeetingDefault.Display();
         window.HotkeyHint.Text=DictationShortcut.Default.Display();
         var content=(FrameworkElement)window.Content;
-        foreach(var size in new[]{new Size(1280,720),new Size(968,720),new Size(720,440)})
+        foreach(var size in new[]{new Size(1120,760),new Size(968,720),new Size(844,440),new Size(720,440)})
         {
             window.Tour.Visibility=Visibility.Collapsed;
             window.Shell.Visibility=Visibility.Visible;
+            window.HomeNavButton.IsChecked=true;
             Render("home");
+            window.AnalysisHelp.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            if(window.AnalysisTip.Visibility!=Visibility.Visible) throw new Exception("Missing inline help");
+            Render("tip");
+            window.AnalysisHelp.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             foreach(var preset in Enum.GetValues<FeedbackTheme>().Skip(1))
             {
                 window.AnimationChoice.SelectedIndex=(int)preset;
@@ -68,33 +73,98 @@ static class Layout
             window.Files.ItemsSource=new[]{new MainWindow.Entry("","Meeting 2026-12-12 17-12-12",true),
                 new MainWindow.Entry("","Dictation 2026-12-12 15-10-09",false)};
             window.ShowNote("# Meeting · Dec 12, 2026\n\n## Takeaways\n\n- The new release will support offline transcription.\n- The trial starts with a small group.\n\n## Summary\n\nThe team chose a smaller speech model for laptops after comparing memory use and speed. They will review feedback before expanding the trial.\n\n## Action items and reminders\n\n- Confirm the test schedule on Friday.\n\n## Transcript\n\n[00:00:00] Mic · Speaker 1: We decided to use a smaller model on the laptops.",true);
+            window.ReviewSpeakers.Visibility=window.LibraryTemplate.Visibility=window.RetrySummary.Visibility=Visibility.Visible;
+            window.LibraryTemplate.SelectedIndex=5;
             Render("library");
+            if(window.ReadNote.Visibility!=Visibility.Visible || window.Preview.Document.Tag is not string note)
+                throw new Exception("Reading mode missing");
+            var reader=new ReadingWindow();
+            reader.Display(window.RenderNote(note,true,true));
+            if(reader.Article.Document.FontSize<=window.Preview.Document.FontSize || !reader.Article.IsReadOnly)
+                throw new Exception("Reading mode did not enlarge the note");
+            var turn=(System.Windows.Documents.Paragraph)reader.Article.Document.Blocks.LastBlock;
+            var speechRun=(System.Windows.Documents.Run)turn.Inlines.LastInline;
+            reader.Article.Selection.Select(speechRun.ContentStart,speechRun.ContentStart.GetPositionAtOffset(2));
+            reader.BeginEdit(true);
+            if(reader.NewText.Text!="We") throw new Exception("Reader word selection");
+            reader.BeginEdit(false);
+            if(reader.NewText.Text!="Speaker 1") throw new Exception("Reader speaker selection");
+            reader.Display(window.RenderNote(note,true,true));
+            var page=(FrameworkElement)reader.Content;
+            page.Measure(size);
+            page.Arrange(new Rect(size));
+            page.UpdateLayout();
+            var shot=new RenderTargetBitmap((int)size.Width,(int)size.Height,96,96,PixelFormats.Pbgra32);
+            shot.Render(page);
+            var encoder=new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(shot));
+            using(var stream=File.Create($".local-build/{theme}-{size.Width}-reader.png")) encoder.Save(stream);
+            reader.Close();
+            CheckRow();
             if(window.Files.ActualWidth>241 || window.Preview.ActualWidth<=window.Files.ActualWidth) throw new Exception("Library list too wide");
             var item1=new MainWindow.Dictation(DateTime.Today,"Test dictation",Guid.NewGuid());
             var item2=item1 with {Id=Guid.NewGuid()};
+            window.HistoryNav.IsChecked=true;
             window.Files.ItemsSource=new[]{new MainWindow.Entry(item1.FileName,"Dictation 2026-12-12 17-12-12",false,item1),
                 new MainWindow.Entry(item2.FileName,"Dictation 2026-12-12 15-10-09",false,item2)};
             window.Files.SelectedIndex=0;
             if(!window.DeleteNotes.IsEnabled || window.SaveSession.Visibility!=Visibility.Visible) throw new Exception("Single selection unavailable");
+            Render("history");
+            if(window.ReadNote.Visibility!=Visibility.Collapsed) throw new Exception("Reader on dictation");
+            CheckRow();
+            if(window.CopyHistory.ActualWidth>105) throw new Exception("Unexpected copy label");
+            if(window.Teach.Visibility!=Visibility.Visible || window.CopyHistory.Visibility!=Visibility.Visible) throw new Exception("Missing History tools");
+            window.Preview.SelectAll();
+            window.Teach.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            if(window.Heard.Text!="Test dictation" || window.DictionaryPage.Visibility!=Visibility.Visible) throw new Exception("Could not teach from History");
+            window.Heard.Clear();
+            window.HistoryNav.IsChecked=true;
             window.Files.SelectAll();
             if(!window.DeleteNotes.IsEnabled || window.DeleteNotes.Content.ToString()!="Delete (2)" ||
                 window.SaveSession.Visibility==Visibility.Visible) throw new Exception("Multiple selection unavailable");
+            window.ConfirmTitle.Text="Delete 2 notes?";
+            window.ConfirmDetails.Text="Quick dictation · 9:45 AM\nQuick dictation · 9:44 AM\n\nSession-only dictations cannot be recovered.";
+            window.ConfirmAccept.Content="Delete";
+            window.ConfirmAccept.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty,"DeleteInk");
+            window.Confirmation.Visibility=Visibility.Visible;
+            Render("confirm");
+            window.Confirmation.Visibility=Visibility.Collapsed;
             window.Files.UnselectAll();
             if(window.DeleteNotes.IsEnabled) throw new Exception("Delete enabled without selection");
-            window.LibraryPage.Visibility=Visibility.Collapsed;
-            window.SettingsPage.Visibility=Visibility.Visible;
+            if(!window.BrowseModels.IsEnabled || !window.BrowseButton.IsEnabled) throw new Exception("Storage actions unavailable");
+            window.AnalyticsNav.IsChecked=true;
+            Render("analytics");
+            if(window.WeekChart.Items.Count!=7) throw new Exception("Missing week");
+            window.DocsNav.IsChecked=true;
+            window.FolderGuide.IsExpanded=true;
+            Render("help");
+            window.KeysNav.IsChecked=true;
+            Render("keys");
+            if(window.KeysPage.Visibility!=Visibility.Visible || window.DocsPage.Visibility==Visibility.Visible) throw new Exception("Utility navigation");
+            window.SettingsNavButton.IsChecked=true;
             window.PageTitle.Text="Settings";
-            window.Suggestions.ItemsSource=Notes.Catalog;
-            window.Suggestions.SelectedIndex=0;
-            window.MoreModels.IsExpanded=true;
             window.SettingsPage.ScrollToTop();
             window.AnimationChoice.SelectedIndex=1;
             Render("settings");
             if(window.SampleArt.Preset!=FeedbackTheme.SnowGlobe || window.SampleArt.ActualHeight<38 ||
                 window.AnimationChoice.ActualWidth<130) throw new Exception("Theme preview missing");
             window.AnimationChoice.SelectedIndex=0;
+            window.DictionaryNav.IsChecked=true;
+            Render("dictionary");
+            window.SettingsNavButton.IsChecked=true;
+            window.SettingsPage.UpdateLayout();
+            window.SettingsPage.ScrollToVerticalOffset(window.Cleanup.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset-20);
+            Render("tools");
             window.SettingsPage.ScrollToVerticalOffset(window.SummaryCard.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset);
             Render("summary");
+            if(window.Suggestions.SelectedItem==null || window.Suggestions.DisplayMemberPath!="Label" ||
+                window.Suggestions.Items.Count!=LocalSummary.Downloads.Length+2 || window.GetSummary.IsEnabled)
+                throw new Exception("Invalid summary picker");
+            window.Suggestions.SelectedIndex=4;
+            if(!window.GetSummary.IsEnabled || !Equals(window.GetSummary.Content,"Download & use"))
+                throw new Exception("Pending summary change is unreachable");
+            Render("summary-change");
+            window.Suggestions.SelectedIndex=0;
             window.HomePage.Visibility=Visibility.Visible;
             window.SettingsPage.Visibility=Visibility.Collapsed;
             window.PageTitle.Text="Record";
@@ -104,6 +174,23 @@ static class Layout
                 window.ShowStep(i);
                 Render("tour"+i);
                 if(window.TourNext.ActualWidth<50 || window.TourNext.ActualHeight<15) throw new Exception("Missing tour action");
+            }
+            void CheckRow()
+            {
+                var bar=window.NoteToolbar;
+                double right=0;
+                if(window.LibraryPersist.ActualWidth<(bar.ActualWidth<860 ? 89 : 178))
+                    throw new Exception("Auto-save label was truncated");
+                foreach(FrameworkElement action in bar.Children)
+                {
+                    if(action.Visibility!=Visibility.Visible) continue;
+                    var pos=action.TranslatePoint(new Point(),bar);
+                    if(pos.X<right-1 || pos.Y<0 || pos.Y+action.ActualHeight>bar.ActualHeight+1 ||
+                       action.ActualWidth+1<action.DesiredSize.Width-action.Margin.Left-action.Margin.Right ||
+                       pos.X+action.ActualWidth>bar.ActualWidth+1 || action.ActualWidth<30)
+                        throw new Exception($"Clipped {action.Name} at {size.Width}, x={pos.X}, width={action.ActualWidth}, row={bar.ActualWidth}");
+                    right=pos.X+action.ActualWidth;
+                }
             }
             void Render(string page)
             {

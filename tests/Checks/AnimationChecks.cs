@@ -21,7 +21,7 @@ static class AnimationChecks
         var page=new MainWindow(true);
         var views=new List<(VoiceRibbon art,RecordingOverlay overlay,MeetingIndicator indicator)>();
         var panel=new StackPanel { Background=new SolidColorBrush(Color.FromRgb(17,19,28)) };
-        var size=new Size(820,528);
+        var size=new Size(820,88*Enum.GetValues<FeedbackTheme>().Length);
         foreach(var preset in Enum.GetValues<FeedbackTheme>())
         {
             page.AnimationChoice.SelectedIndex=(int)preset;
@@ -77,9 +77,9 @@ static class AnimationChecks
             panel.Measure(size);
             panel.Arrange(new Rect(size));
             panel.UpdateLayout();
-            var bmp=new RenderTargetBitmap(1640,1056,192,192,PixelFormats.Pbgra32);
+            var bmp=new RenderTargetBitmap(1640,(int)size.Height*2,192,192,PixelFormats.Pbgra32);
             bmp.Render(panel);
-            var buffer=new byte[1640*1056*4];
+            var buffer=new byte[1640*bmp.PixelHeight*4];
             bmp.CopyPixels(buffer,1640*4,0);
             return buffer;
         }
@@ -129,6 +129,33 @@ static class AnimationChecks
                 if(row==(i+1)*176-1) throw new Exception("Static processing art "+i);
             }
         }
-        Console.WriteLine("PASS six animation presets, fallback and reduced motion");
+        var status=new MeetingIndicator(()=>throw new Exception("Stop called twice"));
+        var host=(FrameworkElement)status.Content;
+        var bounds=new Size(status.Width,status.Height);
+        void Inspect(string name)
+        {
+            host.Measure(bounds);
+            host.Arrange(new Rect(bounds));
+            host.UpdateLayout();
+            if(status.RedDot.Visibility!=Visibility.Collapsed || status.Stop.Visibility!=Visibility.Collapsed ||
+                status.Stage.ActualWidth<status.Stage.DesiredSize.Width-1)
+                throw new Exception("Incorrect processing indicator "+name);
+            var image=new RenderTargetBitmap(620,144,192,192,PixelFormats.Pbgra32);
+            image.Render(host);
+            var png=new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(image));
+            using var file=File.Create(".local-build/indicator-"+name+".png");
+            png.Save(file);
+        }
+        status.Processing("Transcribing","45%");
+        Inspect("transcribing");
+        status.Processing("Summarizing","2 of 3 sections");
+        status.DrawFeedback(FeedbackTheme.TheOG,1,true);
+        Inspect("summarizing");
+        status.Saved(Path.GetFullPath("example.md"),"Summary saved");
+        if(status.OpenSaved.Visibility!=Visibility.Visible || status.MeetingArt.Visibility!=Visibility.Collapsed)
+            throw new Exception("Saved folder action missing");
+        Inspect("saved");
+        Console.WriteLine($"PASS {views.Count} animation presets, floating progress, fallback and reduced motion");
     }
 }

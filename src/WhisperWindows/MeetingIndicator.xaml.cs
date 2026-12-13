@@ -5,10 +5,55 @@ using System.Windows.Interop;
 
 namespace WhisperWindows;
 
+internal sealed record BarPlacement(string Monitor,double X,double Y)
+{
+    internal static System.Drawing.Point Position(System.Drawing.Rectangle area,int width,int height,double scale,BarPlacement? saved)
+    {
+        int dx=Math.Max(0,area.Width-width),dy=Math.Max(0,area.Height-height);
+        int left=saved==null ? dx/2 : (int)Math.Round(dx*Math.Clamp(saved.X,0,1));
+        int top=saved==null ? Math.Max(0,dy-(int)Math.Round(20*scale)) : (int)Math.Round(dy*Math.Clamp(saved.Y,0,1));
+        return new(area.Left+left,area.Top+top);
+    }
+}
+
 public partial class MeetingIndicator : Window
 {
     private readonly Action _stop;
     private bool _finished;
+    private bool _processing;
+    private string? _savedFolder;
+
+    internal void Processing(string stage,string detail)
+    {
+        _processing=true;
+        CaptionButton.Visibility=Stop.Visibility=Halo.Visibility=RedDot.Visibility=Visibility.Collapsed;
+        StageIcon.Visibility=MeetingArt.Visibility==Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        Stage.Text=stage;
+        Clock.Text=detail;
+        Clock.FontSize=12;
+        Title=stage+" · "+detail;
+    }
+
+    internal void Saved(string path,string result)
+    {
+        Processing(result,"Meeting · Library");
+        MeetingArt.Visibility=Visibility.Collapsed;
+        LightHost.Width=28;
+        StageIcon.Text="\uE73E";
+        StageIcon.Visibility=OpenSaved.Visibility=Visibility.Visible;
+        _savedFolder=System.IO.Path.GetDirectoryName(path);
+        OpenSaved.ToolTip=_savedFolder;
+    }
+
+    private void OpenSaved_Click(object sender,RoutedEventArgs e)
+    {
+        try
+        {
+            if(!System.IO.Directory.Exists(_savedFolder)) { Clock.Text="Folder unavailable"; return; }
+            using var process=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_savedFolder){UseShellExecute=true});
+        }
+        catch(System.ComponentModel.Win32Exception) { Clock.Text="Folder unavailable"; }
+    }
 
     internal MeetingIndicator(Action stop)
     {
@@ -26,29 +71,70 @@ public partial class MeetingIndicator : Window
         }
     }
 
+    internal void WarnSilent(bool silent)
+    {
+        if(!_processing) Stage.Text=silent ? "Check mic · REC" : "Recording meeting";
+    }
+
     internal void SetTime(string time)
     {
         Clock.Text = time;
         Title = "Recording meeting · " + time;
     }
 
-    internal void Place()
+    internal Action<BarPlacement>? Moved { get; set; }
+
+    internal void Place(BarPlacement? saved=null)
     {
-        var work = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
-        var handle = new WindowInteropHelper(this).EnsureHandle();
-        const uint flags = 0x0015; // Keep size, z order and keyboard focus.
+        var screen=System.Windows.Forms.Screen.AllScreens.FirstOrDefault(s=>s.DeviceName==saved?.Monitor);
+        if(screen==null) saved=null;
+        screen??=System.Windows.Forms.Screen.PrimaryScreen ?? System.Windows.Forms.Screen.AllScreens[0];
+        var work=screen.WorkingArea;
+        var handle=new WindowInteropHelper(this).EnsureHandle();
+        const uint flags=0x0015;
         SetWindowPos(handle,IntPtr.Zero,work.Left,work.Top,0,0,flags);
-        var scale = GetDpiForWindow(handle)/96d;
-        SetWindowPos(handle,IntPtr.Zero,work.Right-(int)((Width+20)*scale),
-            work.Bottom-(int)((Height+20)*scale),0,0,flags);
+        var scale=GetDpiForWindow(handle)/96d;
+        var point=BarPlacement.Position(work,(int)Math.Round(Width*scale),(int)Math.Round(Height*scale),scale,saved);
+        SetWindowPos(handle,IntPtr.Zero,point.X,point.Y,0,0,flags);
     }
 
     private void Drag(object sender,MouseButtonEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Pressed) DragMove();
+        if(e.LeftButton!=MouseButtonState.Pressed) return;
+        DragMove();
+        if(_finished || !IsVisible) return;
+        var handle=new WindowInteropHelper(this).Handle;
+        if(!GetWindowRect(handle,out var rect)) return;
+        var screen=System.Windows.Forms.Screen.FromHandle(handle);
+        var area=screen.WorkingArea;
+        double x=(rect.Left-area.Left)/(double)Math.Max(1,area.Width-(rect.Right-rect.Left));
+        double y=(rect.Top-area.Top)/(double)Math.Max(1,area.Height-(rect.Bottom-rect.Top));
+        Moved?.Invoke(new(screen.DeviceName,Math.Clamp(x,0,1),Math.Clamp(y,0,1)));
     }
 
-    private void Stop_Click(object sender,RoutedEventArgs e) => _stop();
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowRect { public int Left,Top,Right,Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr handle,out WindowRect rect);
+
+    internal Action? ToggleCaptions { get; set; }
+    private void Caption_Click(object sender,RoutedEventArgs e)
+    {
+        if(!_processing) ToggleCaptions?.Invoke();
+    }
+
+    internal void PlaceCaptions(Window panel)
+    {
+        var handle=new WindowInteropHelper(this).Handle;
+        if(!GetWindowRect(handle,out var rect)) return;
+        var screen=System.Windows.Forms.Screen.FromHandle(handle);
+        var dpi=GetDpiForWindow(handle)/96d;
+        var area=screen.WorkingArea;
+        var bounds=CaptionHistory.Position(area,System.Drawing.Rectangle.FromLTRB(rect.Left,rect.Top,rect.Right,rect.Bottom),panel.Width,panel.Height,dpi);
+        var target=new WindowInteropHelper(panel).EnsureHandle();
+        SetWindowPos(target,IntPtr.Zero,bounds.Left,bounds.Top,bounds.Width,bounds.Height,0x0014);
+    }
+
+    private void Stop_Click(object sender,RoutedEventArgs e) { if(!_processing) _stop(); }
 
     // Closing just the indicator would leave an invisible recording running.
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)

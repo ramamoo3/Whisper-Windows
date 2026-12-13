@@ -36,11 +36,15 @@ public sealed partial class VoiceRibbon : FrameworkElement
         _lastSample = -1;
     }
 
-    internal void Update(RibbonPhase phase, double seconds, double level, bool motion)
+    private OriginalRibbon? _original;
+
+    internal void Update(RibbonPhase phase, double seconds, double level, bool motion, double completion=0)
     {
         if (Preset!=FeedbackTheme.Default && (_phase!=phase || seconds<_seconds)) Reset();
         // Fast attack and softer decay keep the art from jittering on syllables.
-        if (Preset != FeedbackTheme.Default)
+        if (Preset == FeedbackTheme.TheOG)
+            (_original ??= new OriginalRibbon()).Update(phase,seconds,completion,motion ? level : .33,motion);
+        else if (Preset != FeedbackTheme.Default)
         {
             double target=Math.Clamp(level,0,1);
             _energy = !motion ? .35 : _phase!=phase || seconds<=_seconds ? target :
@@ -63,7 +67,9 @@ public sealed partial class VoiceRibbon : FrameworkElement
     {
         if (Preset != FeedbackTheme.Default && !SystemParameters.HighContrast)
         {
-            DrawTheme(drawing);
+            if (Preset == FeedbackTheme.TheOG)
+                _original?.Draw(drawing,ActualWidth,ActualHeight);
+            else DrawTheme(drawing);
             return;
         }
         var palette = LightTheme ? Light : Dark;

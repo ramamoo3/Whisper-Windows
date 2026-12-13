@@ -6,7 +6,7 @@ using V = System.Numerics.Vector3;
 
 namespace WhisperWindows;
 
-internal enum FeedbackTheme { Default, SnowGlobe, Aurora, Cyberpunk, Psychedelic, PointCloud }
+internal enum FeedbackTheme { Default, SnowGlobe, Aurora, Cyberpunk, Psychedelic, PointCloud, TheOG }
 
 public sealed partial class VoiceRibbon
 {
@@ -18,7 +18,8 @@ public sealed partial class VoiceRibbon
         {
             if(value==_preset) return;
             _preset=value;
-            if(value==FeedbackTheme.Default) _field=null;
+            if(value is FeedbackTheme.Default or FeedbackTheme.TheOG) _field=null;
+            _original=null;
             InvalidateVisual();
         }
     }

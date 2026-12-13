@@ -1,12 +1,32 @@
-# Whisper Windows · v0.62
+# Whisper Windows · v0.63 preview
 
-**Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under Speech recognition and quit from the tray before reopening. To use Ollama again, uncheck source excerpts and select a local model.
+**Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under Speech recognition and quit from the tray before reopening. To use AI summaries again, uncheck source excerpts and select a local model.
 
 ## Get started
 
 Choose a speech model in the first-launch tour. Tiny English downloads about 74 MiB. Large v3 Turbo, the default, downloads about 547 MiB. Wait for **Ready to dictate**.
 
-Click a text field, hold **Win + Ctrl + .** while speaking, then release. If the app cannot confirm the paste target, use **Ctrl + V**. Click a shortcut in the tour or **Settings** and press the new combination. Press Esc to cancel.
+Click a text field, hold **Win + Ctrl + .** while speaking, then release. If the app cannot confirm the paste target, use **Ctrl + V**. Click a shortcut in the tour or **Shortcuts** and press the new combination. Press Esc to cancel.
+
+## Reading and updates
+
+Select a meeting in **Library** and click the book icon at the top right. Reading mode opens a larger window with formatted notes and a timed transcript. Select a transcript turn to edit a speaker label or highlight misheard words and choose **Correct text**. **Replace & learn** updates that occurrence and teaches the Dictionary for future recordings. Review the existing summary separately. Choose **Done** or press **Esc** to return.
+
+During a meeting, click **CC** on the floating bar to open resizable captions. Scroll back up to three minutes while the panel is open. Captions can lag or skip speech, especially on CPU. Try Tiny English on slower PCs. Closing captions stops the preview. The full transcript is processed separately.
+
+In **Settings → General**, select **Check for Updates** to check for a newer stable GitHub release. Confirm the download, then save any unsaved dictations before agreeing to restart. The app checks the installer size and SHA-256 before opening setup. Your saved notes, settings and models remain in place.
+
+## Everyday controls
+
+**History** searches saved dictations and up to 50 recent dictations from this session. **Record** shows the five newest. To teach a name, select a misheard phrase in History, choose **Teach spelling**, enter the correction and select **Learn**. In **Dictionary**, suggest repeated names from the current session or forget a rule. Whole-word corrections apply once to future dictations and meeting speech. Existing files stay unchanged.
+
+**Cleanup** applies to dictations and meetings. **None** keeps the original wording, **Light** removes fillers, **Medium** also handles short explicit corrections, and **High** also collapses repeated starts. Learned spellings apply independently. Review important wording and names.
+
+**Shortcuts** at the bottom left lets you change your keys at any time. Find voice commands beside **Ready to dictate** on **Record**. Try “first, milk, second, bread” for a numbered list, “new paragraph” for formatting or “scratch that” to undo the last sentence in the current recording. Enable each command separately there.
+
+Both indicators start at the bottom center of your main screen. Drag the meeting bar to remember its location. **Check mic** indicates low input, which can also happen during a pause. Recording continues.
+
+**Analytics** shows 30 days of local counts and durations. Disable counting or reset totals there. **Settings → Settings backup** exports a readable JSON file with learned spellings, shortcuts, appearance, text tools and privacy preferences. Keep it private. Restoring replaces these preferences after confirmation. Model files, device and folder choices, launch settings, activity totals and notes stay on the current machine. See **Help & docs** for storage and uninstall instructions.
 
 ## Choose a transcription device
 
@@ -40,7 +60,7 @@ Select a template on Record or in Library. Automatic uses transcript cues. Meeti
 
 Local AI drafts start with short takeaways and a prose summary. The app asks the local model to review its draft and checks supporting phrases against the transcript. When a passage cannot be summarized reliably, it marks the fallback as **Source excerpts**. Check commitments against the timed transcript. Overlapping speech, short replies and corrections remain difficult. Speaker labels do not establish identity.
 
-**Use source excerpts instead of AI** in Settings works without an Ollama model. It also avoids AI paraphrasing. For lower memory use, try Tiny or Base English with Fast voice analysis. Automatic transcription prefers a dedicated Vulkan GPU when available and falls back to CPU. Voice analysis uses CPU. Ollama manages its own GPU placement.
+**Source excerpts** in Settings works without a summary model. It also avoids AI paraphrasing. For lower memory use, try Tiny or Base English with Fast voice analysis. Automatic transcription prefers a dedicated Vulkan GPU when available and falls back to CPU. Voice analysis uses CPU.
 
 ## Import a recording
 
@@ -52,14 +72,14 @@ For a model comparison, choose **Off · transcript only** before recording. Choo
 
 ## Model downloads
 
-**Settings → Storage → Whisper and speaker models → Change** moves verified speech files into a dedicated folder. Keep both drives connected and allow space for the copy. Notes stay in their existing location unless you choose another folder for future saves.
+**Settings → Storage → Speech, speakers and summaries → Change** moves verified speech models, speaker files, llama.cpp and the selected summary model into a dedicated folder. Keep both drives connected and allow space for the copy. Notes stay in their existing location unless you choose another folder for future saves.
 
-Select a local model in the tour or use **Settings → Meeting summaries → More models → Download & use**. The app reuses a detected Ollama executable or downloads a private Windows runtime (1.77 GB compressed) from the official release. Allow additional space for extraction and the selected model. Internet is needed for downloads. Source excerpts and transcript-only mode work without Ollama.
+Select a model in the tour or use **Settings → Meeting summaries → Download & use**. The installer includes llama.cpp. The selected weights download from Hugging Face. Transcript only and Source excerpts need no summary model.
 
-The shared server at 127.0.0.1 on port 11434 supplies existing chat models. With automatic startup enabled, Whisper Windows can start that server for a saved personal model. A separately installed server stays running when the app exits. Private models use a temporary local server and a separate LocalOllama folder in app data. Switching to another model removes the previous verified private copy after the new selection is saved. Files added to or changed in a private model folder can prevent cleanup. Personal models are never pruned.
+Summaries run in a private local process. The app stops it after writing a draft or cancelling the job. The selected model and extracted runtime stay in the LocalSummaries subfolder of the model folder for offline use.
 
 ## Reading and removing notes
 
-Choose **Library** and select a note. The list stays narrow so the reading area can grow. Select **Summarize meeting** to regenerate a draft from an existing transcript. To get prose, select a local chat model and turn off **Use source excerpts instead of AI**.
+Choose **Library** and select a note. The list stays narrow so the reading area can grow. Select **Summarize meeting** to regenerate a draft from an existing transcript. To get prose, select a local chat model and turn off **Source excerpts**.
 
 Choose one note, Ctrl-click several, or Shift-click a range. Select **Delete** and review the confirmation. Saved Markdown files go to the Windows Recycle Bin where supported. Other drives may delete permanently. Removing a session-only dictation cannot be undone. Original imported audio files stay in place.

@@ -12,6 +12,8 @@ internal sealed class Meeting : IDisposable
     private readonly List<Track> tracks = [];
     private readonly WaveStream? imported;
     public TimeSpan Elapsed => imported?.TotalTime ?? clock.Elapsed;
+    internal bool SilentMic => tracks.Count>0 && tracks[0].Label=="Mic" && tracks[0].Silent;
+
     // Meter just the existing input buffers. A silent loopback may stop delivering callbacks.
     internal bool MeterEnabled
     {
@@ -62,7 +64,22 @@ internal sealed class Meeting : IDisposable
         return Mono(imported.ToSampleProvider(),imported.WaveFormat);
     }
 
-    private static ISampleProvider Mono(ISampleProvider source,WaveFormat format)
+    internal void EnableCaptions(bool enabled)
+    {
+        foreach(var track in tracks)
+            track.Live=enabled ? new CaptionAudio(track.Format) : null;
+    }
+
+    internal float[] CaptionChunk()
+    {
+        var mix=new float[16000*6];
+        int size=0;
+        foreach(var track in tracks)
+            if(track.Live is { } live) size=Math.Max(size,live.Mix(mix));
+        return size==mix.Length ? mix : mix[..size];
+    }
+
+    internal static ISampleProvider Mono(ISampleProvider source,WaveFormat format)
     {
         if(format.Channels==2) source=source.ToMono();
         else if(format.Channels>2)
@@ -99,7 +116,7 @@ internal sealed class Meeting : IDisposable
     }
 
     public async Task<bool> Transcribe(WhisperFactory model, string? voicePath, string path,
-        IProgress<string> progress, CancellationToken token,int limit=0,CancellationToken skip=default,bool detailed=false)
+        IProgress<string> progress, CancellationToken token,int limit=0,CancellationToken skip=default,bool detailed=false,TextRules? rules=null,int cleanup=0)
     {
         var names=imported==null ? tracks.Select(t=>t.Label).ToArray() : new[]{"File"};
         var turns=new List<SpeakerAnalysis.Turn>?[names.Length];
@@ -155,7 +172,10 @@ internal sealed class Meeting : IDisposable
                     foreach(var part in Attribute(segment,turns[i],block*28d))
                     {
                         var time=TimeSpan.FromSeconds(part.Start);
-                        rows.Add((time,$@"[{time:hh\:mm\:ss}] {names[i]}{part.Label}: {part.Text}"));
+                        var speech=TextRules.Cleanup(part.Text,cleanup);
+                        if(cleanup!=0 && !TranscriptClipboard.HasWords(speech)) continue;
+                        if(rules!=null) speech=rules.Correct(speech);
+                        rows.Add((time,$@"[{time:hh\:mm\:ss}] {names[i]}{part.Label}: {speech}"));
                     }
                 }
             }
@@ -234,9 +254,13 @@ internal sealed class Meeting : IDisposable
         private readonly Stopwatch clock;
         private readonly FileStream file;
         private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal WaveFormat Format=>input.WaveFormat;
+        internal volatile CaptionAudio? Live;
         internal volatile bool MeterEnabled;
         private volatile float level;
         private long sampleTime;
+        private long lastSignal;
+        internal bool Silent=>MicSignal.Silent(clock.ElapsedMilliseconds,Interlocked.Read(ref lastSignal),true);
         internal float Level=>Environment.TickCount64-Interlocked.Read(ref sampleTime)<230 ? level : 0;
         private volatile bool stopping;
         private volatile string? error;
@@ -268,9 +292,11 @@ internal sealed class Meeting : IDisposable
                 long offset = (long)(clock.Elapsed.TotalSeconds * format.SampleRate) * format.BlockAlign - args.BytesRecorded;
                 if (offset - file.Position > format.AverageBytesPerSecond / 4) file.Position = offset;
                 file.Write(args.Buffer,0,args.BytesRecorded);
-                if(MeterEnabled)
+                Live?.Push(args.Buffer,args.BytesRecorded);
+                if(MeterEnabled || label=="Mic")
                 {
                     level=Peak(args.Buffer.AsSpan(0,args.BytesRecorded),format);
+                    if(label=="Mic" && level>=.045f) Interlocked.Exchange(ref lastSignal,clock.ElapsedMilliseconds);
                     Interlocked.Exchange(ref sampleTime,Environment.TickCount64);
                 }
             }

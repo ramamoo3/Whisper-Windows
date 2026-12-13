@@ -13,7 +13,7 @@ internal static class Program
     private const string AppName = "Whisper Windows";
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
         using var mutex = new Mutex(true, @"Local\WhisperWindows.Setup", out var acquired);
@@ -57,26 +57,40 @@ internal static class Program
             dialog.CancelButton=cancel;
             dialog.Controls.Add(label);
             dialog.Controls.Add(progress);
-            begin.Click += async (_, _) =>
+            bool updating=args is ["--update"];
+            async Task RunSetup()
             {
                 try
                 {
                     begin.Enabled=cancel.Enabled=cpu.Enabled=false;
                     dialog.CancelButton=null;
-                    label.Text="Installing Whisper Windows";
+                    label.Text=updating ? "Updating Whisper Windows" : "Installing Whisper Windows";
                     foreach(Control control in dialog.Controls)
-                        if(control is Label && control!=label) control.Visible=false;
+                        if(control!=label && control!=progress) control.Visible=false;
                     progress.Visible=true;
-                    var executable = await Task.Run(Install);
+                    if(updating)
+                    {
+                        // Wait for graceful shutdown. Install also checks again before replacing files.
+                        for(int i=0;i<150;i++)
+                        {
+                            var running=Process.GetProcessesByName("WhisperWindows");
+                            foreach(var process in running) process.Dispose();
+                            if(running.Length==0) break;
+                            await Task.Delay(200);
+                        }
+                    }
+                    var executable=await Task.Run(Install);
                     Process.Start(new ProcessStartInfo(executable)
                     {
                         Arguments=cpu.Checked ? "--cpu-excerpts" : "",
-                        WorkingDirectory = Path.GetDirectoryName(executable)!, UseShellExecute = true
+                        WorkingDirectory=Path.GetDirectoryName(executable)!,UseShellExecute=true
                     });
                 }
-                catch (Exception ex) { MessageBox.Show(dialog, ex.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                catch(Exception ex) { MessageBox.Show(dialog,ex.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error); }
                 finally { dialog.Close(); }
-            };
+            }
+            if(updating) dialog.Shown+=async (_,_)=>await RunSetup();
+            else begin.Click+=async (_,_)=>await RunSetup();
             Application.Run(dialog);
         }
         finally { mutex.ReleaseMutex(); }

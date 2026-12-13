@@ -6,13 +6,22 @@ namespace WhisperWindows;
 
 public partial class MainWindow
 {
-    private string PrivateRoot => Path.Combine(_data,"LocalOllama");
-    private string DownloadHint => (LocalSummary.Executable(PrivateRoot)==null
-        ? "Includes a separate 1.77 GB Ollama download. " : "")+"Private downloads go to "+PrivateRoot;
+    internal static string SummaryFolder(string models) => Path.Combine(models,"LocalSummaries");
+    private string PrivateRoot => SummaryFolder(Models);
+    private string SummaryRoot(string? tag,string? id)
+    {
+        if(id==null) return PrivateRoot;
+        if(!LocalSummary.IsLlama(tag)) return PrivateRoot;
+        var legacy=SummaryFolder(_data);
+        return !Directory.Exists(Path.Combine(PrivateRoot,id)) && LocalSummary.Owned(legacy,id,tag) ? legacy : PrivateRoot;
+    }
+    private string ActiveRoot => SummaryRoot(_settings.Summary,_settings.ManagedId);
+    private string DownloadHint => "Includes llama.cpp. Saved in "+(Tour.Visibility==Visibility.Visible ?
+        SummaryFolder(TourModelsPath.Text) : PrivateRoot);
     private CancellationTokenSource? _setupCancel;
     private Task? _setupTask;
-    private Notes.Choice? Available(string tag) => Summarizer.Items.OfType<Notes.Choice>()
-        .FirstOrDefault(x=>x.Matches(tag));
+    private Notes.Choice? _installed;
+    private Notes.Choice? Available(string tag)=>_installed?.Name==tag ? _installed : null;
 
     private bool SelectSummary(string? tag,string? id,bool excerpts)
     {
@@ -21,33 +30,49 @@ public partial class MainWindow
         if(!SaveSettings())
         {
             (_settings.Summary,_settings.ManagedId,_settings.Excerpts)=previous;
-            _refreshing=true;
-            Summarizer.SelectedItem=Available(previous.Summary??"") ?? Summarizer.Items[0];
-            _refreshing=false;
             return false;
         }
-        UseQuotes.IsChecked=excerpts;
-        _refreshing=true;
-        try
-        {
-            if(previous.ManagedId!=null && previous.ManagedId!=id && previous.Summary!=null)
-            {
-                if(Available(previous.Summary) is {} old) Summarizer.Items.Remove(old);
-                if(!LocalSummary.Remove(PrivateRoot,previous.ManagedId,previous.Summary))
-                    Advice.Text="Previous private files changed or are in use. They were kept.";
-            }
-            if(id!=null && Available(tag!)==null) Summarizer.Items.Add(Notes.Known(tag)!);
-            Summarizer.SelectedItem=Available(tag??"") ?? Summarizer.Items[0];
-        }
-        finally { _refreshing=false; }
+        PrivatePath.Text="Private summary downloads · "+ActiveRoot;
+        if(previous.ManagedId!=null && previous.ManagedId!=id && LocalSummary.IsLlama(previous.Summary))
+            _cleanupTask=CleanPrevious(_cleanupTask,SummaryRoot(previous.Summary,previous.ManagedId),previous.ManagedId,previous.Summary!);
+        _installed=Notes.Known(tag);
+        Suggestions.ItemsSource=SummaryOptions();
+        SelectActiveOption();
         return true;
+    }
+
+    private Task _cleanupTask=Task.CompletedTask;
+    private async Task CleanPrevious(Task earlier,string root,string id,string tag)
+    {
+        await earlier;
+        if(!await LocalSummary.RemoveAsync(root,id,tag) && !_closing)
+            Advice.Text="Previous private files changed or are in use. They were kept.";
     }
 
     private void DownloadSummary_Click(object sender,RoutedEventArgs e)
     {
         if(_setupCancel!=null) { _setupCancel.Cancel(); return; }
-        if(Suggestions.SelectedItem is Notes.Choice model && !_refreshing)
-            _setupTask=Configure(null,null,model,false,false);
+        if(Suggestions.SelectedItem is SummaryOption option && DifferentSummary)
+            _setupTask=Configure(null,null,option.Choice,option.Excerpts,false);
+    }
+
+    private string? _nextFolder;
+    private bool _moveScheduled;
+    private void CancelMove_Click(object sender,RoutedEventArgs e)
+    {
+        _nextFolder=null;
+        PendingMove.Visibility=Visibility.Collapsed;
+    }
+
+    private void ApplyQueuedMove()
+    {
+        _moveScheduled=false;
+        if(_nextFolder is not string folder || _closing || _deleting || _work!=null ||
+            _state is not (State.Ready or State.SetupError) || _setupCancel!=null) return;
+        _nextFolder=null;
+        PendingMove.Visibility=Visibility.Collapsed;
+        if(!folder.Equals(Models,StringComparison.OrdinalIgnoreCase))
+            _setupTask=Configure(folder,null,null,false,false);
     }
 
     private void BrowseModels_Click(object sender,RoutedEventArgs e)
@@ -60,11 +85,17 @@ public partial class MainWindow
             && !Path.GetFileName(folder).Equals("Whisper Windows Models",StringComparison.OrdinalIgnoreCase))
             folder=Path.Combine(folder,"Whisper Windows Models");
         if(tour) TourModelsPath.Text=folder;
-        else if(_state is State.Ready or State.SetupError && _setupCancel==null)
-            _setupTask=Configure(folder,null,null,false,false);
+        else
+        {
+            _nextFolder=folder;
+            MoveNotice.Text="Models will move when the current task finishes · "+folder;
+            PendingMove.Visibility=Visibility.Visible;
+            ApplyQueuedMove();
+        }
     }
 
-    internal static async Task Relocate(string source,string target,IEnumerable<ModelFile> models,Func<bool> commit,CancellationToken token)
+    internal static async Task Relocate(string source,string target,IEnumerable<ModelFile> models,Func<bool> commit,CancellationToken token,
+        string? summaryRoot=null,string? id=null,string? tag=null)
     {
         LocalSummary.CheckPath(source);
         LocalSummary.CheckPath(target);
@@ -72,6 +103,8 @@ public partial class MainWindow
         using(var probe=new FileStream(Path.Combine(target,Guid.NewGuid().ToString("N")),FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)) {}
         var created=new List<string>();
         var originals=new List<string>();
+        var copied=false;
+        var destination=SummaryFolder(target);
         try
         {
             foreach(var model in models)
@@ -92,15 +125,24 @@ public partial class MainWindow
                 if(!await model.Valid(to,token)) throw new IOException("Could not verify the copied model.");
                 originals.Add(from);
             }
+            if(summaryRoot!=null && id!=null && LocalSummary.IsLlama(tag) &&
+                !summaryRoot.Equals(destination,StringComparison.OrdinalIgnoreCase))
+            {
+                await Task.Run(()=>LocalSummary.CopyLlama(summaryRoot,destination,id,tag!,token),token);
+                copied=true;
+            }
             token.ThrowIfCancellationRequested();
             if(!commit()) throw new IOException("Could not save the new model folder.");
         }
         catch
         {
+            if(copied) await LocalSummary.RemoveAsync(destination,id!,tag!);
             foreach(var path in created) File.Delete(path);
             throw;
         }
+        var removed=!copied || await LocalSummary.RemoveAsync(summaryRoot!,id!,tag!);
         foreach(var path in originals) File.Delete(path);
+        if(!removed) throw new IOException("Models moved. The previous summary folder was changed or locked and was kept.");
     }
 
     private async Task Configure(string? folder,ModelFile? speech,Notes.Choice? choice,bool excerpts,bool tour)
@@ -112,7 +154,7 @@ public partial class MainWindow
         var token=pending.Token;
         string? staged=null;
         bool reloadAfterMove=false;
-        var label=tour ? TourNotice : choice!=null ? InstallHint : MoveStatus;
+        var label=tour ? TourNotice : folder==null ? InstallHint : MoveStatus;
         var progress=new Progress<string>(s=>{if(_setupCancel==pending) label.Text=s;});
         TourNext.IsEnabled=TourBack.IsEnabled=TourStartup.IsEnabled=false;
         SkipTour.Content="Cancel";
@@ -122,6 +164,7 @@ public partial class MainWindow
         bool complete=false;
         try
         {
+            await _cleanupTask;
             if(tour && TourNotes.SelectedIndex<0) throw new IOException("Choose a Notes option on the recording step.");
             if(folder!=null && !folder.Equals(Models,StringComparison.OrdinalIgnoreCase))
             {
@@ -132,7 +175,7 @@ public partial class MainWindow
                     reloadAfterMove=true;
                     await Task.Run(loaded.Dispose);
                 }
-                label.Text="Checking and moving speech models…";
+                label.Text="Moving and verifying models and llama.cpp…";
                 await Relocate(Models,folder,[..ModelFile.Speech,ModelFile.FastVoices,ModelFile.Voices,ModelFile.Segmentation],()=>
                 {
                     var old=_settings.ModelFolder;
@@ -140,28 +183,29 @@ public partial class MainWindow
                     if(SaveSettings())
                     {
                         ModelsPath.Text=folder;
+                        PrivatePath.Text="Private summary downloads · "+ActiveRoot;
                         reloadAfterMove=_modelTask!=null;
                         return true;
                     }
                     _settings.ModelFolder=old;
                     return false;
-                },token);
+                },token,ActiveRoot,_settings.ManagedId,_settings.Summary);
                 label.Text="Model folder updated.";
             }
-            if(tour || choice!=null)
+            if(tour || folder==null)
             {
                 var existing=choice==null ? null : Available(choice.Name);
                 if(choice!=null && existing==null)
                 {
                     label.Text="Preparing private download…";
-                    staged=await Task.Run(()=>LocalSummary.Download(PrivateRoot,choice.Name,progress,token),token);
+                    staged=await Task.Run(()=>LocalSummary.InstallLlama(PrivateRoot,choice.Name,progress,token),token);
                 }
                 token.ThrowIfCancellationRequested();
                 var name=existing?.Name ?? choice?.Name;
                 if(!SelectSummary(name,staged ?? (name==_settings.Summary ? _settings.ManagedId : null),excerpts))
                     throw new IOException("Could not save summary preferences.");
                 staged=null;
-                Advice.Text=excerpts ? "Using source excerpts." : name==null ? "Summaries off." : name+" ready.";
+                await _cleanupTask;
             }
             if(tour)
             {
@@ -170,7 +214,7 @@ public partial class MainWindow
                     _search?.Cancel();
                     FolderLabel.Text=_settings.Folder=TourFolder.Text;
                     CloseReview();
-                    Preview.Document.Blocks.Clear();
+                    ClearPreview();
                     Files.ItemsSource=null;
                 }
                 Persist.IsChecked=LibraryPersist.IsChecked=_settings.Persist=TourPersist.IsChecked==true;
@@ -185,7 +229,7 @@ public partial class MainWindow
         }
         catch(Exception ex)
         {
-            if(staged!=null) LocalSummary.Remove(PrivateRoot,staged,choice!.Name);
+            if(staged!=null) await LocalSummary.RemoveAsync(PrivateRoot,staged,choice!.Name);
             label.Text=ex is OperationCanceledException ? "Setup cancelled or timed out. Retry or choose another model." : ex.Message;
         }
         finally
@@ -194,15 +238,13 @@ public partial class MainWindow
             TourNext.IsEnabled=TourBack.IsEnabled=TourStartup.IsEnabled=true;
             SkipTour.Content="Skip tour";
             SkipTour.Visibility=_step==6?Visibility.Collapsed:Visibility.Visible;
-            GetSummary.Content=Suggestions.SelectedItem is Notes.Choice item && Available(item.Name)!=null ? "Use installed" : "Download & use";
             if(!_closing)
             {
-                if(complete && choice!=null && _settings.ManagedId!=null)
-                    Advice.Text="Private model ready · Ollama runs only while writing notes.";
                 SetStatus(before,before==State.Ready?"Ready to dictate":"Speech setup","Hold your shortcut to dictate.");
                 if(complete && tour) CloseTour(speech);
                 else if(reloadAfterMove) _modelTask=LoadModelAsync();
-                if(complete) ShowSuggestion();
+                if(complete || folder!=null) ShowSuggestion();
+                else GetSummary.Content="Retry";
             }
         }
     }

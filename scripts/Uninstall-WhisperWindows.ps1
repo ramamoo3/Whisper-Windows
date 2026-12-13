@@ -1,5 +1,5 @@
 # Per-user removal. Build-Setup embeds the package file list below.
-# No administrator access, wildcard deletes, recursive deletes or Ollama operations.
+# No administrator access, wildcard deletes, recursive deletes or external model library operations.
 $packageList = @'
 __WHISPER_PACKAGE_FILES__
 '@
@@ -73,9 +73,10 @@ function Get-WhisperDataPlan([string]$Data) {
         foreach ($file in [IO.Directory]::EnumerateFiles($folder)) {
             $name = [IO.Path]::GetFileName($file)
             if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { continue }
-            if ($sub -eq 'Models' -and $name -match '^(ggml-(large-v3-turbo-q5_0|small\.en|base\.en|tiny\.en)\.bin|wespeaker_en_voxceleb_resnet34\.onnx|3dspeaker_speech_campplus_sv_en_voxceleb_16k\.onnx|pyannote-segmentation-3\.0\.onnx)(\.download)?$') {
+            if ($sub -eq 'Models' -and $name -match '^(ggml-(large-v3-turbo-q5_0|small\.en|base\.en|tiny\.en)\.bin|wespeaker_en_voxceleb_resnet34\.onnx|3dspeaker_speech_campplus_sv_en_voxceleb_16k\.onnx|pyannote-segmentation-3\.0\.onnx)((\.[a-f0-9]{32})?\.download)?$') {
                 $plan.Models += $file
             }
+            if ($sub -eq 'Temp' -and $name -cmatch '^WhisperUpdate-[a-f0-9]{32}\.exe$') { $plan.Models += $file }
             if ($sub -eq 'Temp' -and $name -match '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\.pcm$') {
                 $plan.Audio += $file
             }
@@ -95,6 +96,13 @@ function Get-WhisperDataPlan([string]$Data) {
                     '3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx'='98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5'
                     'pyannote-segmentation-3.0.onnx'='220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079'
                 }
+                foreach ($partial in [IO.Directory]::EnumerateFiles($config.ModelFolder,'*.download')) {
+                    $leaf = [IO.Path]::GetFileName($partial)
+                    if ($leaf -match '^(.+)\.[0-9a-f]{32}\.download$' -and $hashes.ContainsKey($Matches[1])) {
+                        Assert-WhisperPath $partial
+                        $plan.Models += $partial
+                    }
+                }
                 foreach ($name in $hashes.Keys) {
                     $file = [IO.Path]::Combine($config.ModelFolder,$name)
                     if (![IO.File]::Exists($file)) { continue }
@@ -104,37 +112,45 @@ function Get-WhisperDataPlan([string]$Data) {
             }
         } catch { $warnings += 'Could not verify some custom models. Unverified files will be kept.' }
     }
-    $privateRoot = [IO.Path]::Combine($Data,'LocalOllama')
-    if ([IO.Directory]::Exists($privateRoot)) {
-        Assert-WhisperPath $privateRoot
-        $plan.ModelDirs += $privateRoot
-        foreach ($folder in [IO.Directory]::EnumerateDirectories($privateRoot)) {
-            $id = [IO.Path]::GetFileName($folder)
-            if ($id -notmatch '^([a-f0-9]{32}|runtime-v0\.40\.22)$') { continue }
-            try {
-                $manifest = [IO.Path]::Combine($folder,'whisper-owned.json')
-                Assert-WhisperPath $manifest
-                if (![IO.File]::Exists($manifest)) { continue }
-                $receipt = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-                if ($id -like 'runtime-*') { if ($receipt.Tag -ne $id) { continue } }
-                elseif ($receipt.Tag -notin @('qwen3.5:4b','granite3.3:2b','lfm3:1.7b','granite4.1:3b','granite4.1:8b','qwen3.5:9b','qwen3.5:2b','granite4:3b','phi4-mini:3.8b','gemma4:e2b','gemma','qwen2.5:3b','gemma3:1b')) { continue }
-                $owned = @()
-                $parents = @($folder)
-                foreach ($asset in $receipt.Files) {
-                    $file = Get-WhisperPackagePaths $folder $asset.File
-                    if (!$file -or $file -is [array]) { throw 'Invalid file' }
-                    $item = [IO.FileInfo]::new($file)
-                    if ($item.Length -ne $asset.Size -or $item.LastWriteTimeUtc.Ticks -ne $asset.Modified) { throw 'Changed file' }
-                    $owned += $file
-                    $dir = $item.DirectoryName
-                    while ($dir -and $dir.StartsWith($folder+'\',[StringComparison]::OrdinalIgnoreCase)) {
-                        $parents += $dir
-                        $dir = [IO.Path]::GetDirectoryName($dir)
+    # Older releases kept app-owned runtime files directly under app data.
+    $roots=@([IO.Path]::Combine($Data,'LocalOllama'),[IO.Path]::Combine($Data,'LocalSummaries'),
+             [IO.Path]::Combine($Data,'Models','LocalSummaries'))
+    if ($config.ModelFolder -and [IO.Path]::GetFileName($config.ModelFolder) -eq 'Whisper Windows Models') {
+        $roots += [IO.Path]::Combine($config.ModelFolder,'LocalSummaries')
+    }
+    foreach ($privateRoot in $roots) {
+        try { Assert-WhisperPath $privateRoot } catch { $warnings += 'Linked summary folder kept.'; continue }
+        if ([IO.Directory]::Exists($privateRoot)) {
+            Assert-WhisperPath $privateRoot
+            $plan.ModelDirs += $privateRoot
+            foreach ($folder in [IO.Directory]::EnumerateDirectories($privateRoot)) {
+                $id = [IO.Path]::GetFileName($folder)
+                if ($id -notmatch '^([a-f0-9]{32}|runtime-v0\.40\.22)$') { continue }
+                try {
+                    $manifest = [IO.Path]::Combine($folder,'whisper-owned.json')
+                    Assert-WhisperPath $manifest
+                    if (![IO.File]::Exists($manifest)) { continue }
+                    $receipt = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+                    if ($id -like 'runtime-*') { if ($receipt.Tag -ne $id) { continue } }
+                    elseif ($receipt.Tag -notin @("llama.cpp $([char]183) Gemma 4 E2B","llama.cpp $([char]183) LokalBot v4 4B","llama.cpp $([char]183) Granite 4.1 8B","llama.cpp $([char]183) LFM3 1.7B","llama.cpp $([char]183) Qwen 3.5 2B","llama.cpp $([char]183) Qwen 3.5 4B","llama.cpp $([char]183) Qwen 3.5 9B",'qwen3.5:4b','granite3.3:2b','lfm3:1.7b','granite4.1:3b','granite4.1:8b','qwen3.5:9b','qwen3.5:2b','granite4:3b','phi4-mini:3.8b','gemma4:e2b','gemma','qwen2.5:3b','gemma3:1b')) { continue }
+                    $owned = @()
+                    $parents = @($folder)
+                    foreach ($asset in $receipt.Files) {
+                        $file = Get-WhisperPackagePaths $folder $asset.File
+                        if (!$file -or $file -is [array]) { throw 'Invalid file' }
+                        $item = [IO.FileInfo]::new($file)
+                        if ($item.Length -ne $asset.Size -or $item.LastWriteTimeUtc.Ticks -ne $asset.Modified) { throw 'Changed file' }
+                        $owned += $file
+                        $dir = $item.DirectoryName
+                        while ($dir -and $dir.StartsWith($folder+'\',[StringComparison]::OrdinalIgnoreCase)) {
+                            $parents += $dir
+                            $dir = [IO.Path]::GetDirectoryName($dir)
+                        }
                     }
-                }
-                $plan.Models += $owned + @($manifest)
-                $plan.ModelDirs += $parents
-            } catch { $warnings += 'Changed or unverified private Ollama files will be kept.' }
+                    $plan.Models += $owned + @($manifest)
+                    $plan.ModelDirs += $parents
+                } catch { $warnings += 'Changed or unverified private summary files will be kept.' }
+            }
         }
     }
     $plan.Warnings=$warnings
@@ -199,7 +215,7 @@ function Confirm-WhisperRemoval($Plan) {
     $form.MinimizeBox = $false
     $info = [Windows.Forms.Label]::new()
     $info.SetBounds(22,16,525,92)
-    $info.Text = "Remove Whisper Windows, its settings, startup entry and local speech and speaker models. Private summary downloads will be removed. Personal Ollama models stay installed.`n`nKeep your files by leaving the following boxes unchecked."
+    $info.Text = "Remove Whisper Windows, its settings, startup entry and local speech and speaker models. Private summary downloads will be removed. Other apps and their models are untouched.`n`nKeep your files by leaving the following boxes unchecked."
     $form.Controls.Add($info)
     $checks = @{}
     $y = 108

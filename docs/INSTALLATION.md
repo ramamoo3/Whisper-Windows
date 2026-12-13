@@ -22,6 +22,8 @@ The installer contains the app and .NET runtime in one executable. It does not c
 
 ## Storage and removal
 
-The app installs under `%LOCALAPPDATA%\Programs\Whisper Windows`. Settings, temporary meeting audio and private Ollama downloads use `%LOCALAPPDATA%\Whisper Windows`. The tour and **Settings → Storage** let you choose another local drive for Whisper and speaker models and a separate folder for notes.
+The app installs under `%LOCALAPPDATA%\Programs\Whisper Windows`. Settings and temporary meeting audio use `%LOCALAPPDATA%\Whisper Windows`. The tour and **Settings → Storage** let you choose another local drive for all models and llama.cpp and a separate folder for notes.
 
-To uninstall, save any session dictations you want to keep, quit from the tray, then use **Settings → Apps → Installed apps → Whisper Windows → Uninstall**. The uninstaller offers separate choices for deleting meeting notes, saved dictations and leftover temporary recordings. Leave them unchecked to keep those files. Personal Ollama models remain installed.
+From v0.63, use **Settings → General → Check for Updates**. Check for a newer stable release, confirm the download and approve the restart after saving any session-only dictations. The app checks GitHub only on request. Older builds can run the newer installer directly after quitting from the tray.
+
+To uninstall, save any session dictations you want to keep, quit from the tray, then use **Settings → Apps → Installed apps → Whisper Windows → Uninstall**. The uninstaller offers separate choices for deleting meeting notes, saved dictations and leftover temporary recordings. Leave them unchecked to keep those files. Other applications’ models remain untouched.

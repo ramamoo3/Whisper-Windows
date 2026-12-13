@@ -56,12 +56,13 @@ public partial class RecordingOverlay : Window
         new WindowInteropHelper(this).EnsureHandle();
         if (!wasVisible)
         {
-            AnchorToPointer();
+            AnchorToPrimary();
             _lastFrame = default;
             _reveal = 0;
         }
         _entranceFrom = _reveal;
         _elapsed.Restart();
+        _silent=false;
         _level = 0;
         _displayLevel = 0;
         _lastSecond = -1;
@@ -146,14 +147,13 @@ public partial class RecordingOverlay : Window
         var collapse = Math.Clamp((phaseSeconds - _dismissSeconds + QuietDismissSeconds) / QuietDismissSeconds, 0, 1);
         _reveal = !motion ? 1 : dismissing ? _dismissFrom * (1 - SmoothStep(collapse))
             : _entranceFrom + (1 - _entranceFrom) * (1 - Math.Pow(1 - arrival, 3));
-        if (!dismissing && IsVisible && PointerOverFrame()) AnchorToPointer();
         PresentFrame(_reveal);
 
         var second = (int)elapsed.TotalSeconds;
         var refreshedTimer = _phase == RibbonPhase.Listening && second != _lastSecond;
         if (refreshedTimer)
         {
-            Time.Text = elapsed.ToString(@"mm\:ss");
+            Time.Text = _silent ? "Check mic" : elapsed.ToString(@"mm\:ss");
             _lastSecond = second;
         }
         var blend = _crossfadeReadout && motion ? SmoothStep(Math.Clamp(phaseSeconds / .115, 0, 1)) : 1;
@@ -161,7 +161,8 @@ public partial class RecordingOverlay : Window
         Outcome.Opacity = blend;
         Readouts.Opacity = motion ? Math.Min(1, _reveal * 1.3) : 1;
         _displayLevel += (_level - _displayLevel) * (_level > _displayLevel ? .78 : .25);
-        Ribbon.Update(_phase, phaseSeconds, _displayLevel, motion);
+        Ribbon.Update(_phase, Ribbon.Preset==FeedbackTheme.TheOG ? elapsed.TotalSeconds : phaseSeconds,
+            _displayLevel, motion, completion);
     }
 
     private void SwapReadout(string text)
@@ -200,28 +201,25 @@ public partial class RecordingOverlay : Window
         UIElementAutomationPeer.CreatePeerForElement(readout)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
-    private void AnchorToPointer()
+    private bool _silent;
+
+    internal void WarnSilent(bool silent)
     {
-        var mouse = System.Windows.Forms.Cursor.Position;
-        var screen = System.Windows.Forms.Screen.FromPoint(mouse).WorkingArea;
-        // Move the hidden HWND onto the destination monitor before computing physical pixel sizes.
-        if (!IsVisible) SetWindowPos(_hwnd, IntPtr.Zero, mouse.X, mouse.Y, 0, 0, PositionFlags | 1);
-        var dpi = GetDpiForWindow(_hwnd);
-        var scale = dpi == 0 ? 1 : dpi / 96d;
-        var width = (int)Math.Round(Scene.Width * scale);
-        var height = (int)Math.Round(Scene.Height * scale);
-        var left = mouse.X + 16 + width <= screen.Right ? mouse.X + 16 : mouse.X - width - 12;
-        var top = mouse.Y + 17 + height <= screen.Bottom ? mouse.Y + 17 : mouse.Y - height - 12;
-        left = Math.Clamp(left, screen.Left, Math.Max(screen.Left, screen.Right - width));
-        top = Math.Clamp(top, screen.Top, Math.Max(screen.Top, screen.Bottom - height));
-        _anchor = new NativeRect(left, top, left + width, top + height);
+        if(_silent==silent || _phase!=RibbonPhase.Listening) return;
+        _silent=silent;
+        _lastSecond=-1;
+        Announce(Time,silent ? "No microphone signal. Check your mic." : "Recording");
     }
 
-    private bool PointerOverFrame()
+    private void AnchorToPrimary()
     {
-        var pointer = System.Windows.Forms.Cursor.Position;
-        return pointer.X >= _lastFrame.Left && pointer.X < _lastFrame.Right &&
-            pointer.Y >= _lastFrame.Top && pointer.Y < _lastFrame.Bottom;
+        var work=(System.Windows.Forms.Screen.PrimaryScreen ?? System.Windows.Forms.Screen.AllScreens[0]).WorkingArea;
+        SetWindowPos(_hwnd,IntPtr.Zero,work.Left,work.Top,0,0,PositionFlags | 1);
+        double scale=GetDpiForWindow(_hwnd)/96d;
+        var width=(int)Math.Round(Scene.Width*scale);
+        var height=(int)Math.Round(Scene.Height*scale);
+        var point=BarPlacement.Position(work,width,height,scale,null);
+        _anchor=new NativeRect(point.X,point.Y,point.X+width,point.Y+height);
     }
 
     private void PresentFrame(double reveal)

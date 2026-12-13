@@ -68,12 +68,25 @@ public partial class MainWindow : Window
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Whisper Windows");
     }
 
+    // WPF reports the work area in logical units, already adjusted for Windows scaling and taskbar.
+    internal static System.Windows.Size InitialSize(double width,double height) =>
+        new(Math.Min(1120,Math.Max(720,width-48)), Math.Min(800,Math.Max(420,height-40)));
+
     public MainWindow() : this(false) { }
 
-    // Offscreen layout checks must not initialize audio, hotkeys, tray or Ollama.
+    // Offscreen layout checks must not initialize audio, hotkeys, tray or inference.
     internal MainWindow(bool layoutOnly)
     {
         InitializeComponent();
+        if(!layoutOnly)
+        {
+            var work=SystemParameters.WorkArea;
+            var size=InitialSize(work.Width,work.Height);
+            MinWidth=Math.Min(MinWidth,size.Width);
+            MinHeight=Math.Min(MinHeight,size.Height);
+            Width=size.Width;
+            Height=size.Height;
+        }
         _settings = layoutOnly ? new UserSettings() : LoadSettings();
         if(!layoutOnly && Environment.GetCommandLineArgs().Contains("--cpu-excerpts"))
         {
@@ -91,8 +104,6 @@ public partial class MainWindow : Window
         LibraryTemplate.SelectedIndex=NoteStyle.SelectedIndex;
         VoiceMode.ItemsSource=new[]{"Auto","Fast","Detailed","Off"};
         VoiceMode.SelectedIndex=_settings.DetectSpeakers ? Math.Clamp(_settings.VoiceMode,0,3) : 3;
-        AutoOllama.IsChecked=_settings.AutoOllama;
-        UseQuotes.IsChecked=_settings.Excerpts;
         if(!_settings.MeetingMic && !_settings.MeetingPC)
         {
             NoteStyle.SelectedIndex=-1;
@@ -103,19 +114,21 @@ public partial class MainWindow : Window
         InitAnimations(layoutOnly);
         if(layoutOnly)
         {
+            InitTextOptions();
             _tray=null!;
             _trayIcon=null!;
             _trayCopy=null!;
             _trayMenu=null!;
             SpeechPicker.ItemsSource=ModelFile.Speech;
             SpeechPicker.SelectedIndex=0;
+            InitSummaries();
             SetActivePage(false);
             SetStatus(State.Ready,"Ready to dictate","Hold your shortcut in a text field, then release to transcribe.");
             UpdateShortcutLabel();
             return;
         }
         InitNotes();
-        HistoryList.ItemsSource = _history;
+        HistoryList.ItemsSource = _history.Take(5).ToArray();
         VersionText.Text = "Version " + Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0].Replace("-preview.", " Preview ");
         _shortcutTimer.Tick += CheckReservedShortcut;
         _captureTimer.Tick += (_, _) => UpdateCapture();
@@ -157,6 +170,7 @@ public partial class MainWindow : Window
     private void FirstLoad(object sender, RoutedEventArgs e)
     {
         Loaded -= FirstLoad;
+        _=AppRelease.RemoveOldInstallers(Path.Combine(_data,"Temp"));
         ApplyGlass();
         if (!_settings.TourSeen) OpenTour();
         else _modelTask = LoadModelAsync();
@@ -170,6 +184,9 @@ public partial class MainWindow : Window
             if (settings is not null)
             {
                 settings.UpgradeShortcuts();
+                if(settings.Clean) { settings.CleanupLevel=2; settings.Clean=false; }
+                settings.CleanupLevel=Math.Clamp(settings.CleanupLevel,0,3);
+                if(!TextRules.Valid(settings.Spellings)) settings.Spellings=[];
                 return settings;
             }
         }
@@ -305,6 +322,10 @@ public partial class MainWindow : Window
         _overlay.SetInputLevel(_capture.Level);
         if (_elapsed.ElapsedMilliseconds - _lastVisualUpdate >= 1000)
         {
+            bool silent=_capture.Silent;
+            if(_held) _overlay.WarnSilent(silent);
+            StatusDetail.Text=silent ? "No microphone signal. Check your mute switch or input device." :
+                _held ? "Release the shortcut to transcribe." : "Select Stop recording when you’re done.";
             MainStatus.Text = $"Listening · {_elapsed.Elapsed:mm\\:ss}";
             _lastVisualUpdate = _elapsed.ElapsedMilliseconds;
         }
@@ -380,10 +401,12 @@ public partial class MainWindow : Window
                 return;
             }
 
-            if (_settings.Clean) transcript = Notes.Clean(transcript);
+            transcript=TextRules.Cleanup(transcript,_settings.CleanupLevel);
+            transcript=SpokenText.Apply(transcript,_settings.SpokenLists,_settings.SmartFormat,_settings.SmartEdit);
+            transcript=new TextRules(_settings.Spellings).Correct(transcript);
             if (!TranscriptClipboard.HasWords(transcript))
             {
-                SetStatus(State.Ready,"Only filler words detected","Nothing copied.");
+                SetStatus(State.Ready,"No text left after edits","Nothing copied.");
                 _overlay.ShowResult(OverlayResult.NoSpeech);
                 showResult = true;
                 return;
@@ -396,8 +419,9 @@ public partial class MainWindow : Window
                 catch (Exception ex) { saveError = ex.Message; }
             }
             _history.Insert(0, item);
-            while (_history.Count > 8) _history.RemoveAt(_history.Count - 1);
+            while (_history.Count > 50) _history.RemoveAt(_history.Count - 1);
             UpdateHistory();
+            TrackUsage(transcript,_elapsed.Elapsed);
             var copied = await TryCopyAsync(transcript, token);
             var result = copied ? await PasteTarget.TryPasteAsync(target, token, transcript) : PasteOutcome.NoTarget;
             token.ThrowIfCancellationRequested();
@@ -434,7 +458,7 @@ public partial class MainWindow : Window
         if (registered == shortcut) return true;
         if (shortcut == (meeting ? _registeredShortcut : _registeredMeeting)) return false;
         // Swap between two IDs per action. A rejected binding leaves the working one active.
-        var firstId = meeting ? 3 : 1;
+        var firstId = id>=3 ? 3 : 1; // A restored pair can swap the two registered actions.
         var nextId = id == firstId ? firstId + 1 : firstId;
         if (!RegisterHotKey(_windowSource.Handle, nextId, (uint)shortcut.Modifiers | DictationShortcut.NoRepeat, (uint)shortcut.Key))
             return false;
@@ -453,7 +477,7 @@ public partial class MainWindow : Window
         var shortcut = id == _hotkeyId ? _registeredShortcut : id == _meetingHotkeyId ? _registeredMeeting : null;
         if (shortcut is not { } binding) return IntPtr.Zero;
         handled = true;
-        if (_closing || (Tour.IsVisible && _listening != TourKeys)) return IntPtr.Zero;
+        if (_closing || _answer!=null || (Tour.IsVisible && _listening != TourKeys)) return IntPtr.Zero;
         if (_listening != null)
         {
             AssignShortcut(binding);
@@ -514,6 +538,11 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if(_answer!=null)
+        {
+            if(e.Key==Key.Escape) { _answer.TrySetResult(false); e.Handled=true; }
+            return;
+        }
         if (_listening == null) return;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (key == Key.Tab) return;
@@ -623,6 +652,8 @@ public partial class MainWindow : Window
     private void SetActivePage(bool settings)
     {
         if (!settings) CancelShortcutChange();
+        _search?.Cancel();
+        DictionaryPage.Visibility=KeysPage.Visibility=DocsPage.Visibility=AnalyticsPage.Visibility=Visibility.Collapsed;
         LibraryPage.Visibility = Visibility.Collapsed;
         LibraryNav.IsChecked = false;
         HomePage.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
@@ -630,7 +661,6 @@ public partial class MainWindow : Window
         PageTitle.Text = settings ? "Settings" : "Record";
         HomeNavButton.IsChecked = !settings;
         SettingsNavButton.IsChecked = settings;
-        if(settings && !_ollamaOnline && !_refreshing && !_settings.Excerpts) _ = RefreshModels();
     }
 
     private void ShowPage(bool settings)
@@ -677,6 +707,7 @@ public partial class MainWindow : Window
     private void UpdateHistory()
     {
         if (LibraryPage.IsVisible) Search();
+        HistoryList.ItemsSource=_history.Take(5).ToArray();
         HistoryEmptyText.Visibility = _history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClearHistoryButton.IsEnabled = _history.Count != 0;
         ClearHistoryButton.Visibility = _history.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -685,6 +716,10 @@ public partial class MainWindow : Window
     private void ClearHistory_Click(object sender, RoutedEventArgs e)
     {
         _history.Clear();
+        Candidates.ItemsSource=null;
+        Heard.Clear(); Spelling.Clear(); LearnStatus.Text="";
+        Files.ItemsSource=null;
+        ClearPreview();
         UpdateHistory();
     }
 
@@ -706,8 +741,10 @@ public partial class MainWindow : Window
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (_allowClose) return;
+        if(_answer!=null) { e.Cancel=true; _answer.TrySetResult(false); return; }
         e.Cancel = true;
         if (_state == State.Recording && !_held) StopCapture();
+        _reader?.Close();
         if (!_closing) Hide();
     }
 
@@ -720,7 +757,9 @@ public partial class MainWindow : Window
             MeetingStatus.Text = "Stop recording and let the transcript finish before quitting. You can skip the summary.";
             return;
         }
+        _answer?.TrySetResult(false);
         _closing = true;
+        CloseIndicator();
         _animationClock.Stop();
         CancelShortcutChange();
         _work?.Cancel();
@@ -733,6 +772,7 @@ public partial class MainWindow : Window
         capture?.Dispose();
         if (_processing is not null) await _processing;
         if (_setupTask != null) await _setupTask;
+        await _cleanupTask;
         if (_modelTask is not null) await _modelTask;
         if (_meetingTask != null) await _meetingTask;
         _model?.Dispose();
@@ -815,11 +855,18 @@ public partial class MainWindow : Window
         public string? Summary { get; set; }
         public string Animation { get; set; } = "Default";
         public string Appearance { get; set; } = "System";
+        public BarPlacement? MeetingPosition { get; set; }
+        public bool CountUsage { get; set; } = true;
+        public List<UsageDay> ActivityDays { get; set; } = [];
+        public bool SpokenLists { get; set; }
+        public bool SmartFormat { get; set; }
+        public bool SmartEdit { get; set; }
+        public int CleanupLevel { get; set; }
+        public Dictionary<string,string> Spellings { get; set; } = [];
         public bool Clean { get; set; }
         public bool MeetingMic { get; set; } = true;
         public int VoiceMode { get; set; }
         public int Template { get; set; }
-        public bool AutoOllama { get; set; } = true;
         public bool Excerpts { get; set; }
         public string? ModelFolder { get; set; }
         public string? ManagedId { get; set; }
@@ -833,6 +880,9 @@ public partial class MainWindow : Window
     {
         private readonly WaveFileWriter _writer;
         private float _level;
+        private readonly long _started=Environment.TickCount64;
+        private long _lastSignal;
+        internal bool Silent=>MicSignal.Silent(Environment.TickCount64-_started,Interlocked.Read(ref _lastSignal),false);
         private bool _hasSignal;
         private bool _complete;
         private Exception? _error;
@@ -864,7 +914,11 @@ public partial class MainWindow : Window
                     sum += sample * sample;
                 }
                 var rms = (float)Math.Sqrt(sum / count);
-                if (rms >= 0.001f) Volatile.Write(ref _hasSignal, true);
+                if (rms >= 0.001f)
+                {
+                    Volatile.Write(ref _hasSignal,true);
+                    Interlocked.Exchange(ref _lastSignal,Environment.TickCount64-_started);
+                }
                 // Compress the visual meter's range so normal speech moves the wave visibly.
                 var displayLevel = MathF.Pow(Math.Clamp((rms - .0015f) / .115f, 0f, 1f), .58f);
                 Volatile.Write(ref _level, displayLevel);

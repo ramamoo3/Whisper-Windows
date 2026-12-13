@@ -6,28 +6,152 @@ using Whisper.net.LibraryLoader;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
+if(args is ["--caption-perf",var backend])
+{
+    var ccPath=backend=="tiny" ? await ModelFile.Speech[3].Ensure(Path.GetFullPath(".local-build/caption-test"),new Progress<string>(),default) : "local-data/Models/"+ModelFile.Speech[0].Name;
+    var engineResult=SpeechDevice.Load(ccPath,SpeechDevice.Discover(backend!="auto"),backend=="auto"?"auto":"cpu",default);
+    using var ccModel=engineResult.Model;
+    using var ccProcessor=MainWindow.CreateCaptionProcessor(ccModel);
+    using var ccWave=new WaveFileReader(".local-build/3-two-speakers-en.wav");
+    using var currentProcess=System.Diagnostics.Process.GetCurrentProcess();
+    Console.WriteLine(engineResult.Active.Name+" "+engineResult.Active.Backend);
+    var ring=new CaptionAudio(ccWave.WaveFormat);
+    var chunk=new byte[ccWave.WaveFormat.AverageBytesPerSecond*3];
+    for(int cycle=0;cycle<(backend=="auto"?20:4);cycle++)
+    {
+        if(ccWave.Length-ccWave.Position<chunk.Length) ccWave.Position=0;
+        ccWave.ReadExactly(chunk);
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        for(int pos=0;pos<chunk.Length;pos+=chunk.Length/30)
+            ring.Push(chunk.AsSpan(pos,chunk.Length/30).ToArray(),chunk.Length/30);
+        var mixed=new float[48000];
+        int n=ring.Mix(mixed);
+        var elapsed=watch.Elapsed.TotalMilliseconds;
+        var words="";
+        await foreach(var seg in ccProcessor.ProcessAsync(mixed,default)) words+=seg.Text;
+        currentProcess.Refresh();
+        Console.WriteLine($"chunk {cycle} {n} samples mix {elapsed:F2}ms total {watch.Elapsed.TotalMilliseconds:F0}ms words {words.Length} chars working set {currentProcess.WorkingSet64/1048576} MiB handles {currentProcess.HandleCount}");
+    }
+    return;
+}
+
+if(args is ["--compare-podcast",var podcastInput,var outDir,var which])
+{
+    var lines=File.ReadAllLines(podcastInput);
+    int first=Array.IndexOf(lines,"Transcript")+1;
+    if(first<2) throw new InvalidDataException();
+    var body=new List<string>();
+    for(int i=first;i<lines.Length;i++)
+    {
+        var line=lines[i].Trim();
+        if(line=="") continue;
+        if(System.Text.RegularExpressions.Regex.IsMatch(line,@"^\[\d\d:\d\d:\d\d\] ")) body.Add(line+": ");
+        else body[^1]+=line;
+    }
+
+    var root=Path.GetFullPath(".local-build/compare-private");
+    Directory.CreateDirectory(outDir);
+    foreach(int k in which.Split(',').Select(int.Parse))
+    {
+        var model=LocalSummary.Downloads[k].Name;
+        Console.WriteLine($"Starting {k} {model}");
+
+        string? id=null;
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(20));
+        var token=timeout.Token;
+        try
+        {
+            id=await LocalSummary.InstallLlama(root,model,new Progress<string>(),token);
+            foreach(int minutes in new[]{2,5,int.MaxValue})
+            {
+                var clipLabel=minutes==int.MaxValue ? "full" : $"{minutes}m";
+                var subset=body.Where(l=>TimeSpan.Parse(l[1..9]).TotalMinutes<minutes).ToArray();
+                var source=Notes.Divider+"\n"+string.Join("\n\n",subset)+"\n";
+                var comparisonFile=Path.Combine(outDir,$"{k}-{clipLabel}.md");
+                using(var writer=new StreamWriter(new FileStream(comparisonFile,FileMode.CreateNew,FileAccess.Write)))
+                    await writer.WriteAsync("# Podcast"+source);
+                var sw=System.Diagnostics.Stopwatch.StartNew();
+                long peak=0; double cpu=0;
+                var work=Task.Run(()=>LocalSummary.Summarize(root,id,model,()=>Notes.Summarize(comparisonFile,model,token,Notes.Template.Podcast),token));
+                while(!work.IsCompleted)
+                {
+                    foreach(var proc in System.Diagnostics.Process.GetProcessesByName("llama-server"))
+                    using(proc)
+                    {
+                        try
+                        {
+                            if(proc.MainModule?.FileName.StartsWith(root,StringComparison.OrdinalIgnoreCase)==true)
+                            { peak=Math.Max(peak,proc.PeakWorkingSet64); cpu=Math.Max(cpu,proc.TotalProcessorTime.TotalSeconds); }
+                        }
+                        catch(Exception ex) when(ex is System.ComponentModel.Win32Exception or InvalidOperationException) {}
+                    }
+                    await Task.WhenAny(work,Task.Delay(150));
+                }
+                string? failure=null;
+                try { await work; } catch(Exception ex) when(!token.IsCancellationRequested) { failure=ex.Message; }
+                sw.Stop();
+                var output=await File.ReadAllTextAsync(comparisonFile);
+                if(!output.EndsWith(source)) throw new Exception("Changed transcript");
+                var report=$"{clipLabel} {k} {model} {sw.Elapsed.TotalSeconds:F2}s · {peak/1048576} MiB peak working set · {cpu:F2} CPU seconds · {subset.Length} turns · summary {output.Contains("## Summary")} {failure}";
+                Console.WriteLine(report);
+                File.AppendAllText(Path.Combine(outDir,"times.txt"),report+"\n");
+            }
+        }
+        catch(Exception ex) {Console.WriteLine(ex.Message);}
+        finally { if(id!=null && !await LocalSummary.RemoveAsync(root,id,model)) throw new Exception("Cleanup failed"); }
+    }
+    return;
+}
+
+if(args is ["--release-live"])
+{
+    using var limit=new CancellationTokenSource(TimeSpan.FromMinutes(6));
+    var current=await AppRelease.Latest(limit.Token);
+    Console.WriteLine($"Official {current.Tag}, {current.Bytes} bytes");
+    var path=Path.GetFullPath($".local-build/WhisperUpdate-{Guid.NewGuid():N}.exe");
+    try
+    {
+        await current.Download(path,new Progress<int>(),limit.Token);
+        Console.WriteLine("PASS live installer download and digest, no execution");
+    }
+    finally { File.Delete(path); }
+    return;
+}
+
+if(args is ["--storage-live"]) { await StorageChecks.Run(); return; }
+
+if(args is ["--llama-smoke"] or ["--cpu-smoke"] or ["--medium-smoke"] or ["--model-smoke",_])
+{
+    var root=Path.GetFullPath(".local-build/llama-check");
+    var model=LocalSummary.Downloads[args[0] switch {"--model-smoke"=>int.Parse(args[1]),"--cpu-smoke"=>3,"--medium-smoke"=>1,_=>0}].Name;
+    var id=await LocalSummary.InstallLlama(root,model,new Progress<string>(s=>{if(s.EndsWith(" 100%")) Console.WriteLine(s);}),default);
+    var smokeFile=Path.Combine(root,Guid.NewGuid()+".md");
+    try
+    {
+        var source=Notes.Divider+"[00:00:00] Mic · Speaker 1: The design team tested three layouts for the new calendar. The team chose the weekly layout because it was easier to read on small screens.\n\n[00:00:15] PC · Speaker 2: We agreed to delay the calendar release until the new layout passes accessibility checks. The old layout is still available for existing users.";
+        await File.WriteAllTextAsync(smokeFile,"# Meeting"+source);
+        await LocalSummary.Summarize(root,id,model,()=>Notes.Summarize(smokeFile,model,default,Notes.Template.Meeting),default);
+        var smokeResult=await File.ReadAllTextAsync(smokeFile);
+        Console.WriteLine(smokeResult);
+        if(!smokeResult.Contains("## Summary") || !smokeResult.Split(Notes.Divider)[0].Contains("delay the calendar release") || !smokeResult.EndsWith(source) || Notes.PrivateClient.Value!=null)
+            throw new Exception("Summary or transcript check failed");
+    }
+    finally
+    {
+        File.Delete(smokeFile);
+        if(!await LocalSummary.RemoveAsync(root,id,model)) throw new Exception("Private cleanup failed");
+    }
+    return;
+}
+
 if(args.Length>=2 && args[0]=="--review-note")
 {
     var raw=(await File.ReadAllTextAsync(args[1])).Replace("\r\n","\n").Split(Notes.Divider)[1];
     var clean=Notes.ReadableTranscript(raw);
     var output=Path.GetFullPath(".local-build/echo-review.md");
     await File.WriteAllTextAsync(output,"# Recording\n"+Notes.Divider+"\n"+clean);
-    if(args.Length==3)
-    {
-        bool replay=args[2]=="--replay";
-        using var client=new HttpClient(replay ? new CapturedResponses() : new CpuFixtureHandler())
-            {BaseAddress=new Uri($"http://127.0.0.1:{(replay?1:int.Parse(args[2]))}/api/"),Timeout=TimeSpan.FromMinutes(6)};
-        Notes.PrivateClient.Value=client;
-        await Notes.Summarize(output,Environment.GetEnvironmentVariable("WHISPER_TEST_TAG") ?? "qwen3.5:4b",default);
-    }
-    else await Notes.Summarize(output,"",default,Notes.Template.Automatic,true);
+    await Notes.Summarize(output,"",default,Notes.Template.Automatic,true);
     Console.WriteLine($"Filtered mic turns {Notes.WithoutEcho(raw).Count(r=>r.Source=="Mic")} remaining.");
-    return;
-}
-
-if(args is ["serve"])
-{
-    await LocalServerFixture.Serve();
     return;
 }
 
@@ -130,55 +254,89 @@ if (args is ["--indicator-preview"])
     return;
 }
 
-if (args is ["--benchmark" or "--once", var meetingPath, .. var tags] && tags.Length > 0)
-{
-    // Use the same app pipeline and model lifetime as a normal summary.
-    // Never regenerate in place on the user's meeting or feed the previous draft back in.
-    var original = (await File.ReadAllTextAsync(meetingPath)).Replace("\r\n","\n");
-    int start = original.IndexOf(Notes.Divider,StringComparison.Ordinal);
-    if (start < 0) throw new InvalidDataException("Select a Whisper Windows meeting Markdown file.");
-    var transcript = original[start..];
-    if (transcript.Length <= Notes.Divider.Length) throw new InvalidDataException("Empty meeting.");
-    var models = tags.Distinct(StringComparer.Ordinal).ToArray();
-    var directory = Path.GetFullPath(Path.Combine(".local-build","comparison",Guid.NewGuid().ToString("N")));
-    Directory.CreateDirectory(directory);
-    Console.WriteLine(directory);
-    var report = Path.Combine(directory,"timings.jsonl");
-    for (int pass=0; pass<(args[0]=="--once" ? 1 : 3); pass++)
-    {
-        for (int offset=0; offset<models.Length; offset++)
-        {
-            int index = (offset+pass)%models.Length;
-            var tag = models[index];
-            var fileName = $"model-{index+1}-run-{pass+1}.md";
-            var path = Path.Combine(directory,fileName);
-            await File.WriteAllTextAsync(path,"# Comparison\n"+transcript);
-            string? error = null;
-            var timer = System.Diagnostics.Stopwatch.StartNew();
-            try
-            {
-                await Notes.Summarize(path,tag,default);
-                timer.Stop();
-                if (!(await File.ReadAllTextAsync(path)).EndsWith(transcript,StringComparison.Ordinal))
-                    error = "Transcript changed";
-            }
-            catch (Exception ex) { timer.Stop(); error = ex.Message; }
-            var benchmarkRow = System.Text.Json.JsonSerializer.Serialize(new {
-                model=tag, run=pass+1, seconds=timer.Elapsed.TotalSeconds, fileName, error
-            });
-            Console.WriteLine(benchmarkRow);
-            await File.AppendAllTextAsync(report,benchmarkRow+"\n");
-        }
-    }
-    return;
-}
-
 static void Check(bool ok,string name)
 {
     if (!ok) throw new Exception(name);
     Console.WriteLine($"PASS {name}");
 }
 
+var releaseJson="""
+{"tag_name":"v0.63","prerelease":false,"draft":false,"assets":[{"name":"Whisper-Windows-Setup.exe","size":3,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","browser_download_url":"https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.63/Whisper-Windows-Setup.exe"}]}
+""";
+var release=AppRelease.Parse(releaseJson);
+Check(release.NewerThan("0.63.0-preview.4+deadbeef") && release.NewerThan("0.62.0") &&
+    !release.NewerThan("0.63.0+hash") && !release.NewerThan("0.64.0-preview.1"),"stable update ordering, prevent downgrade");
+foreach(var invalid in new[]{releaseJson.Replace("github.com","invalid.example"),releaseJson.Replace("false","true"),releaseJson.Replace("sha256","unknown")})
+{
+    bool refused=false;
+    try { AppRelease.Parse(invalid); } catch(InvalidDataException) { refused=true; }
+    Check(refused,"reject untrusted or invalid release");
+}
+foreach(var data in new[]{"abc","ab","abcd","xyz"})
+{
+    bool valid=true;
+    try { await release.CopyVerified(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(data)),Stream.Null,new Progress<int>(),default); }
+    catch(InvalidDataException) { valid=false; }
+    Check(valid==(data=="abc"),"check release length and SHA-256");
+}
+foreach(var (w,h,scale) in new[]{(1920,1080,1d),(1920,1080,1.5),(1920,1080,2d),(2560,1440,1.25),(3840,2160,2d)})
+{
+    var size=MainWindow.InitialSize(w/scale,h/scale-48);
+    Check(size.Width<=w/scale && size.Height<=h/scale-48 && size.Width>=860,$"window fits {w} at {scale:P0}");
+}
+Check(SpokenText.Apply("• 1. Milk 2. Egg 3. Bacon 4. Bread",true,true,false)=="1. Milk\r\n2. Egg\r\n3. Bacon\r\n4. Bread","numbered list with stray bullet");
+Check(SpokenText.Apply("Start a list. 1. Milk 2. Egg 3. Bacon 4. Bread. End list.",true,true,false).StartsWith("1. Milk\r\n2. Egg\r\n"),"numbered list after spoken list start");
+Check(SpokenText.Apply("I paid 1.25 and 2.50",true,false,false)=="I paid 1.25 and 2.50","decimal safety");
+var sampleTurn="# Meeting\n\n## Transcript\n\n[00:00:00] PC · Speaker 1: Aye ush called Aye ush.\n";
+var selectedTurn=Notes.Review(sampleTurn).Single();
+Check(Notes.CorrectTurn(sampleTurn,selectedTurn,15,"Aye ush","Ayush").EndsWith("Aye ush called Ayush.\n"),"reader changes exact highlighted occurrence");
+bool staleRejected=false;
+try { Notes.CorrectTurn(sampleTurn.Replace("called","emailed"),selectedTurn,15,"Aye ush","Ayush"); } catch(IOException) { staleRejected=true; }
+Check(staleRejected,"reader rejects stale correction");
+var caps=new CaptionHistory();
+for(int sec=0;sec<7200;sec+=3) caps.Add(TimeSpan.FromSeconds(sec),"caption "+sec);
+Check(caps.ToString().Split(Environment.NewLine).Length==60 && !caps.ToString().Contains("caption 0"),"three-minute captions after two hours");
+var audioRing=new CaptionAudio(new WaveFormat(16000,16,1));
+audioRing.Push(new byte[320000],320000);
+Check(audioRing.Mix(new float[96000])==96000 && audioRing.Mix(new float[96000])==0,"audio bounded to six seconds and drained");
+Check(CaptionHistory.Position(new(0,0,1920,1040),new(0,900,354,72),500,164,1).Left>=354 &&
+    CaptionHistory.Position(new(0,0,1920,1040),new(1566,900,354,72),500,164,1).Right<=1566,"CC placement on both sides");
+Check(SpokenText.Apply("scratch that, new line",false,false,false)=="scratch that, new line","voice commands opt in");
+Check(SpokenText.Apply("start a list, milk, next item, bread, end list.",true,false,false)=="• milk\r\n• bread","bullet list");
+Check(SpokenText.Apply("first, apples, second, milk",true,false,false)=="1. apples\r\n2. milk","ordinal list");
+Check(SpokenText.Apply("first person, third time",true,false,false)=="first person, third time","avoid non-sequential lists");
+Check(SpokenText.Apply("hello comma friend full stop new paragraph ready question mark",false,true,false)=="Hello, friend.\r\n\r\nReady?","spoken punctuation");
+Check(SpokenText.Apply("sam at example dot com at 3 p.m.",false,true,false)=="sam@example.com at 3 PM.","email and time");
+Check(SpokenText.Apply("Send it. Wrong phrase. Strike that, bring 2, actually 3 copies",false,false,true)=="Send it. bring 3 copies","spoken edits");
+Check(SpokenText.Apply("try blue delete last word green",false,false,true)=="try green","word undo");
+Check(MicSignal.Silent(2000,0,false) && !MicSignal.Silent(3000,1800,false) &&
+    !MicSignal.Silent(7999,0,true) && MicSignal.Silent(8000,0,true) && !MicSignal.Silent(31000,2000,true),"silent mic thresholds");
+Check(BarPlacement.Position(new(0,0,1920,1040),310,72,1,null)==new System.Drawing.Point(805,948) &&
+    BarPlacement.Position(new(-1920,0,1920,1080),310,72,1,new("screen",2,-1))==new System.Drawing.Point(-310,0),"bar placement and clamping");
+var usage=new UsageDay(new DateOnly(2026,1,1)).Add("We're here today",TimeSpan.FromSeconds(4)).Add(null,TimeSpan.FromSeconds(10));
+Check(usage is {Words:3,Dictations:1,Meetings:1,Seconds:4,MeetingSeconds:10},"activity counters");
+var spellingRules=new TextRules(new(){{"aye","A"},{"aye ush","Ayush"},{"Ayush","Another"}});
+Check(spellingRules.Correct("AYE ush, aye. player")=="Ayush, A. player","longest spelling, whole words, single pass");
+Check(TextRules.Suggest(["Call Ayush today", "Invite Ayush and Alex","Ask Alex"],new(){{"alix","Alex"}}).SequenceEqual(["Ayush"]),"only suggest repeated, unlearned names");
+Check(TextRules.Suggest(["Call Ayush and Ayush"],new()).Length==0,"no single-dictation suggestions");
+const string rawWords="Um, I, I booked Tuesday, I mean Wednesday.";
+Check(TextRules.Cleanup(rawWords,0)==rawWords && TextRules.Cleanup(rawWords,1)=="I, I booked Tuesday, I mean Wednesday." &&
+    TextRules.Cleanup(rawWords,2)=="I, I booked Wednesday." && TextRules.Cleanup(rawWords,3)=="I booked Wednesday.","shared cleanup levels");
+Check(TextRules.Cleanup("No, no. 10 10. Very very.",3)=="No, no. 10 10. Very very.","preserve numbers, emphasis and negation");
+var initial=new MainWindow.UserSettings {Folder="secret",ManagedId="owner",CleanupLevel=2,SmartEdit=true,Spellings=new(){{"aye ush","Ayush"}},ActivityDays=[usage]};
+var backup=MainWindow.Portable.From(initial).Export();
+var restored=new MainWindow.UserSettings {Folder="existing"};
+MainWindow.Portable.Read(backup).Apply(restored);
+Check(!backup.Contains("secret") && !backup.Contains("owner") && !backup.Contains("ActivityDays") &&
+    restored.SmartEdit && restored.CleanupLevel==2 && restored.Spellings["aye ush"]=="Ayush" && restored.Folder=="existing","portable preferences");
+foreach(string bad in new[]{backup.Replace("\"Version\": 1","\"Version\": 9"),backup.Replace("\"Cleanup\": 2","\"Cleanup\": 4"),
+    backup.Replace("aye ush","x\\ny"),"{\"ModelFolder\":\"oops\","+backup[1..]})
+{
+    bool rejected=false;
+    try { MainWindow.Portable.Read(bad); } catch(Exception e) when(e is InvalidDataException or System.Text.Json.JsonException) { rejected=true; }
+    Check(rejected,"reject malformed settings");
+}
+Check(LocalSummary.Downloads.Length==7 && LocalSummary.Downloads.Any(d=>d.Name.Contains("Gemma 4 E2B")),"tested model list");
 Check(MainWindow.CaptureSources(0)==(true,true) && MainWindow.CaptureSources(1)==(true,true)
     && MainWindow.CaptureSources(2)==(false,true) && Enumerable.Range(3,3).All(x=>MainWindow.CaptureSources(x)==(true,false))
     && MainWindow.CaptureSources(6)==(true,true),"automatic audio routing for all note styles");
@@ -193,7 +351,10 @@ try
     var unrelated=Path.Combine(sandbox,"Whisper Meeting personal.md");
     File.WriteAllText(unrelated,"unrelated");
     Check(!MainWindow.CanRemove(sandbox,selectedNote with {Path=unrelated}),"unrelated Markdown protected");
-    string tag=Notes.Catalog[0].Name;
+    string tag=LocalSummary.Downloads[0].Name;
+    Check(LocalSummary.Recommended(6).Name.EndsWith("2B") && LocalSummary.Recommended(10).Name.EndsWith("4B") &&
+        LocalSummary.Downloads.Any(m=>m.Name.EndsWith("9B")) && !LocalSummary.Recommended(3).Fits(3) &&
+        LocalSummary.Downloads.All(m=>Notes.Known(m.Name)==m && !LocalSummary.IsLlama("qwen3.5:4b")),"llama.cpp tiers and allowlist");
     var from=Path.Combine(sandbox,"From");
     var to=Path.Combine(sandbox,"To Folder");
     Directory.CreateDirectory(from);
@@ -212,9 +373,14 @@ try
     var personal=Path.Combine(sandbox,"personal");
     Directory.CreateDirectory(personal);
     File.WriteAllText(Path.Combine(personal,"model"),"personal");
-    var info=LocalSummary.PrivateStart(Path.Combine(sandbox,"fake.exe"),to,40555);
-    Check(info.Environment["OLLAMA_MODELS"]==to && info.Environment["OLLAMA_HOST"]=="127.0.0.1:40555"
-          && info.Environment["OLLAMA_NO_CLOUD"]=="1" && info.CreateNoWindow,"private server isolation");
+    var sourceRoot=MainWindow.SummaryFolder(from);
+    var testId=Guid.NewGuid().ToString("N");
+    Directory.CreateDirectory(Path.Combine(sourceRoot,testId));
+    File.WriteAllText(Path.Combine(sourceRoot,testId,"summary.gguf"),"test");
+    LocalSummary.Record(sourceRoot,testId,tag);
+    try { await MainWindow.Relocate(from,to,[],()=>false,default,sourceRoot,testId,tag); throw new Exception("Ignored failed settings save"); }
+    catch(IOException) { Check(LocalSummary.Owned(sourceRoot,testId,tag,true) && !Directory.Exists(Path.Combine(MainWindow.SummaryFolder(to),testId)),"summary move rolls back on save failure"); }
+    Check(await LocalSummary.RemoveAsync(sourceRoot,testId,tag),"rolled back model can still be removed");
     Check(!LocalSummary.Remove(sandbox,"../personal",tag) && !LocalSummary.Remove(sandbox,"personal",tag),"non-private cleanup refused");
     for(int cycle=0;cycle<100;cycle++)
     {
@@ -232,71 +398,8 @@ try
         if(!LocalSummary.Remove(sandbox,id,tag)||Directory.Exists(store)) throw new Exception("leftover private store");
     }
     Check(File.Exists(Path.Combine(personal,"model")),"100 private cleanup cycles preserve neighboring library and changed stores");
-    var fakeExe=Path.Combine(AppContext.BaseDirectory,"Checks.exe");
-    var childFolder=Path.Combine(sandbox,"Server");
-    Directory.CreateDirectory(childFolder);
-    for(int i=0;i<3;i++)
-    {
-        await LocalSummary.Run(fakeExe,childFolder,async client=>
-        {
-            await LocalSummary.Pull(client,tag,new Progress<string>(),default);
-            if(!await Notes.IsLocalChat(tag,default)) throw new Exception("Missing private chat");
-        },default);
-        if(Notes.PrivateClient.Value!=null) throw new Exception("Private client escaped scope");
-        using var released=File.Open(Path.Combine(childFolder,"lock"),FileMode.Open,FileAccess.ReadWrite,FileShare.None);
-    }
-    Check(true,"private process discovery, pull, chat validation and exit across three sessions");
-    using(var cancel=new CancellationTokenSource())
-    {
-        try
-        {
-            await LocalSummary.Run(fakeExe,childFolder,async client=>
-            {
-                cancel.Cancel();
-                await LocalSummary.Pull(client,tag,new Progress<string>(),cancel.Token);
-            },cancel.Token);
-            throw new Exception("Cancellation ignored");
-        }
-        catch(OperationCanceledException)
-        {
-            using var released=File.Open(Path.Combine(childFolder,"lock"),FileMode.Open,FileAccess.ReadWrite,FileShare.None);
-            Check(Notes.PrivateClient.Value==null,"cancelled server releases store and client");
-        }
-    }
-    using var http=new HttpClient(new PullMock()) {BaseAddress=new Uri("http://127.0.0.1:43210/api/")};
-    await LocalSummary.Pull(http,tag,new Progress<string>(),default);
-    try {await LocalSummary.Pull(http,tag,new Progress<string>(),default);throw new Exception();}
-    catch(IOException) {Check(true,"pull stream requires success before committing");}
-    try {await LocalSummary.Pull(http,"bad/tag",new Progress<string>(),default);throw new Exception();}
-    catch(InvalidDataException) {Check(true,"pull restricted to catalog");}
 }
 finally {Directory.Delete(sandbox,true);}
-
-Check(new Notes.Choice("gemma:latest",1).Matches("gemma") && !new Notes.Choice("gemma:2b",1).Matches("gemma"),"resolve default model tag without selecting a different model");
-Check(OllamaStartup.ShouldStart(true,false,"qwen3.5:4b") &&
-      !OllamaStartup.ShouldStart(false,false,"qwen3.5:4b") &&
-      !OllamaStartup.ShouldStart(true,true,"qwen3.5:4b") &&
-      !OllamaStartup.ShouldStart(true,false,null),"only auto-start for enabled AI summaries with a saved model");
-var ollamaInfo=OllamaStartup.StartInfo(Path.GetFullPath("fake/ollama.exe"));
-Check(ollamaInfo.Environment["OLLAMA_HOST"]=="127.0.0.1:11434" &&
-    ollamaInfo.Environment["OLLAMA_MODELS"]==Environment.GetEnvironmentVariable("OLLAMA_MODELS") &&
-    ollamaInfo.CreateNoWindow && !ollamaInfo.UseShellExecute && ollamaInfo.Arguments=="serve","local-only hidden launch inherits model location");
-int probes=0,launches=0;
-Task<List<Notes.Choice>> Offline(CancellationToken _) => throw new System.Net.Http.HttpRequestException("offline",
-    new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused));
-var restored=await OllamaStartup.Connect(t=>++probes<4 ? Offline(t) : Task.FromResult(new List<Notes.Choice>{new("qwen3.5:4b",1)}),
-    ()=>launches++,default,0);
-Check(launches==1 && probes==4 && restored.Single().Name=="qwen3.5:4b","launch once and wait for local models");
-await OllamaStartup.Connect(_=>Task.FromResult(new List<Notes.Choice>()),()=>launches++,default,0);
-Check(launches==1,"reuse a running server even if its list is empty");
-try { await OllamaStartup.Connect(Offline,null,default,0); throw new Exception(); }
-catch(System.Net.Http.HttpRequestException) {Check(launches==1,"offline manual mode never launches");}
-try { await OllamaStartup.Connect(_=>throw new System.Net.Http.HttpRequestException("invalid response"),()=>launches++,default,0); throw new Exception(); }
-catch(System.Net.Http.HttpRequestException) {Check(launches==1,"no launch when another service responds");}
-try { await OllamaStartup.Connect(Offline,()=>launches++,default,0); throw new Exception(); }
-catch(TimeoutException) {Check(launches==2,"bounded retries without repeated starts");}
-try { await OllamaStartup.Connect(Offline,()=>launches++,new CancellationToken(true),0); throw new Exception(); }
-catch(OperationCanceledException) {Check(launches==2,"shutdown prevents launch");}
 
 List<SpeakerAnalysis.Turn> ranges=[new(0,2,"Speaker 1"),new(1.6,3,"Speaker 2"),new(3,5,"Speaker 1")];
 Check(SpeakerAnalysis.Match(ranges,0,1)=="Speaker 1" && SpeakerAnalysis.Match(ranges,1.6,1.9)=="overlap","speaker and simultaneous voices");
@@ -329,13 +432,6 @@ Check(!await TranscriptClipboard.CopyAsync("Report", _ => throw busy, () => "Rep
 Check(!await TranscriptClipboard.MatchesAsync("Report", () => "New item", default),
     "detect replacement during paste target validation");
 
-Check(new[]{"qwen3.5:4b","granite4.1:8b","qwen3.5:9b","granite4.1:3b","lfm3:1.7b","granite3.3:2b","gemma3:1b"}
-    .All(tag=>Notes.Catalog.Count(c=>c.Name==tag)==1),"summary model catalog tags");
-Check(Notes.Suggest(16,8_000_000_000).Name=="granite4.1:8b" && Notes.Suggest(7,8_000_000_000).Name=="granite4.1:3b"
-    && Notes.Catalog.Select(c=>c.Tier).Distinct().SequenceEqual(["Entry-level","Mid-range","High-end"]),"tiered summary recommendations respect available RAM");
-Check(Notes.Known("gemma4:e2b")!=null && !Notes.Catalog.Any(m=>m.Name=="gemma4:e2b") && Notes.Known("other")==null,"retired tags remain recognized without allowing new downloads");
-Check(Notes.Suggest(16).Name=="qwen3.5:4b" && Notes.Suggest(6).Name=="granite3.3:2b" &&
-    Notes.Suggest(4.5).Name=="gemma3:1b" && !Notes.Suggest(2).Fits(2),"rank suggestions by available memory");
 var integrated = new SpeechDevice("i","Integrated",0,false,16000000000,"Vulkan0");
 var dedicated = new SpeechDevice("d","Dedicated",1,true,8000000000,"Vulkan1");
 SpeechDevice[] hybrid = [SpeechDevice.Auto, integrated, dedicated, SpeechDevice.Cpu];
@@ -407,18 +503,6 @@ Check(Notes.EvidenceFor("The team reviewed the project schedule.","The team revi
 Check(Notes.Resolve(Notes.Template.Automatic,"Listen to this podcast.")==Notes.Template.Podcast,"automatic template");
 Check(Notes.FilterAds(Notes.Passages("Opening.\nThis episode is brought\nto you by Example.\nVisit example.com today.\nNext topic.")).Count==2,"bounded sponsor exclusion");
 Check(Notes.FilterAds(Notes.Passages("This episode is sponsored by Example.\nNext topic.")).Count==2,"keep content after ambiguous ad start");
-if (args is ["--summary",var modelName])
-{
-    var samplePath = Path.GetFullPath(".local-build/checks/summary-sample.md");
-    var sample = await File.ReadAllTextAsync(samplePath);
-    var divider = sample.Contains("\r\n## Transcript\r\n") ? "\r\n## Transcript\r\n" : Notes.Divider;
-    var body = sample[sample.IndexOf(divider,StringComparison.Ordinal)..];
-    await Notes.Summarize(samplePath,modelName,default);
-    var updatedSample = await File.ReadAllTextAsync(samplePath);
-    Check(updatedSample.EndsWith(body,StringComparison.Ordinal),"verbatim transcript retained");
-    Console.WriteLine(updatedSample[..updatedSample.IndexOf(divider,StringComparison.Ordinal)]);
-    return;
-}
 var note = "# Meeting\nMy notes: budget approved.\n"+Notes.Divider+"[00:00:01] Mic: Hello.";
 var draft = Notes.WithDraft(note,"First draft");
 var revised = Notes.WithDraft(draft,"New draft");
@@ -504,7 +588,7 @@ if (args is ["--import",var inputPath])
     Console.WriteLine(timer.Elapsed);
     Check(Notes.Review(transcript).All(x=>x.Source=="File") && Notes.Review(transcript).Select(x=>x.Label).Where(x=>x.StartsWith("Speaker ")).Distinct().Count()==2,"imported two speakers");
     await Notes.Summarize(file,"",default,Notes.Template.Podcast,true);
-    Check(File.ReadAllText(file).Contains("## Source excerpts") && File.ReadAllText(file).EndsWith(transcript[transcript.IndexOf(Notes.Divider)..]),"no Ollama needed for source excerpts");
+    Check(File.ReadAllText(file).Contains("## Source excerpts") && File.ReadAllText(file).EndsWith(transcript[transcript.IndexOf(Notes.Divider)..]),"no inference needed for source excerpts");
     Check(hash.SequenceEqual(AudioDigest(full)),"source audio unchanged");
     return;
 }
@@ -564,14 +648,6 @@ await Notes.Summarize(file,"",default,Notes.Template.Meeting,true);
 var excerpts=await File.ReadAllTextAsync(file);
 Check(excerpts.Contains("## Source excerpts") && excerpts.EndsWith(cleaned[cleaned.IndexOf(Notes.Divider)..]),"offline draft keeps timed transcript");
 result=cleaned;
-if (args.Length > 3)
-{
-    await Notes.Summarize(file,args[3],default);
-    var summary = File.ReadAllText(file);
-    Console.WriteLine(summary);
-    Check(summary.Split("## Action items")[1].Split(Notes.Divider)[0].Contains("Friday"),"deadline in action items");
-    Check(summary.Contains("## Summary") && summary.EndsWith(result[result.IndexOf(Notes.Divider)..]),"local summary and preserved transcript");
-}
 
 sealed class Fake(WaveFormat format,byte[] data,bool failOnDispose=false) : IWaveIn
 {
@@ -592,57 +668,5 @@ sealed class RepeatClip(float[] clip,int seconds) : ISampleProvider
         int n=Math.Min(count,(seconds==0 ? clip.Length : seconds*16000)-position);
         for(int i=0;i<n;i++) buffer[offset+i]=clip[position++%clip.Length];
         return n;
-    }
-}
-
-
-sealed class PullMock : HttpMessageHandler
-{
-    int requests;
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
-    {
-        if(request.RequestUri?.AbsolutePath!="/api/pull" || request.Method!=HttpMethod.Post) throw new Exception("Unexpected call");
-        string body="{\"status\":\"pulling\",\"total\":100,\"completed\":50}\n";
-        if(requests++==0) body+="{\"status\":\"success\"}\n";
-        return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new StringContent(body)});
-    }
-}
-
-sealed class CpuFixtureHandler : DelegatingHandler
-{
-    public CpuFixtureHandler() : base(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}) {}
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
-    {
-        if(request.RequestUri!.AbsolutePath.EndsWith("/generate"))
-        {
-            var payload=System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!;
-            payload["options"]!["num_gpu"]=0;
-            payload["options"]!["num_thread"]=6;
-            request.Content=new StringContent(payload.ToJsonString(),System.Text.Encoding.UTF8,"application/json");
-        }
-        var response=await base.SendAsync(request,token);
-        if(request.RequestUri.AbsolutePath.EndsWith("/generate"))
-        {
-            var answer=System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
-            Console.WriteLine(answer.RootElement.GetProperty("response").GetString());
-        }
-        return response;
-    }
-}
-
-sealed class CapturedResponses : HttpMessageHandler
-{
-    readonly System.Text.Json.JsonElement[] answers=System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement[]>(File.ReadAllText(".local-build/replay.json"))!;
-    int index;
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
-    {
-        string content=request.RequestUri!.AbsolutePath switch
-        {
-            "/api/tags"=>"""{"models":[{"name":"qwen3.5:4b","size":3324175492}]}""",
-            "/api/show"=>"""{"model_info":{"general.architecture":"fixture"},"capabilities":["completion"]}""",
-            "/api/generate"=>System.Text.Json.JsonSerializer.Serialize(new {response=answers[index++].GetRawText()}),
-            _=>throw new InvalidOperationException()
-        };
-        return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new StringContent(content)});
     }
 }

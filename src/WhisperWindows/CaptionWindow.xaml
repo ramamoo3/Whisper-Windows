@@ -1,0 +1,11 @@
+<Window x:Class="WhisperWindows.CaptionWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Live captions  ·  Last 3 minutes" Width="500" Height="164" MinWidth="300" MinHeight="110"
+ WindowStartupLocation="Manual" Topmost="True" ShowInTaskbar="False" ShowActivated="False">
+ <Grid Background="{DynamicResource LayerFillColorDefaultBrush}">
+  <ScrollViewer x:Name="Scroll" Margin="16,8,6,8" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+   <TextBlock x:Name="CaptionText" Text="Preparing live captions… The first words can take a moment. Recording continues." TextWrapping="Wrap" FontSize="18" LineHeight="25" Padding="0,0,8,0"
+              Foreground="{DynamicResource TextFillColorPrimaryBrush}" AutomationProperties.LiveSetting="Polite"/>
+  </ScrollViewer>
+ </Grid>
+</Window>

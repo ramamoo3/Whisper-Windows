@@ -8,7 +8,7 @@
     <AssemblyName>WhisperWindowsSetup</AssemblyName>
     <AssemblyTitle>Whisper Windows Setup</AssemblyTitle>
     <Product>Whisper Windows</Product>
-    <Version>0.62.0</Version>
+    <Version>0.63.0-preview.5</Version>
     <ApplicationManifest>..\WhisperWindows\app.manifest</ApplicationManifest>
     <ApplicationIcon>..\WhisperWindows\Assets\whisper-windows-neon.ico</ApplicationIcon>
   </PropertyGroup>

@@ -11,7 +11,7 @@
     <RootNamespace>WhisperWindows</RootNamespace>
     <AssemblyTitle>Whisper Windows</AssemblyTitle>
     <Product>Whisper Windows</Product>
-    <Version>0.62.0</Version>
+    <Version>0.63.0-preview.5</Version>
     <ApplicationIcon>Assets\whisper-windows-neon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
@@ -26,4 +26,20 @@
     <Resource Include="Assets\whisper-windows-neon.png" />
     <Content Include="Assets\whisper-windows-neon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" TargetPath="Assets\whisper-windows-neon.ico" />
   </ItemGroup>
+  <PropertyGroup>
+    <LlamaDir>$(MSBuildThisFileDirectory)..\..\.local-build</LlamaDir>
+    <LlamaArchive>$(LlamaDir)\llama-b13146.zip</LlamaArchive>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(LlamaArchive)" LogicalName="llama.zip"/>
+  </ItemGroup>
+  <Target Name="BundleLlama" BeforeTargets="PrepareForBuild">
+    <MakeDir Directories="$(LlamaDir)" />
+    <DownloadFile Condition="!Exists('$(LlamaArchive)')" DestinationFolder="$(LlamaDir)" DestinationFileName="llama-b13146.zip"
+                  SourceUrl="https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-win-vulkan-x64.zip"/>
+    <GetFileHash Files="$(LlamaArchive)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="RuntimeHash"/>
+    </GetFileHash>
+    <Error Condition="'$(RuntimeHash)' != '58B409381586C749E74FCA92E13223056A1723180E15600C27FC421A69B32257'" Text="Unexpected llama.cpp archive hash. Remove the cached archive and rebuild."/>
+  </Target>
 </Project>

@@ -31,8 +31,15 @@ try {
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
             [IO.File]::WriteAllText($file,'fixture')
         }
-        $private = Join-Path $data ('LocalOllama\'+[guid]::NewGuid().ToString('N'))
+        $store=if ($mask -band 1) { 'LocalSummaries' } else { 'LocalOllama' }
+        $tag=if ($mask -band 1) { "llama.cpp $([char]183) Qwen 3.5 2B" } else { 'qwen3.5:4b' }
+        $private = Join-Path $data ($store+'\'+[guid]::NewGuid().ToString('N'))
         $custom = Join-Path $shared 'Whisper Windows Models'
+        if ($mask -band 2) {
+            $parent=if($mask -band 4){$custom}else{Join-Path $data 'Models'}
+            $private=Join-Path $parent ('LocalSummaries\'+[guid]::NewGuid().ToString('N'))
+            $tag="llama.cpp $([char]183) LFM3 1.7B"
+        }
         $unverified = Join-Path $custom 'ggml-base.en.bin'
         [void][IO.Directory]::CreateDirectory($custom)
         [IO.File]::WriteAllText($unverified,'personal')
@@ -40,7 +47,7 @@ try {
         $blob = Join-Path $private 'blobs\test'
         $receipt = Join-Path $private 'whisper-owned.json'
         [IO.File]::WriteAllText($blob,'abc')
-        [IO.File]::WriteAllText($receipt,(@{Tag='qwen3.5:4b';Files=@(@{File='blobs\test';Size=3;Modified=[IO.File]::GetLastWriteTimeUtc($blob).Ticks})}|ConvertTo-Json -Depth 4))
+        [IO.File]::WriteAllText($receipt,(@{Tag=$tag;Files=@(@{File='blobs\test';Size=3;Modified=[IO.File]::GetLastWriteTimeUtc($blob).Ticks})}|ConvertTo-Json -Depth 4))
         [IO.File]::WriteAllText($settings,(@{Folder=$shared;ModelFolder=$custom}|ConvertTo-Json))
         $package=@(Get-WhisperPackagePaths $install "WhisperWindows.exe`nruntime\test.dll")
         $plan=Get-WhisperDataPlan $data
@@ -74,6 +81,17 @@ try {
         $expected=@(Get-ChildItem -LiteralPath $publish -File -Recurse)
         if ($actual.Count+1 -ne $expected.Count -or $actual -notcontains (Join-Path $publish 'WhisperWindows.exe')) { throw 'Package list mismatch' }
         "PASS $($actual.Count) packaged files verified"
+        $copy=Join-Path $root 'Full payload'
+        $appdata=Join-Path $root 'Dummy profile'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $repo 'artifacts\WhisperWindows.zip'),$copy)
+        $scriptCopy=Join-Path $copy 'Uninstall-WhisperWindows.ps1'
+        $payloadFiles=@(Get-WhisperPackagePaths $copy $packageList)
+        Remove-WhisperContent (Get-WhisperDataPlan $appdata) @() $payloadFiles $copy $appdata
+        Remove-WhisperFiles @($scriptCopy)
+        Remove-WhisperEmptyDirectory $copy
+        if ([IO.Directory]::Exists($copy)) { throw 'Full uninstall left a package folder' }
+        'PASS full extracted payload uninstalled without remnants'
     }
 } finally {
     $resolved=(Resolve-Path -LiteralPath $root).Path
