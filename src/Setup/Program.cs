@@ -93,8 +93,6 @@ internal static class Program
         Directory.CreateDirectory(programs);
         if (Directory.Exists(destination) && (File.GetAttributes(destination) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("The existing app folder is a junction or link. Move it before updating.");
-        if (Directory.Exists(destination) && !File.Exists(Path.Combine(destination, Executable)))
-            throw new IOException("The install folder already contains other files. Move that folder before installing.");
 
         try
         {
@@ -107,6 +105,8 @@ internal static class Program
 
             EnsureClosed();
             var hadPrevious = Directory.Exists(destination);
+            var remnants = hadPrevious && !File.Exists(Path.Combine(destination, Executable));
+            if (remnants) InstallRecovery.Validate(destination, staging);
             if (hadPrevious) Directory.Move(destination, backup);
             try { Directory.Move(staging, destination); }
             catch
@@ -114,7 +114,8 @@ internal static class Program
                 if (hadPrevious && !Directory.Exists(destination)) Directory.Move(backup, destination);
                 throw;
             }
-            DeleteTemporaryDirectory(backup);
+            if (remnants) InstallRecovery.Clean(backup, destination);
+            else DeleteTemporaryDirectory(backup);
         }
         finally { DeleteTemporaryDirectory(staging); }
 

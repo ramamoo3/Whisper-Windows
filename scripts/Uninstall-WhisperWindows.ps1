@@ -160,7 +160,19 @@ function Remove-WhisperContent($Plan,[string[]]$Selected,[string[]]$Package,[str
     }
     Remove-WhisperFiles $Plan.Models
     foreach ($dir in ($Plan.ModelDirs | Sort-Object Length -Descending)) { Remove-WhisperEmptyDirectory $dir }
-    Remove-WhisperFiles $Package
+    # Retry only packaged files, never user data or models. Keep the uninstaller
+    # registered if Windows still has a runtime file open.
+    for ($attempt=0; $attempt -lt 4; $attempt++) {
+        try {
+            Remove-WhisperFiles $Package
+            $left = @($Package | Where-Object { [IO.File]::Exists($_) })
+            if (!$left.Count) { break }
+            throw "Could not remove $($left[0])"
+        } catch {
+            if ($attempt -eq 3) { throw }
+            Start-Sleep -Milliseconds 350
+        }
+    }
     Remove-WhisperFiles $Plan.Settings
     $dirs = @{}
     foreach ($file in $Package) {
@@ -275,7 +287,11 @@ try {
     }
     Remove-WhisperFiles @($scriptFile)
     Remove-WhisperEmptyDirectory $install
-    [void][Windows.Forms.MessageBox]::Show('Whisper Windows was removed. Unselected personal files and unrelated files were left in place.',$title)
+    $message = 'Whisper Windows was removed. Unselected personal files and unrelated files were left in place.'
+    if ([IO.Directory]::Exists($install)) {
+        $message += "`n`nFiles or folders remain here. Review them before reinstalling.`n$install"
+    }
+    [void][Windows.Forms.MessageBox]::Show($message,$title)
 } catch {
     [void][Windows.Forms.MessageBox]::Show("Uninstall did not finish.`n$($_.Exception.Message)",$title,'OK','Warning')
 } finally {
