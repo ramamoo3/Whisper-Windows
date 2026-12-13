@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Media;
 using Brush=System.Windows.Media.Brush;
 using Color=System.Windows.Media.Color;
-using Point=System.Windows.Point;
 
 namespace WhisperWindows;
 
@@ -29,11 +28,6 @@ internal readonly record struct FeedbackPalette(int First,int Last,int Base)
         int bg=light?0xffffff:Base;
         return new LinearGradientBrush(Tone(Mix(bg,First,light?.06:.095)),Tone(Mix(bg,Last,.055)),28);
     }
-    internal LinearGradientBrush Sweep(bool light=false,byte alpha=255)
-    {
-        int A(int c)=>light?Mix(c,0x151331,.54):c;
-        return new LinearGradientBrush(Tone(A(First),alpha),Tone(A(Last),alpha),22);
-    }
 }
 
 public partial class MainWindow
@@ -46,13 +40,16 @@ public partial class MainWindow
         Stage.Visibility=custom ? Visibility.Visible : Visibility.Collapsed;
         LeftWave.Visibility=RightWave.Visibility=custom ? Visibility.Collapsed : Visibility.Visible;
         RecorderGrid.MaxWidth=custom?720:540;
-        MeetingToggle.Style=(Style)Resources[custom?"ArtDisc":"RecordDisc"];
+        MeetingAction.Visibility=custom ? Visibility.Collapsed : Visibility.Visible;
+        System.Windows.Controls.Grid.SetColumn(MeetingToggle,custom?0:1);
+        System.Windows.Controls.Grid.SetColumnSpan(MeetingToggle,custom?3:1);
+        System.Windows.Controls.Grid.SetRow(MeetingToggle,custom?1:0);
+        MeetingToggle.Style=(Style)Resources[custom?"ThemedRecord":"RecordDisc"];
         if(!custom)
         {
             foreach(string key in ColorKeys) Resources.Remove(key);
             NavigationTint.Background=ContentSurface.Background=null;
             RecordSurface.ClearValue(System.Windows.Controls.Control.BackgroundProperty);
-            PageTitle.ClearValue(System.Windows.Controls.TextBlock.ForegroundProperty);
             return false;
         }
 
@@ -64,48 +61,19 @@ public partial class MainWindow
         Resources[ColorKeys[2]]=FeedbackPalette.Paint(accent);
         Resources[ColorKeys[3]]=FeedbackPalette.Paint(accent,38);
         Resources[ColorKeys[4]]=FeedbackPalette.Paint(accent,19);
-        PageTitle.Foreground=c.Sweep(light);
         RecordSurface.Background=FeedbackPalette.Paint(accent);
         NavigationTint.Background=new LinearGradientBrush(
             FeedbackPalette.Paint(FeedbackPalette.Mix(bg,c.First,.15),217).Color,
             FeedbackPalette.Paint(FeedbackPalette.Mix(bg,c.Last,.14),231).Color,81);
         ContentSurface.Background=FeedbackPalette.Paint(FeedbackPalette.Mix(bg,light?0xeeeeff:0x010209,.48));
-        Stage.Background=new LinearGradientBrush
+        Stage.Background=new RadialGradientBrush
         {
-            StartPoint=new Point(0,0),EndPoint=new Point(1,.3),
-            GradientStops={new(FeedbackPalette.Paint(FeedbackPalette.Mix(0x040411,c.First,.15)).Color,0),
-                new(Color.FromRgb(3,4,12),.49),new(FeedbackPalette.Paint(FeedbackPalette.Mix(0x040411,c.Last,.18)).Color,1)}
+            RadiusX=.64,RadiusY=.94,
+            GradientStops={
+                new(FeedbackPalette.Paint(FeedbackPalette.Mix(0x030611,c.First,.105)).Color,0),
+                new(FeedbackPalette.Paint(FeedbackPalette.Mix(0x030611,c.Last,.07)).Color,.58),
+                new(Color.FromRgb(4,6,16),1)}
         };
-        Contours.Stroke=c.Sweep(false,112);
-        Contours.Data=Wireframe(_preset);
         return true;
-    }
-
-    // These curves are static. Only the small central light field animates.
-    private static Geometry Wireframe(FeedbackTheme theme)
-    {
-        var lines=new StreamGeometry();
-        using(var pen=lines.Open())
-        for(int side=0;side<2;side++)
-        for(int i=0;i<16;i++)
-        {
-            double f=i/15.0;
-            Point P(double x,double y)=>new(side==0?x:600-x,side==0?y:116-y);
-            pen.BeginFigure(P(0,8+100*f),false,false);
-            if(theme==FeedbackTheme.Cyberpunk)
-            {
-                pen.LineTo(P(60+65*f,8+100*f),true,false);
-                pen.LineTo(P(110+65*f,43+30*f),true,false);
-                pen.LineTo(P(188+f*18,43+30*f),true,false);
-            }
-            else
-            {
-                double bend=(int)theme*13;
-                pen.BezierTo(P(66,146-bend-80*f),P(97,4+bend*f),P(134,42+30*f),true,true);
-                pen.BezierTo(P(161,67+52*f),P(186,32+21*f),P(210,58),true,true);
-            }
-        }
-        lines.Freeze();
-        return lines;
     }
 }

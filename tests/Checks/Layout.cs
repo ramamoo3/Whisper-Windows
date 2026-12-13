@@ -22,17 +22,44 @@ static class Layout
             window.Tour.Visibility=Visibility.Collapsed;
             window.Shell.Visibility=Visibility.Visible;
             Render("home");
-            if(size.Width==968)
+            foreach(var preset in Enum.GetValues<FeedbackTheme>().Skip(1))
             {
-                foreach(var preset in Enum.GetValues<FeedbackTheme>().Skip(1))
+                window.AnimationChoice.SelectedIndex=(int)preset;
+                Render("theme-"+preset);
+                var button=window.MeetingToggle;
+                var label=button.Content?.ToString();
+                if(label!="Record meeting" || button.ActualWidth<170 || button.ActualHeight<44 ||
+                   button.TranslatePoint(new Point(),window.Stage).Y<window.Stage.ActualHeight)
+                    throw new Exception($"Record button overlaps art or lost its label in {preset}");
+                var glyph=(System.Windows.Controls.Border)button.Template.FindName("Glyph",button);
+                if(glyph.Visibility!=Visibility.Visible || glyph.CornerRadius.TopLeft!=7)
+                    throw new Exception("Missing record circle");
+                button.Tag="stop";
+                window.MeetingAction.Text="Stop meeting";
+                content.UpdateLayout();
+                if(glyph.CornerRadius.TopLeft!=2 || button.Content?.ToString()!="Stop meeting")
+                    throw new Exception("Stop action did not update");
+                foreach(double x in new[]{.15,.5,.85})
                 {
-                    window.AnimationChoice.SelectedIndex=(int)preset;
-                    Render("theme-"+preset);
+                    var point=button.TranslatePoint(new Point(button.ActualWidth*x,button.ActualHeight/2),content);
+                    // Raw visual hit tests also see the collapsed tour left by the previous size.
+                    DependencyObject? hit=null;
+                    VisualTreeHelper.HitTest(content,
+                        element=>element is UIElement ui && (ui.Visibility!=Visibility.Visible || !ui.IsHitTestVisible)
+                            ? HitTestFilterBehavior.ContinueSkipSelfAndChildren : HitTestFilterBehavior.Continue,
+                        result=>{ hit=result.VisualHit; return HitTestResultBehavior.Stop; },
+                        new PointHitTestParameters(point));
+                    if(hit==null || (hit!=button && !button.IsAncestorOf(hit)))
+                        throw new Exception($"Unreachable meeting control in {preset} at {size} {x} {point} hit={hit} {(hit as FrameworkElement)?.Name} enabled={button.IsEnabled}");
                 }
-                window.AnimationChoice.SelectedIndex=0;
-                if(window.Stage.Visibility==Visibility.Visible || window.LeftWave.Visibility!=Visibility.Visible)
-                    throw new Exception("Default recorder not restored");
+                button.Tag="record";
+                window.MeetingAction.Text="Record meeting";
             }
+            window.AnimationChoice.SelectedIndex=0;
+            content.UpdateLayout();
+            if(window.Stage.Visibility==Visibility.Visible || window.LeftWave.Visibility!=Visibility.Visible ||
+                window.MeetingAction.Visibility!=Visibility.Visible || window.MeetingToggle.Width!=80)
+                throw new Exception("Default recorder not restored");
             if(window.MeetingOptions.ActualHeight>77) throw new Exception("Meeting options unexpectedly wrapped");
             window.HomePage.Visibility=Visibility.Collapsed;
             window.LibraryPage.Visibility=Visibility.Visible;

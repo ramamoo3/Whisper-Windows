@@ -34,12 +34,13 @@ public sealed partial class VoiceRibbon
         if(_field==null || _field.Size!=n) _field=new LightField(n);
         var time=_motion ? (float)(_seconds%3600) : .82f;
         float strength=(float)_energy;
-        double width=side*_field.Bitmap.PixelWidth/n;
+        // Keep the rings round. Only the horizontal Aurora ribbon expands on wide screens.
+        double width=wide ? Math.Min(ActualWidth,side*4.5) : side*_field.Bitmap.PixelWidth/n;
         var target=new Rect((ActualWidth-width)/2,(ActualHeight-side)/2,width,side);
         if(LightTheme)
         {
             double r=side*.5;
-            double half=wide?side*.78:r;
+            double half=wide?width*.5:r;
             dc.DrawRoundedRectangle(System.Windows.Media.Brushes.MidnightBlue,null,new Rect(ActualWidth/2-half,target.Top,2*half,side),r,r);
         }
         _field.Render(Preset,_phase,time,strength);
@@ -157,7 +158,7 @@ public sealed partial class VoiceRibbon
                     float f=j/20f;
                     float y=envelope*(.18f+.19f*e)*Sin(phase+f*2.2f)+.047f*Sin(phase*2-f*2);
                     var tint=V.Lerp(Cyan,Rose,.5f+.5f*Sin(phase*.72f+f*3+t*1.8f));
-                    Dot(x,y,tint*((.21f+Abs(f-.5f)*.59f)*(.28f+envelope)));
+                    Dot(x,y,tint*((.21f+Abs(f-.5f)*.59f)*(.28f+envelope)*Min(1,envelope*6)));
                 }
             }
         }
