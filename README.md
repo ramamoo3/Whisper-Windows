@@ -10,15 +10,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.61/Whisper-Windows-Setup.exe"><strong>Download for Windows 11 x64</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/ramamoo3/Whisper-Windows/releases/tag/v0.61">v0.61 release notes</a>
+  <a href="https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.62/Whisper-Windows-Setup.exe"><strong>Download for Windows 11 x64</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/ramamoo3/Whisper-Windows/releases/tag/v0.62">v0.62 release notes</a>
   &nbsp; · &nbsp; <a href="docs/INSTALLATION.md">Installation guide</a>
 </p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/record-dark.png">
-  <img src="docs/images/record-light.png" alt="Meeting and dictation controls with automatic audio inputs and voice analysis" width="100%">
-</picture>
+<p align="center">
+  <a href="https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.62/Whisper-Windows-Neon.mp4">
+    <img src="docs/images/launch-neon.jpg" alt="Whisper Windows launch trailer showing dictation, meeting notes and audio-reactive themes" width="100%"><br>
+    <strong>▶ NEON launch trailer</strong> · 26 seconds · MP4 · 49 MB
+  </a>
+</p>
 
 ## Get started
 
@@ -26,7 +28,7 @@
 2. Choose a speech model in the tour. **Base English** (141 MiB) is a good starting point on a laptop. **Large v3 Turbo** (547 MiB) is the default. Choose where to keep models and notes, try the shortcuts, and decide whether the app should launch at sign-in.
 3. Wait for **Ready to dictate**. You can revisit any of these choices in **Settings → Take the tour**.
 
-The installer is about 154 MB and includes .NET. It is unsigned, so Windows may show a warning. Download it from the [official release](https://github.com/ramamoo3/Whisper-Windows/releases/tag/v0.61). Internet access is needed for model downloads. Once the selected models are on your PC, you can work offline.
+The installer is about 154 MB and includes .NET. It is unsigned, so Windows may show a warning. Download it from the [official release](https://github.com/ramamoo3/Whisper-Windows/releases/tag/v0.62). Internet access is needed for model downloads. Once the selected models are on your PC, you can work offline.
 
 ## Two shortcuts to remember
 
@@ -39,7 +41,7 @@ To change a shortcut, click its field in **Settings → Keyboard shortcuts** and
 
 ## Choose a visual theme
 
-Visual themes are available in builds from `main`. The v0.61 installer includes the original appearance only.
+![Default, Snow Globe, Aurora, Cyberpunk, Psychedelic and Point Cloud on the Record screen](docs/images/themes.png)
 
 Choose **Settings → General → Visual theme** to try Snow Globe, Aurora, Cyberpunk, Psychedelic or Point Cloud. **Preview** simulates dictation and transcription without using the microphone. Each theme changes the app palette, recorder and floating indicators. The animation responds to captured audio, then switches to a rotating ring while processing. Select **Default** to restore the original controls and waveform. Appearance still follows your light, dark or system preference.
 
