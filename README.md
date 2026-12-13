@@ -2,7 +2,7 @@
 
 Turn speech into text in the app you’re using, or record a meeting and come back to searchable notes. Whisper Windows runs English transcription, speaker detection and optional AI summaries on your PC. Once your models are downloaded, you can work offline.
 
-**[Download v0.63.2 for Windows 11 x64](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe)** · [Release notes](https://github.com/ramamoo3/Whisper-Windows/releases/latest) · [Getting started](#getting-started) · [Update notes](#update-notes-v0632) · [Screenshots](#screenshots)
+**[Download v0.63.3 for Windows 11 x64](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe)** · [Release notes](https://github.com/ramamoo3/Whisper-Windows/releases/latest) · [Getting started](#getting-started) · [Update notes](#update-notes-v0633) · [Screenshots](#screenshots)
 
 [![Whisper Windows v0.63 with the Aurora theme, meeting recorder and dictation controls](docs/images/launch-063.png)](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.62/Whisper-Windows-Neon.mp4)
 
@@ -36,7 +36,7 @@ The installer includes .NET and llama.cpp as a single self-contained executable 
 
 > Closing the main window leaves Whisper Windows in the tray. Recording continues until you stop it or reach your chosen auto-cutoff.
 
-## Update notes (v0.63.2)
+## Update notes (v0.63.3)
 
 - **Faster local AI summaries & smaller runtime footprint:** Bundles only `llama-server.exe`, required DLLs, and licenses in `llama/` instead of embedding `llama.zip` in `WhisperWindows.dll`; enables Vulkan Flash Attention, Q8 KV cache, and 256 MiB prompt caching with standard-Vulkan and CPU fallbacks; uses single-pass grounded synthesis with selective repair only for unverified items.
 - **Faster Whisper dictation & smarter meeting chunking:** Multi-threaded Whisper inference, leading/trailing silence trimming, dynamic audio context sizing for clips under 20s, and 30-second rolling meeting buffers split at quiet pauses instead of fixed 28-second cuts.

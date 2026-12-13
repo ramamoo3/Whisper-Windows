@@ -10,8 +10,22 @@ if (!(Test-Path -LiteralPath $setupExe)) { throw "Missing built setup executable
 $setupBytes=[IO.File]::ReadAllBytes($setupExe)
 $hashAscii=[Text.Encoding]::ASCII.GetBytes($hash)
 # Locate the .NET single-file bundle header (32-byte bundle signature preceded by 8-byte Int64 header offset).
-$sig=[byte[]](0x8b,0x12,0x02,0xb9,0x6a,0x61,0x20,0x38,0x72,0x7b,0x93,0x02,0x14,0xd7,0xa0,0x32,0x13,0xf5,0xb9,0xe6,0xef,0xae,0x33,0x18,0xee,0x3b,0x2d,0xce,0xc2,0xb9,0x4e,0x67)
-$sigPos=[MemoryExtensions]::IndexOf([ReadOnlySpan[byte]]$setupBytes,[ReadOnlySpan[byte]]$sig)
+$sig=[byte[]](0x8b,0x12,0x02,0xb9,0x6a,0x61,0x20,0x38,0x72,0x7b,0x93,0x02,0x14,0xd7,0xa0,0x32,0x13,0xf5,0xb9,0xe6,0xef,0xae,0x33,0x18,0xee,0x3b,0x2d,0xce,0x24,0xb3,0x6a,0xae)
+function Find-Bytes([byte[]]$Haystack,[byte[]]$Needle) {
+    $start=0
+    while ($start -le $Haystack.Length-$Needle.Length) {
+        $pos=[Array]::IndexOf($Haystack,$Needle[0],$start,$Haystack.Length-$Needle.Length-$start+1)
+        if ($pos -lt 0) { return -1 }
+        $match=$true
+        for ($j=1; $j -lt $Needle.Length; $j++) {
+            if ($Haystack[$pos+$j] -ne $Needle[$j]) { $match=$false; break }
+        }
+        if ($match) { return $pos }
+        $start=$pos+1
+    }
+    return -1
+}
+$sigPos=Find-Bytes $setupBytes $sig
 if ($sigPos -lt 8) { throw 'Could not locate .NET single-file bundle header in WhisperWindowsSetup.exe' }
 $headerOffset=[BitConverter]::ToInt64($setupBytes,$sigPos-8)
 $found=$false
@@ -43,7 +57,7 @@ try {
                 $dllBytes=[byte[]]::new($size)
                 [Array]::Copy($setupBytes,$offset,$dllBytes,0,$size)
             }
-            $found=[MemoryExtensions]::IndexOf([ReadOnlySpan[byte]]$dllBytes,[ReadOnlySpan[byte]]$hashAscii) -ge 0
+            $found=(Find-Bytes $dllBytes $hashAscii) -ge 0
             break
         }
     }
