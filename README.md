@@ -73,11 +73,17 @@ Select a meeting in **Library** and click the book icon at the top right. Readin
 
 During a meeting, click **CC** on the floating bar to open resizable captions. Scroll back up to three minutes while the panel is open. Captions can lag or skip speech, especially on CPU. Try Tiny English on slower PCs. Closing captions stops the preview. The full transcript is processed separately.
 
-In **Settings → General**, select **Check for Updates** to check for a newer stable GitHub release. Confirm the download, then save any unsaved dictations before agreeing to restart. The app checks the installer size and SHA-256 before opening setup. Your saved notes, settings and models remain in place.
+At the bottom of **Settings**, select **Check for Updates** to check for a newer stable GitHub release. Confirm the download, then save any unsaved dictations before agreeing to restart. The app checks the installer size and SHA-256 before opening setup. Your saved notes, settings and models remain in place.
 
 ## Everyday controls
 
 **History** searches saved dictations and up to 50 recent dictations from this session. **Record** shows the five newest. To teach a name, select a misheard phrase in History, choose **Teach spelling**, enter the correction and select **Learn**. In **Dictionary**, suggest repeated names from the current session or forget a rule. Whole-word corrections apply once to future dictations and meeting speech. Existing files stay unchanged.
+
+Open **Settings → Speech recognition → Suggestions for this PC** for meeting and dictation choices. The guide uses available RAM, logical processors and the active speech device. When local analytics are on, it also considers the median processing time of the last five eligible dictations after three samples of at least two seconds. Timing samples stay in memory. One Whisper model serves both modes. Suggestions never change your model.
+
+**Settings → Meetings → Auto-cutoff** can stop and save a new meeting after 15 minutes to four hours. The floating bar counts down the final minute. The default is Off. Changes apply to the next recording. Imports are unaffected.
+
+Right-click the tray icon for **Microphone**, **Cleanup** and **Open notes folder**. Choose the microphone before recording.
 
 **Cleanup** applies to dictations and meetings. **None** keeps the original wording, **Light** removes fillers, **Medium** also handles short explicit corrections, and **High** also collapses repeated starts. Learned spellings apply independently. Review important wording and names.
 

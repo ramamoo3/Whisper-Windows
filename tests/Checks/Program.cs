@@ -293,6 +293,15 @@ Check(Notes.CorrectTurn(sampleTurn,selectedTurn,15,"Aye ush","Ayush").EndsWith("
 bool staleRejected=false;
 try { Notes.CorrectTurn(sampleTurn.Replace("called","emailed"),selectedTurn,15,"Aye ush","Ayush"); } catch(IOException) { staleRejected=true; }
 Check(staleRejected,"reader rejects stale correction");
+Check(!MainWindow.AtCutoff(0,TimeSpan.FromDays(3)) && !MainWindow.AtCutoff(30,TimeSpan.FromSeconds(1799))
+    && MainWindow.AtCutoff(30,TimeSpan.FromMinutes(30)) && MainWindow.AtCutoff(60,TimeSpan.FromMinutes(61)),"auto-cutoff disabled, exact and delayed ticks");
+Check(Notes.Repeats("Incremental upgrades offer better value than buying a high-end system.",
+    "Incremental upgrades provide better value than buying a top-tier system immediately.") &&
+    !Notes.Repeats("Ship the final order on May 5","Ship the final order on May 6"),"duplicate claims and distinct dates");
+var boundedAd=Notes.FilterAds([new("","","The previous item."),new("","","Click the link to our sponsor."),new("","","Buy the sample."),new("","","Go to sample.com"),new("","","We are back.")]);
+Check(boundedAd.Count==2 && boundedAd[^1].Speech=="We are back.","bounded sponsor removal");
+Check(Notes.EvidenceFor("Premium subscription is recommended for safety and to support creators, while adblock piracy remains a contentious choice.",
+    "I pay for Premium. It's worth paying for. Adblock piracy is a separate discussion. I recommend it too. For safety on the internet.")==null,"keep unrelated recommendations separate");
 var caps=new CaptionHistory();
 for(int sec=0;sec<7200;sec+=3) caps.Add(TimeSpan.FromSeconds(sec),"caption "+sec);
 Check(caps.ToString().Split(Environment.NewLine).Length==60 && !caps.ToString().Contains("caption 0"),"three-minute captions after two hours");
@@ -323,12 +332,12 @@ const string rawWords="Um, I, I booked Tuesday, I mean Wednesday.";
 Check(TextRules.Cleanup(rawWords,0)==rawWords && TextRules.Cleanup(rawWords,1)=="I, I booked Tuesday, I mean Wednesday." &&
     TextRules.Cleanup(rawWords,2)=="I, I booked Wednesday." && TextRules.Cleanup(rawWords,3)=="I booked Wednesday.","shared cleanup levels");
 Check(TextRules.Cleanup("No, no. 10 10. Very very.",3)=="No, no. 10 10. Very very.","preserve numbers, emphasis and negation");
-var initial=new MainWindow.UserSettings {Folder="secret",ManagedId="owner",CleanupLevel=2,SmartEdit=true,Spellings=new(){{"aye ush","Ayush"}},ActivityDays=[usage]};
+var initial=new MainWindow.UserSettings {Folder="secret",ManagedId="owner",CleanupLevel=2,AutoCutoffMinutes=45,SmartEdit=true,Spellings=new(){{"aye ush","Ayush"}},ActivityDays=[usage]};
 var backup=MainWindow.Portable.From(initial).Export();
 var restored=new MainWindow.UserSettings {Folder="existing"};
 MainWindow.Portable.Read(backup).Apply(restored);
 Check(!backup.Contains("secret") && !backup.Contains("owner") && !backup.Contains("ActivityDays") &&
-    restored.SmartEdit && restored.CleanupLevel==2 && restored.Spellings["aye ush"]=="Ayush" && restored.Folder=="existing","portable preferences");
+    restored.SmartEdit && restored.AutoCutoffMinutes==45 && restored.CleanupLevel==2 && restored.Spellings["aye ush"]=="Ayush" && restored.Folder=="existing","portable preferences");
 foreach(string bad in new[]{backup.Replace("\"Version\": 1","\"Version\": 9"),backup.Replace("\"Cleanup\": 2","\"Cleanup\": 4"),
     backup.Replace("aye ush","x\\ny"),"{\"ModelFolder\":\"oops\","+backup[1..]})
 {
@@ -432,8 +441,12 @@ Check(!await TranscriptClipboard.CopyAsync("Report", _ => throw busy, () => "Rep
 Check(!await TranscriptClipboard.MatchesAsync("Report", () => "New item", default),
     "detect replacement during paste target validation");
 
+Check(MainWindow.SpeechAdvice(SpeechDevice.Cpu,3,4,null).Meeting.Contains("Source excerpts") &&
+    MainWindow.SpeechAdvice(SpeechDevice.Cpu,16,8,.92).Speed.Contains("Tiny English"),"low-memory and measured slow speech guidance");
 var integrated = new SpeechDevice("i","Integrated",0,false,16000000000,"Vulkan0");
 var dedicated = new SpeechDevice("d","Dedicated",1,true,8000000000,"Vulkan1");
+Check(MainWindow.SpeechAdvice(dedicated,24,16,.12).Meeting.Contains("Large v3 Turbo") &&
+    !MainWindow.SpeechAdvice(integrated,24,16,null).Meeting.Contains("Large v3 Turbo"),"shared GPU memory is not dedicated speech memory");
 SpeechDevice[] hybrid = [SpeechDevice.Auto, integrated, dedicated, SpeechDevice.Cpu];
 Check(SpeechDevice.Candidates(hybrid,"auto").SequenceEqual([dedicated,integrated,SpeechDevice.Cpu]),
     "dedicated GPU ahead of integrated even when integrated is device zero");
@@ -516,6 +529,22 @@ Check(sequence.Count>1 && sequence[^1].Speech.EndsWith("Original line 4000."),"k
 var folder = Path.GetFullPath(".local-build/checks");
 Directory.CreateDirectory(folder);
 var file = Path.Combine(folder,"test.md");
+var longBody=Notes.Divider+string.Join("\n",Enumerable.Range(0,100).Select(i=>
+    $"[00:{i/60:00}:{i%60:00}] File · Speaker 1: The team evaluated ticket {i} for an upcoming demonstration and compared different schedules."));
+var probe=new TruncatedReply();
+using(var client=new HttpClient(probe){BaseAddress=new Uri("http://localhost/")})
+{
+    Notes.PrivateClient.Value=client;
+    try
+    {
+        await File.WriteAllTextAsync(file,"# Draft"+longBody);
+        await Notes.Summarize(file,LocalSummary.Downloads[0].Name,default,Notes.Template.Meeting);
+        var examined=await File.ReadAllTextAsync(file);
+        Check(probe.Calls>2 && probe.Calls<30 && probe.EndSeen && examined.EndsWith(longBody,StringComparison.Ordinal)
+            && examined.Contains("## Source excerpts"),"bounded retry and transcript preservation after truncated replies");
+    }
+    finally { Notes.PrivateClient.Value=null; }
+}
 var recent = new MainWindow.Dictation(new DateTime(2026,12,11,10,23,45),"Sample dictation",Guid.NewGuid());
 var savedPath = Path.Combine(folder,recent.FileName);
 try
@@ -668,5 +697,20 @@ sealed class RepeatClip(float[] clip,int seconds) : ISampleProvider
         int n=Math.Min(count,(seconds==0 ? clip.Length : seconds*16000)-position);
         for(int i=0;i<n;i++) buffer[offset+i]=clip[position++%clip.Length];
         return n;
+    }
+}
+
+sealed class TruncatedReply : HttpMessageHandler
+{
+    internal int Calls;
+    internal bool EndSeen;
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+    {
+        Calls++;
+        EndSeen|=(await request.Content!.ReadAsStringAsync(token)).Contains("ticket 99");
+        return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content=new StringContent("""{"choices":[{"finish_reason":"length"}]}""",System.Text.Encoding.UTF8,"application/json")
+        };
     }
 }

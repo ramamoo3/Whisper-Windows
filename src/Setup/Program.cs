@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO.Compression;
-using System.Reflection;
 using System.Text.Json;
 using Microsoft.Win32;
 
@@ -30,7 +29,7 @@ internal static class Program
                 Text = Title, ClientSize = new Size(440, 178), StartPosition = FormStartPosition.CenterScreen,
                 FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
                 ControlBox = false, BackColor = Color.FromArgb(238, 238, 240),
-                Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!)
+                ShowIcon = false
             };
             var label = new Label
             {
@@ -68,8 +67,11 @@ internal static class Program
                     foreach(Control control in dialog.Controls)
                         if(control!=label && control!=progress) control.Visible=false;
                     progress.Visible=true;
+                    dialog.Update();
+                    var stages=new Progress<string>(s=>{ if(!dialog.IsDisposed) label.Text=s; });
                     if(updating)
                     {
+                        label.Text="Waiting for Whisper Windows to close…";
                         // Wait for graceful shutdown. Install also checks again before replacing files.
                         for(int i=0;i<150;i++)
                         {
@@ -79,7 +81,9 @@ internal static class Program
                             await Task.Delay(200);
                         }
                     }
-                    var executable=await Task.Run(Install);
+                    var executable=await Task.Run(()=>Install(stages));
+                    label.Text="Opening Whisper Windows…";
+                    dialog.Update();
                     Process.Start(new ProcessStartInfo(executable)
                     {
                         Arguments=cpu.Checked ? "--cpu-excerpts" : "",
@@ -96,8 +100,9 @@ internal static class Program
         finally { mutex.ReleaseMutex(); }
     }
 
-    private static string Install()
+    private static string Install(IProgress<string> progress)
     {
+        progress.Report("Checking the installation folder…");
         EnsureClosed();
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var programs = Path.GetFullPath(Path.Combine(local, "Programs"));
@@ -110,17 +115,19 @@ internal static class Program
 
         try
         {
-            using var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("WhisperWindows.zip")
-                ?? throw new InvalidDataException("The setup payload is missing.");
+            progress.Report("Unpacking Whisper Windows…");
+            using var payload = Payload.Open();
             ZipFile.ExtractToDirectory(payload, staging);
             foreach (var file in new[] { Executable, "Uninstall-WhisperWindows.ps1", @"Assets\whisper-windows-neon.ico", @"runtimes\win-x64\whisper.dll", @"runtimes\vulkan\win-x64\whisper.dll" })
                 if (!File.Exists(Path.Combine(staging, file)))
                     throw new InvalidDataException("The setup payload is incomplete. Download setup again.");
 
             EnsureClosed();
+            progress.Report("Verifying and installing files…");
             var hadPrevious = Directory.Exists(destination);
             var remnants = hadPrevious && !File.Exists(Path.Combine(destination, Executable));
             if (remnants) InstallRecovery.Validate(destination, staging);
+            if (hadPrevious && !remnants) InstallRecovery.CheckUpgrade(destination);
             if (hadPrevious) Directory.Move(destination, backup);
             try { Directory.Move(staging, destination); }
             catch
@@ -129,10 +136,11 @@ internal static class Program
                 throw;
             }
             if (remnants) InstallRecovery.Clean(backup, destination);
-            else DeleteTemporaryDirectory(backup);
+            else if(hadPrevious) InstallRecovery.CleanUpgrade(backup);
         }
         finally { DeleteTemporaryDirectory(staging); }
 
+        progress.Report("Updating shortcuts…");
         var appPath = Path.Combine(destination, Executable);
         CreateStartMenuShortcut(destination, appPath);
         UpdateStartupPath(local, appPath);

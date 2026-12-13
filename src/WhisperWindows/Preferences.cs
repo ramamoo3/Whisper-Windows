@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using RadioButton = System.Windows.Controls.RadioButton;
 
 namespace WhisperWindows;
 
@@ -68,8 +69,10 @@ public partial class MainWindow
     private void InitTextOptions()
     {
         _loadingPreferences=true;
-        Cleanup.ItemsSource=new[]{"None","Light","Medium","High"};
-        Cleanup.SelectedIndex=_settings.CleanupLevel;
+        if(!_settings.CountUsage) _speechCosts.Clear();
+        ((RadioButton)Cleanup.Children[_settings.CleanupLevel]).IsChecked=true;
+        AutoCutoff.ItemsSource=Cutoffs.Select(CutoffLabel).ToArray();
+        AutoCutoff.SelectedIndex=Math.Max(0,Array.IndexOf(Cutoffs,_settings.AutoCutoffMinutes));
         SpokenLists.IsChecked=_settings.SpokenLists;
         SmartFormat.IsChecked=_settings.SmartFormat;
         SmartEdit.IsChecked=_settings.SmartEdit;
@@ -79,10 +82,24 @@ public partial class MainWindow
         _loadingPreferences=false;
     }
 
-    private void Cleanup_Changed(object sender,SelectionChangedEventArgs e)
+    internal static readonly int[] Cutoffs=[0,15,30,45,60,90,120,180,240];
+    internal static string CutoffLabel(int minutes)=>minutes switch
     {
-        if(Cleanup.SelectedIndex<0) return;
-        CleanupHint.Text="Dictation and meetings · "+(Cleanup.SelectedIndex switch
+        0=>"Off",60=>"1 hour",90=>"1 hour 30 min",_ when minutes%60==0=>$"{minutes/60} hours",_=>$"{minutes} minutes"
+    };
+
+    private void Cutoff_Changed(object sender,SelectionChangedEventArgs e)
+    {
+        if(_loadingPreferences || AutoCutoff.SelectedIndex<0) return;
+        _settings.AutoCutoffMinutes=Cutoffs[AutoCutoff.SelectedIndex];
+        CutoffHint.Text=SaveSettings() ? "Stop recording and save notes after this time. Applies to new meetings." : "Could not save this setting.";
+    }
+
+    private void Cleanup_Changed(object sender,RoutedEventArgs e)
+    {
+        int level=Cleanup.Children.IndexOf((RadioButton)sender);
+        if(level<0) return;
+        CleanupHint.Text="Dictation and meetings · "+(level switch
         {
             1=>"Remove fillers such as “um” and “uh”.",
             2=>"Remove fillers and short corrections like “Tuesday, I mean Wednesday”.",
@@ -90,7 +107,7 @@ public partial class MainWindow
             _=>"Keep fillers, corrections and repeated words."
         });
         if(_loadingPreferences) return;
-        _settings.CleanupLevel=Cleanup.SelectedIndex;
+        _settings.CleanupLevel=level;
         if(!SaveSettings()) CleanupHint.Text+=" Could not save this setting.";
     }
 
@@ -167,6 +184,7 @@ public partial class MainWindow
         DictationShortcut Meeting,int Cleanup,bool Lists,bool Format,bool Edit,bool Persist,bool CountUsage,
         Dictionary<string,string> Spellings)
     {
+        public int AutoCutoffMinutes {get;init;}
         private static readonly JsonSerializerOptions Options=new()
         {
             WriteIndented=true,RespectRequiredConstructorParameters=true,
@@ -174,7 +192,7 @@ public partial class MainWindow
         };
         internal static Portable From(UserSettings s)=>new(1,s.Appearance,ParseAnimation(s.Animation).ToString(),
             s.Shortcut,s.MeetingShortcut,s.CleanupLevel,s.SpokenLists,s.SmartFormat,s.SmartEdit,
-            s.Persist,s.CountUsage,new(s.Spellings));
+            s.Persist,s.CountUsage,new(s.Spellings)){AutoCutoffMinutes=s.AutoCutoffMinutes};
 
         internal string Export()=>JsonSerializer.Serialize(this,Options);
         internal static Portable Read(string json)
@@ -182,7 +200,7 @@ public partial class MainWindow
             var p=JsonSerializer.Deserialize<Portable>(json,Options);
             if(p==null || p.Version!=1 || p.Appearance is not ("System" or "Dark" or "Light") ||
                 ParseAnimation(p.Animation).ToString()!=p.Animation || !p.Dictation.IsValid || !p.Meeting.IsValid ||
-                p.Dictation==p.Meeting || p.Cleanup is <0 or >3 || !TextRules.Valid(p.Spellings))
+                p.Dictation==p.Meeting || p.Cleanup is <0 or >3 || !Cutoffs.Contains(p.AutoCutoffMinutes) || !TextRules.Valid(p.Spellings))
                 throw new InvalidDataException("Invalid preferences.");
             return p;
         }
@@ -192,6 +210,7 @@ public partial class MainWindow
             s.Appearance=Appearance; s.Animation=Animation;
             s.TriggerVirtualKey=Dictation.Key; s.TriggerModifiers=Dictation.Modifiers;
             s.MeetingVirtualKey=Meeting.Key; s.MeetingModifiers=Meeting.Modifiers;
+            s.AutoCutoffMinutes=AutoCutoffMinutes;
             s.CleanupLevel=Cleanup; s.SpokenLists=Lists; s.SmartFormat=Format; s.SmartEdit=Edit;
             s.Persist=Persist; s.CountUsage=CountUsage; s.Spellings=new(Spellings);
         }

@@ -26,6 +26,19 @@ internal static partial class Notes
         for(int i=0;i<source.Count;i++)
         {
             var lead=string.Join(" ",source.Skip(i).Take(5).Select(p=>p.Speech));
+            // Require a bounded sponsor read. Never filter the stored transcript.
+            var intro=Regex.Match(lead,@"(?i)\b(?:click the link|use the link|check out|thanks to|message from)\b.{0,60}?\bour sponsor\b");
+            if(intro.Success && intro.Index<source[i].Speech.Length)
+            {
+                int stop=source.FindIndex(i+1,Math.Min(40,source.Count-i-1),p=>
+                    Regex.IsMatch(p.Speech,@"(?i)\b(?:at the link (?:down )?below|link in the description|go to .{1,55}\.(?:org|com|net)|back to (?:the|our) (?:show|episode))\b"));
+                if(stop>i)
+                {
+                    if(intro.Index>0) result.Add(source[i] with {Speech=source[i].Speech[..intro.Index].Trim()});
+                    i=stop;
+                    continue;
+                }
+            }
             var start=Regex.Match(lead,@"(?i)\b(?:(?:this|today's) )?(?:episode|podcast) (?:is )?(?:brought to you by|sponsored by)\b");
             if (start.Success && start.Index<source[i].Speech.Length)
             {
@@ -133,6 +146,20 @@ internal static partial class Notes
         return blocks.Count==0 ? "" : "\n\n"+string.Join("\n\n",blocks);
     }
 
+    // Compare short claims only. Preserve changed numbers and opposite conclusions.
+    internal static bool Repeats(string a,string b)
+    {
+        if(string.Equals(a,b,StringComparison.OrdinalIgnoreCase)) return true;
+        static string Facts(string s)=>string.Join(" ",Regex.Matches(s.ToLowerInvariant(),
+            @"\b(?:\d+(?:[.,]\d+)?|not|never|no|against|disagree|rejected|approved|cancelled|declined|without)\b"));
+        if(Facts(a)!=Facts(b)) return false;
+        static HashSet<string> Words(string s)=>Terms(s).Select(x=>
+            x.Length>5 ? Regex.Replace(x,@"(?:ing|ed|es|s)$","") : x).ToHashSet();
+        var x=Words(a);var y=Words(b);
+        int shared=x.Intersect(y).Count();
+        return shared>=3 && shared>=Math.Min(x.Count,y.Count)*.65 && shared*2>=Math.Max(x.Count,y.Count);
+    }
+
     private static async Task<string> Compose(List<Passage> source,Template kind,string model,
         bool excerpts,CancellationToken token,IProgress<string>? progress)
     {
@@ -140,7 +167,7 @@ internal static partial class Notes
         if (sections.Count==0) throw new InvalidDataException("No speech to summarize.");
         var focus=kind switch
         {
-            Template.Podcast=>"Describe the subject, what was tried, results and limitations. Omit sponsor reads and banter.",
+            Template.Podcast=>"Summarize the main questions, contrasting opinions and reasons. Attribute opinions as views. Do not turn opinions into advice or imply consensus. Ignore introductions, sponsor reads and banter.",
             Template.Lecture=>"Explain the main concepts and examples.",
             Template.Interview=>"Summarize the questions and answers without guessing identities.",
             Template.Personal=>"Distinguish ideas from reminders.",
@@ -151,35 +178,70 @@ internal static partial class Notes
         var paragraphs=new List<string>();
         var fallback=new List<string>();
         bool partial=false;
+        var accepted=new List<string>();
+        var batches=new LinkedList<List<Passage>>();
         for(int at=0;at<sections.Count;)
         {
             token.ThrowIfCancellationRequested();
             var batch=new List<Passage>();
             int size=0;
-            while(at<sections.Count && (batch.Count==0 || size+sections[at].Speech.Length<=14500))
+            while(at<sections.Count && (batch.Count==0 || batch.Count<6 && size+sections[at].Speech.Length<=7800))
             {
                 size+=sections[at].Speech.Length;
                 batch.Add(sections[at++]);
             }
-            progress?.Report($"Summarizing · {at} of {sections.Count} sections");
+            batches.AddLast(batch);
+        }
+        int covered=0;
+        while(batches.First is { } node)
+        {
+            var batch=node.Value;
+            batches.RemoveFirst();
+            token.ThrowIfCancellationRequested();
+            progress?.Report($"Summarizing · {covered+batch.Count} of {sections.Count} sections");
             if(!excerpts)
             {
                 try
                 {
                     var result=await Synthesize(batch,focus,token);
-                    highlights.AddRange(result.Points);
+                    foreach(var point in result.Points)
+                    {
+                        if(highlights.TakeLast(18).Any(p=>Repeats(point,p))) continue;
+                        highlights.Add(point);
+                        if(sections.Count>6) break;
+                    }
+
                     if(result.Prose.Count>0)
                     {
-                        paragraphs.AddRange(result.Prose.Chunk(3).Select(p=>string.Join(" ",p)));
+                        covered+=batch.Count;
+                        var fresh=new List<string>();
+                        foreach(var sentence in result.Prose)
+                        {
+                            if(accepted.TakeLast(18).Any(prev=>Repeats(prev,sentence))) continue;
+                            fresh.Add(sentence);
+                            accepted.Add(sentence);
+                        }
+                        paragraphs.AddRange(fresh.Chunk(3).Select(p=>string.Join(" ",p)));
                         continue;
                     }
                 }
-                catch(JsonException) { }
-                catch(InvalidDataException) { /* Incomplete model replies cannot be used as verified prose. */ }
+                catch(Exception ex) when(ex is InvalidDataException or JsonException ||
+                    ex is System.Net.Http.HttpRequestException {StatusCode:System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.RequestEntityTooLarge})
+                {
+                    // Recover from context or generation limits without dropping the end of the meeting.
+                    if(batch.Count>1)
+                    {
+                        int mid=batch.Count/2;
+                        batches.AddFirst(batch[mid..]);
+                        batches.AddFirst(batch[..mid]);
+                        continue;
+                    }
+                }
                 partial=true;
             }
             // Explicit extractive mode or an unsupported model response.
             // Keep source material separate from authored prose.
+            covered+=batch.Count;
             fallback.AddRange(batch.Select(Quote).Distinct().Take(2));
         }
         static IEnumerable<string> Spread(List<string> items,int max)
@@ -188,18 +250,23 @@ internal static partial class Notes
             if(list.Count<=max) return list;
             return Enumerable.Range(0,max).Select(i=>list[i*(list.Count-1)/(max-1)]);
         }
+        if(accepted.Count>0 && highlights.Count<=40)
+        {
+            var unique=highlights.Where(x=>!accepted.Any(y=>Repeats(x,y))).ToList();
+            if(unique.Count>=Math.Min(2,highlights.Count)) highlights=unique;
+        }
         if(paragraphs.Count==0 && highlights.Count>1)
         {
             paragraphs.Add(string.Join(" ",highlights.Skip(1)));
             highlights.RemoveRange(1,highlights.Count-1);
-            fallback.Clear();
+
         }
         var parts=new List<string>();
         if(highlights.Count>0) parts.Add("## Takeaways\n\n"+string.Join("\n",Spread(highlights,3).Select(h=>"- "+h)));
         if(paragraphs.Count>0) parts.Add("## Summary\n\n"+string.Join("\n\n",paragraphs));
         if(fallback.Count>0)
         {
-            var reason=partial ? "The model could not support a summary for this material. Review the transcript or try another model.\n\n" : "";
+            var reason=partial ? "Some sections could not be verified. Check the transcript for missing topics.\n\n" : "";
             parts.Add("## Source excerpts\n\n"+reason+string.Join("\n\n",Spread(fallback,3)));
         }
         var follow=FollowUps(source,kind).Split("\n\n",StringSplitOptions.RemoveEmptyEntries);
@@ -242,6 +309,17 @@ internal static partial class Notes
         if(Regex.IsMatch(claim,@"(?i)\b(automatically|fully automatic)\b") &&
            !snippets.Any(s=>s.Text.Contains("automatically",StringComparison.OrdinalIgnoreCase) &&
                s.Words.Intersect(terms).Count()>=3)) return null;
+        // A recommendation and its reason must occur together. Adjacent
+        // speakers can recommend different products for unrelated reasons.
+        var advice=Regex.Match(claim,@"(?i)\b(?:recommend(?:s|ed|ing)?|suggest(?:s|ed|ing)?|advis(?:e|es|ed))\b");
+        if(advice.Success)
+        {
+            var subjectTerms=Terms(claim[..advice.Index]);
+            var reasonTerms=Terms(claim[(advice.Index+advice.Length)..].Split(',',2)[0]);
+            if(!snippets.Any(s=>Regex.IsMatch(s.Text,@"(?i)\b(?:recommend\w*|suggest\w*|advis\w*|should|better|worth)\b")
+                && (subjectTerms.Count==0 || s.Words.Overlaps(subjectTerms))
+                && (reasonTerms.Count==0 || s.Words.Overlaps(reasonTerms)))) return null;
+        }
         // Require a subject and its distinguishing terms to occur together.
         // Two products mentioned in the same paragraph can have different roles.
         var subject=Regex.Match(claim,@"^([A-Z][a-zA-Z0-9-]{2,})\s+(?:[A-Z]+ (?:tool |agent )?)?(?:uses|handles|runs|supports|provides|offers|manages|performs)\b");
@@ -297,7 +375,7 @@ internal static partial class Notes
         var response=await Ask(focus+" The input is a sequence of transcript sections. "+
             "For each sentence key, explain the most useful fact from that section in ONE standalone sentence of 12 to 22 words. "+
             "Write a connected chronological account in plain English. Name the subject instead of writing this, it, or the user. "+
-            "Prefer specific projects, problems, solutions and outcomes over opinions. Check whether an initial problem was later resolved. "+
+            "Report specific answers and tradeoffs. Skip introductions, host instructions and sign-offs. Give a different fact or counterargument in each sentence. "+
             "Avoid transitions like However. Skip ads or incomplete thoughts using an empty string. "+
             "Then give 3 brief distinct takeaways (point1, point2 and point3) of 8 to 14 words, each from a different part. "+
             "Use transcript vocabulary and exact product names. No quotations, timestamps, speculative explanations or exaggeration. "+
@@ -311,7 +389,7 @@ internal static partial class Notes
         // could sit outside the sentence most similar to a proposed claim.
         var check=await Ask("Fact-check this draft against the original transcript. Correct each entry in place. "+
             "Write one short standalone English sentence per key. Preserve accurate details. Replace unsupported claims with a concrete fact from the same topic. "+
-            "Describe what was tried, not what was achieved unless the result is explicit. Avoid claiming a tool solved a problem or assigning one tool's features to another. "+
+            "Preserve disagreements. Attribute opinions to a speaker. Never turn debate into consensus, recommendations or a fact. Omit promotional material. Do not invent results or agreement. "+
             "Keep each point brief and make the sentences a readable overview. Include the main subject and examples. "+
             "For each value use this format: paraphrase || exact supporting phrase. Copy 4 to 12 consecutive words from the transcript after ||. "+
             "Do not quote in the paraphrase. If no supporting phrase exists, return an empty string.",
@@ -332,7 +410,10 @@ internal static partial class Notes
                 proof=LocalProof(line,evidence);
             }
             if(!VerifiedSentence(line,proof,evidence)) continue;
+            // Quotes can cross a section break. Keep the claim on the assigned topic.
+            if(topics.TryGetValue(key,out var assigned) && Terms(line).Intersect(Terms(assigned)).Count()<2) continue;
             if(points.Contains(line) || prose.Contains(line)) continue;
+            if(focus.Contains("sponsor reads") && Regex.IsMatch(line,@"(?i)\b(?:sponsor(?:ed|ship)?|promo code|click the link|like and subscribe)\b")) continue;
             (key.StartsWith("point")?points:prose).Add(line);
         }
         // Use supported sentences if the short headlines did not survive review.

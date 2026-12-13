@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using RadioButton = System.Windows.Controls.RadioButton;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
@@ -75,8 +76,10 @@ public partial class MainWindow : Window
     public MainWindow() : this(false) { }
 
     // Offscreen layout checks must not initialize audio, hotkeys, tray or inference.
+    private readonly bool _layoutOnly;
     internal MainWindow(bool layoutOnly)
     {
+        _layoutOnly=layoutOnly;
         InitializeComponent();
         if(!layoutOnly)
         {
@@ -114,6 +117,11 @@ public partial class MainWindow : Window
         InitAnimations(layoutOnly);
         if(layoutOnly)
         {
+            _activeSpeech=SpeechDevice.Cpu;
+            Theme.ItemsSource=new[]{"System","Light","Dark"};
+#pragma warning disable WPF0001
+            Theme.SelectedItem=System.Windows.Application.Current.ThemeMode.ToString();
+#pragma warning restore WPF0001
             InitTextOptions();
             _tray=null!;
             _trayIcon=null!;
@@ -148,6 +156,8 @@ public partial class MainWindow : Window
         });
         var trayStop = _trayMenu.Items.Add("Stop meeting and save", null, (_, _) => StopMeeting());
         _trayMenu.Opening += (_, _) => trayStop.Visible = _state == State.Meeting;
+        _trayMenu.Items.Add(new WinForms.ToolStripSeparator());
+        ConfigureQuickMenu(_trayMenu);
         _trayMenu.Items.Add("Settings", null, (_, _) => ShowPage(true));
         _trayMenu.Items.Add(new WinForms.ToolStripSeparator());
         _trayMenu.Items.Add("Quit Whisper Windows", null, async (_, _) => await QuitAsync());
@@ -185,6 +195,7 @@ public partial class MainWindow : Window
             {
                 settings.UpgradeShortcuts();
                 if(settings.Clean) { settings.CleanupLevel=2; settings.Clean=false; }
+                if(!Cutoffs.Contains(settings.AutoCutoffMinutes)) settings.AutoCutoffMinutes=0;
                 settings.CleanupLevel=Math.Clamp(settings.CleanupLevel,0,3);
                 if(!TextRules.Valid(settings.Spellings)) settings.Spellings=[];
                 return settings;
@@ -196,6 +207,7 @@ public partial class MainWindow : Window
 
     private bool SaveSettings()
     {
+        if(_layoutOnly) return true;
         try
         {
             Directory.CreateDirectory(_data);
@@ -209,6 +221,42 @@ public partial class MainWindow : Window
             SettingsMessage.Text = "Settings could not be saved. " + ex.Message;
             return false;
         }
+    }
+
+    internal Action ConfigureQuickMenu(WinForms.ContextMenuStrip menu)
+    {
+        var micMenu=new WinForms.ToolStripMenuItem("Microphone");
+        var cleanupMenu=new WinForms.ToolStripMenuItem("Cleanup");
+        menu.Items.Add(micMenu);
+        menu.Items.Add(cleanupMenu);
+        menu.Items.Add("Open notes folder",null,(_,_)=>OpenStorageFolder(Folder,LibraryStatus));
+        menu.Items.Add(new WinForms.ToolStripSeparator());
+        foreach(RadioButton level in Cleanup.Children)
+            cleanupMenu.DropDownItems.Add(new WinForms.ToolStripMenuItem((string)level.Content,null,(_,_)=>level.IsChecked=true));
+        void RefreshItems()
+        {
+            micMenu.Enabled=!_closing && !_deleting && _state is State.Ready or State.SetupError;
+            cleanupMenu.Enabled=!_closing && !_deleting;
+            for(int i=0;i<cleanupMenu.DropDownItems.Count;i++)
+                ((WinForms.ToolStripMenuItem)cleanupMenu.DropDownItems[i]).Checked=i==_settings.CleanupLevel;
+            while(micMenu.DropDownItems.Count>0)
+            {
+                var old=micMenu.DropDownItems[0];
+                micMenu.DropDownItems.RemoveAt(0);
+                old.Dispose();
+            }
+            if(!micMenu.Enabled) return;
+            if(!_layoutOnly) RefreshMicrophones();
+            foreach(ComboBoxItem mic in MicrophoneSelector.Items)
+            {
+                var label=((string)mic.Content).Replace("&","&&");
+                micMenu.DropDownItems.Add(new WinForms.ToolStripMenuItem(label,null,(_,_)=>{
+                    if(MicrophoneSelector.Items.Contains(mic)) MicrophoneSelector.SelectedItem=mic;
+                }){Checked=mic==MicrophoneSelector.SelectedItem});
+            }
+        }
+        menu.Opening+=(_,_)=>RefreshItems();
+        return RefreshItems;
     }
 
     private void RefreshMicrophones()
@@ -385,6 +433,7 @@ public partial class MainWindow : Window
             }
 
             var token = _shutdown.Token;
+            var speechClock=Stopwatch.StartNew();
             var transcript = await Task.Run(async () =>
             {
                 using var processor = _model!.CreateBuilder().WithLanguage("en").Build();
@@ -401,6 +450,12 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if(capture.Audio.Length>=64000 && _settings.CountUsage)
+            {
+                if(_speechCosts.Count>=5) _speechCosts.Dequeue();
+                _speechCosts.Enqueue(speechClock.Elapsed.TotalSeconds*32000/capture.Audio.Length);
+                ShowHardwareGuide();
+            }
             transcript=TextRules.Cleanup(transcript,_settings.CleanupLevel);
             transcript=SpokenText.Apply(transcript,_settings.SpokenLists,_settings.SmartFormat,_settings.SmartEdit);
             transcript=new TextRules(_settings.Spellings).Correct(transcript);
@@ -658,6 +713,7 @@ public partial class MainWindow : Window
         LibraryNav.IsChecked = false;
         HomePage.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
         SettingsPage.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
+        if(settings) ShowHardwareGuide();
         PageTitle.Text = settings ? "Settings" : "Record";
         HomeNavButton.IsChecked = !settings;
         SettingsNavButton.IsChecked = settings;
@@ -861,6 +917,7 @@ public partial class MainWindow : Window
         public bool SpokenLists { get; set; }
         public bool SmartFormat { get; set; }
         public bool SmartEdit { get; set; }
+        public int AutoCutoffMinutes {get;set;}
         public int CleanupLevel { get; set; }
         public Dictionary<string,string> Spellings { get; set; } = [];
         public bool Clean { get; set; }

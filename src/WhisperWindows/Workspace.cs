@@ -88,7 +88,7 @@ public partial class MainWindow
 
     private void Theme_Changed(object sender,SelectionChangedEventArgs e)
     {
-        if (Theme.SelectedItem is not string value) return;
+        if (_layoutOnly || Theme.SelectedItem is not string value) return;
 #pragma warning disable WPF0001
         System.Windows.Application.Current.ThemeMode = value switch
         {

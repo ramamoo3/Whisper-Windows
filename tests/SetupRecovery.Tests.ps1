@@ -6,6 +6,8 @@ Add-Type -TypeDefinition ("using System; using System.IO;`n" + $source + @'
 
 public static class RecoveryTest {
     public static void Check(string folder, string payload) => InstallRecovery.Validate(folder, payload);
+    public static void VerifyUpgrade(string folder) => InstallRecovery.CheckUpgrade(folder);
+    public static void RemoveUpgrade(string folder) => InstallRecovery.CleanUpgrade(folder);
     public static void Clean(string folder, string payload) => InstallRecovery.Clean(folder, payload);
 }
 '@)
@@ -41,6 +43,19 @@ try {
     }
     [WhisperWindows.Setup.RecoveryTest]::Clean($folder,$payload)
     if ([IO.Directory]::Exists($folder)) { throw 'Remnant still present' }
+    [void][IO.Directory]::CreateDirectory($folder)
+    $exe=Join-Path $folder 'WhisperWindows.exe'
+    $scriptFile=Join-Path $folder 'Uninstall-WhisperWindows.ps1'
+    [IO.File]::WriteAllText($exe,'test')
+    [IO.File]::WriteAllLines($scriptFile,@("`$packageList = @'","WhisperWindows.exe","'@"))
+    [IO.File]::WriteAllText($note,'keep')
+    [WhisperWindows.Setup.RecoveryTest]::RemoveUpgrade($folder)
+    if(![IO.File]::Exists($note) -or ![IO.File]::Exists($exe)){throw 'Unexpected file lost during upgrade'}
+    [IO.File]::Delete($note)
+    [WhisperWindows.Setup.RecoveryTest]::VerifyUpgrade($folder)
+    [WhisperWindows.Setup.RecoveryTest]::RemoveUpgrade($folder)
+    if([IO.Directory]::Exists($folder)){throw 'Verified package remained'}
+    'PASS upgrade protects extra files and cleans known package'
     'PASS empty folder, changed DLL, matching DLL, unrelated file and cleanup'
 } finally {
     foreach ($path in $file,$note,(Join-Path $payload $name)) { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) } }

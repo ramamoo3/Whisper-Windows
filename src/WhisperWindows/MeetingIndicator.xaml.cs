@@ -71,9 +71,9 @@ public partial class MeetingIndicator : Window
         }
     }
 
-    internal void WarnSilent(bool silent)
+    internal void WarnSilent(bool silent,int secondsLeft=0)
     {
-        if(!_processing) Stage.Text=silent ? "Check mic · REC" : "Recording meeting";
+        if(!_processing) Stage.Text=secondsLeft is >0 and <=60 ? $"Stopping in {secondsLeft}s" : silent ? "Check mic · REC" : "Recording meeting";
     }
 
     internal void SetTime(string time)

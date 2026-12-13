@@ -13,6 +13,26 @@ static class Layout
         app.ThemeMode=theme=="light"? ThemeMode.Light : ThemeMode.Dark;
 #pragma warning restore WPF0001
         var window=new MainWindow(true);
+        using(var menu=new System.Windows.Forms.ContextMenuStrip())
+        {
+            var update=window.ConfigureQuickMenu(menu);
+            window.MicrophoneSelector.Items.Add(new System.Windows.Controls.ComboBoxItem{Content="Default",Tag=-1});
+            window.MicrophoneSelector.Items.Add(new System.Windows.Controls.ComboBoxItem{Content="USB & audio",Tag=0});
+            window.MicrophoneSelector.SelectedIndex=0;
+            for(int pass=0;pass<40;pass++) update();
+            var mic=(System.Windows.Forms.ToolStripMenuItem)menu.Items[0];
+            var level=(System.Windows.Forms.ToolStripMenuItem)menu.Items[1];
+            if(mic.DropDownItems.Count!=2 || level.DropDownItems.Count!=4 || menu.Items[2].Text!="Open notes folder")
+                throw new Exception("Incorrect quick menu");
+            mic.DropDownItems[1].PerformClick();
+            level.DropDownItems[3].PerformClick();
+            update();
+            if(window.MicrophoneSelector.SelectedIndex!=1 || !((System.Windows.Forms.ToolStripMenuItem)mic.DropDownItems[1]).Checked ||
+                !((System.Windows.Forms.ToolStripMenuItem)level.DropDownItems[3]).Checked ||
+                ((System.Windows.Controls.RadioButton)window.Cleanup.Children[3]).IsChecked!=true)
+                throw new Exception("Tray and settings disagree");
+            window.MicrophoneSelector.SelectedIndex=0;
+        }
         // Illustrate the default bindings without registering global shortcuts.
         window.MeetingHint.Text=DictationShortcut.MeetingDefault.Display();
         window.HotkeyHint.Text=DictationShortcut.Default.Display();
@@ -23,6 +43,15 @@ static class Layout
             window.Shell.Visibility=Visibility.Visible;
             window.HomeNavButton.IsChecked=true;
             Render("home");
+            double Left(FrameworkElement element)=>element.TranslatePoint(new Point(),content).X;
+            if(Math.Abs(Left(window.DictationHeading)-Left(window.MeetingHeading))>1 ||
+               window.DictationHeading.FontSize!=window.MeetingHeading.FontSize ||
+               window.DictationHeading.FontWeight!=window.MeetingHeading.FontWeight)
+                throw new Exception("Record headers differ");
+            var tips=new[]{window.SpokenLists,window.SmartFormat,window.SmartEdit}
+                .Select(box=>Left((FrameworkElement)((System.Windows.Controls.Grid)box.Parent).Children[1])).ToArray();
+            if(tips.Max()-tips.Min()>1 || Math.Abs(window.HotkeyHint.ActualHeight-window.MeetingHint.ActualHeight)>1)
+                throw new Exception("Misaligned dictation controls");
             window.AnalysisHelp.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             if(window.AnalysisTip.Visibility!=Visibility.Visible) throw new Exception("Missing inline help");
             Render("tip");
@@ -153,8 +182,27 @@ static class Layout
             Render("dictionary");
             window.SettingsNavButton.IsChecked=true;
             window.SettingsPage.UpdateLayout();
-            window.SettingsPage.ScrollToVerticalOffset(window.Cleanup.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset-20);
+            window.HardwareGuide.IsExpanded=true;
+            window.SettingsPage.UpdateLayout();
+            window.SettingsPage.ScrollToVerticalOffset(window.HardwareGuide.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset-10);
+            Render("hardware");
+            window.HardwareGuide.IsExpanded=false;
+            window.SettingsPage.UpdateLayout();
+            window.SettingsPage.ScrollToVerticalOffset(window.Cleanup.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset-58);
+            foreach(System.Windows.Controls.RadioButton option in window.Cleanup.Children)
+            {
+                option.IsChecked=true;
+                if(window.Cleanup.Children.Cast<System.Windows.Controls.RadioButton>().Count(r=>r.IsChecked==true)!=1)
+                    throw new Exception("Cleanup options must be mutually exclusive");
+            }
+            ((System.Windows.Controls.RadioButton)window.Cleanup.Children[2]).IsChecked=true;
+            window.AutoCutoff.SelectedIndex=4;
             Render("tools");
+            foreach(System.Windows.Controls.RadioButton option in window.Cleanup.Children)
+                if(option.IsChecked!=true && option.Foreground is SolidColorBrush brush && theme=="dark" &&
+                   brush.Color.R+brush.Color.G+brush.Color.B<300) throw new Exception("Dark cleanup label on dark surface");
+            window.SettingsPage.ScrollToBottom();
+            Render("updates");
             window.SettingsPage.ScrollToVerticalOffset(window.SummaryCard.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset);
             Render("summary");
             if(window.Suggestions.SelectedItem==null || window.Suggestions.DisplayMemberPath!="Label" ||

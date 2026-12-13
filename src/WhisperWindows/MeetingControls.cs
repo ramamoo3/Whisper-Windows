@@ -177,15 +177,23 @@ public partial class MainWindow
         if (_state == State.Meeting && _meeting != null) _meetingTask = FinishMeeting();
     }
 
+    private int _cutoffMinutes;
+    internal static bool AtCutoff(int minutes,TimeSpan elapsed)=>minutes>0 && elapsed>=TimeSpan.FromMinutes(minutes);
+
     private void TickMeeting(object? sender,EventArgs e)
     {
         if (_meeting == null || _state != State.Meeting) return;
+        if(AtCutoff(_cutoffMinutes,_meeting.Elapsed))
+        {
+            StopMeeting();
+            return;
+        }
         var title = $"Recording · {_meeting.Elapsed:hh\\:mm\\:ss}";
         _floating?.SetTime(_meeting.Elapsed.ToString(@"hh\:mm\:ss"));
         _tray.Text = "Whisper Windows · " + title;
         bool silent=_meeting.SilentMic;
-        _floating?.WarnSilent(silent);
-        MeetingStatus.Text = title + (silent ? " · No mic signal. Check the mute switch or input device." : " · Stop to save and transcribe.");
+        _floating?.WarnSilent(silent,_cutoffMinutes*60-(int)_meeting.Elapsed.TotalSeconds);
+        MeetingStatus.Text = title + (silent ? " · No mic signal. Check the mute switch or input device." : _cutoffMinutes>0 ? $" · Auto-stop after {CutoffLabel(_cutoffMinutes)}." : " · Stop to save and transcribe.");
         if (_meeting.Error != null) _meetingTask = FinishMeeting();
     }
 
@@ -244,6 +252,7 @@ public partial class MainWindow
                 await FinishMeeting(true);
                 return;
             }
+            _cutoffMinutes=_settings.AutoCutoffMinutes;
             SetStatus(State.Meeting,"Recording meeting",device == null ? "PC audio only · Microphone off" : playback ? "Microphone and PC audio · Dictation paused" : "Microphone only · Dictation paused");
             _floating = new MeetingIndicator(StopMeeting) { Icon=Icon, Moved=SaveBarPosition, ToggleCaptions=ToggleLive };
             _floating.Place(_settings.MeetingPosition);

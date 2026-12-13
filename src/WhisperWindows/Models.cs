@@ -94,7 +94,49 @@ public partial class MainWindow
 {
     private string Models => _settings.ModelFolder ?? Path.Combine(_data,"Models");
 
-    private string _backendLabel = "Dictation";
+    private SpeechDevice? _activeSpeech;
+    private readonly Queue<double> _speechCosts=new();
+
+    internal static (string Meeting,string Speed) SpeechAdvice(SpeechDevice device,double free,int threads,double? cost)
+    {
+        bool gpu=device.Index>=0 && device.Dedicated && device.Bytes>=4_000_000_000;
+        bool light=free<5 || threads<4;
+        var speech=light ? "Tiny English" : gpu && free>=8 ? "Large v3 Turbo" :
+            free>=8 && threads>=8 ? "Small English" : "Base English";
+        var voices=!light && free>=8 && threads>=8 ? "Detailed" : "Fast";
+        var summary=LocalSummary.Recommended(free,gpu?device.Bytes:0);
+        string notes=light || !summary.Fits(free) ? "Source excerpts" : summary.Name.Replace("llama.cpp · ","");
+        var speed=cost switch
+        {
+            <=.25=>"Your current model is responding quickly. Keep it for dictation.",
+            >=.8=>"Transcription is taking nearly as long as speech or longer. Try Tiny English.",
+            _=>gpu && !light ? "Try Base English for shorter waits, or keep the meeting model for both." :
+                "Try Tiny English for the shortest wait."
+        };
+        return ($"{speech} · {voices} voice analysis · {notes}",speed);
+    }
+
+    private void HardwareGuide_Expanded(object sender,System.Windows.RoutedEventArgs e)=>ShowHardwareGuide();
+
+    private void ShowHardwareGuide()
+    {
+        if(!HardwareGuide.IsExpanded) return;
+        if(_activeSpeech is not { } device)
+        {
+            HardwareInfo.Text="Waiting for the speech model to load.";
+            MeetingAdvice.Text=SpeedAdvice.Text="Suggestions appear once the device is active.";
+            return;
+        }
+        double free=Notes.FreeGB();
+        double? median=_speechCosts.Count>=3 ? _speechCosts.Order().ElementAt(_speechCosts.Count/2) : null;
+        string backend=device.Index<0 ? "CPU" : device.Dedicated && device.Bytes>0 ?
+            $"GPU · {device.Bytes/1073741824d:0.#} GiB dedicated" : "GPU · shared or unknown memory";
+        HardwareInfo.Text=$"{backend} · {free:0.0} GB RAM available · {Environment.ProcessorCount} logical processors";
+        (MeetingAdvice.Text,SpeedAdvice.Text)=SpeechAdvice(device,free,Environment.ProcessorCount,median);
+        if(median!=null) SpeedAdvice.Text+=$" Recent median · {median:0.00} s processing per second of speech.";
+    }
+
+    private string _backendLabel = "Ready";
     private bool _settingDevice;
     private bool _initialLoad = true;
     private CancellationTokenSource? _speechDownload;
@@ -173,7 +215,10 @@ public partial class MainWindow
             }
             downloaded=false;
             SpeechPicker.SelectedItem = selected;
-            _backendLabel = result.Active.Index >= 0 ? "Dictation · GPU" : "Dictation · CPU";
+            _activeSpeech=result.Active;
+            _speechCosts.Clear();
+            ShowHardwareGuide();
+            _backendLabel = result.Active.Index >= 0 ? "GPU" : "CPU";
             DeviceStatus.Text = result.Active.Index >= 0
                 ? $"{result.Warning}Active GPU · {result.Active.Name} ({result.Active.Backend})"
                 : result.Warning.Length > 0 ? result.Warning : "Active device · CPU";

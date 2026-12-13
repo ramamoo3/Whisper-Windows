@@ -66,6 +66,7 @@ public partial class MainWindow
     private void CountUsage_Click(object sender,RoutedEventArgs e)
     {
         _settings.CountUsage=UsageEnabled.IsChecked==true;
+        if(!_settings.CountUsage) _speechCosts.Clear();
         UsageMessage.Text=SaveSettings() ? "" : "Could not save your preference.";
     }
 
@@ -73,6 +74,7 @@ public partial class MainWindow
     {
         if(!await ConfirmAsync("Clear analytics?","Your notes and dictation history will stay in place.","Clear totals")) return;
         _settings.ActivityDays=[];
+        _speechCosts.Clear();
         UsageMessage.Text=SaveSettings() ? "Activity totals cleared." : "Could not save the reset.";
         RenderUsage();
     }

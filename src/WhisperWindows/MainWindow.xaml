@@ -9,6 +9,42 @@
  UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display"
  Closing="Window_Closing" Deactivated="Window_Deactivated" PreviewKeyDown="Window_PreviewKeyDown">
  <Window.Resources>
+  <Style x:Key="RecordTitle" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="21"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style x:Key="KeyChip" TargetType="Border">
+   <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="CornerRadius" Value="6"/>
+   <Setter Property="Padding" Value="9,4"/>
+   <Setter Property="Margin" Value="12,0,0,0"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style x:Key="Level" TargetType="RadioButton">
+   <Setter Property="GroupName" Value="CleanupLevel"/>
+   <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="RadioButton">
+      <Border x:Name="Tile" CornerRadius="6" Margin="2" Padding="6,7" BorderThickness="1" BorderBrush="Transparent" Background="Transparent">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}"/></Trigger>
+       <Trigger Property="IsChecked" Value="True">
+        <Setter TargetName="Tile" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+       </Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource TextFillColorPrimaryBrush}"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
   <DataTemplate x:Key="NoteAction">
    <StackPanel Orientation="Horizontal">
     <TextBlock x:Name="ActionIcon" Style="{StaticResource Icon}" FontSize="15" Margin="0,0,7,0"
@@ -264,8 +300,10 @@
         <DockPanel>
          <Button x:Name="ImportAudio" DockPanel.Dock="Right" Content="Import audio" Click="Import_Click" ToolTip="Open a local WAV, MP3, M4A or FLAC file. Your original stays untouched."/>
          <Button x:Name="FloatButton" Content="Show recorder" DockPanel.Dock="Right" Click="Float_Click" Visibility="Collapsed" ToolTip="Bring the recording indicator back to this screen. Use Win+Tab to move it to another desktop."/>
-         <TextBlock Text="Meeting" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center"/>
-         <TextBlock x:Name="MeetingHint" Style="{StaticResource Secondary}" Margin="14,2,8,0" VerticalAlignment="Center" ToolTip="Press once to start a meeting and again to stop."/>
+         <WrapPanel>
+          <TextBlock x:Name="MeetingHeading" Text="Meeting" Style="{StaticResource RecordTitle}"/>
+          <Border Style="{StaticResource KeyChip}"><TextBlock x:Name="MeetingHint" FontSize="13" ToolTip="Press once to start a meeting and again to stop."/></Border>
+         </WrapPanel>
         </DockPanel>
         <Grid x:Name="RecorderGrid" Margin="4,4,4,0" MaxWidth="540">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="118"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -301,15 +339,19 @@
        </StackPanel>
       </Grid>
      </Border>
-     <Border Style="{StaticResource Card}" Padding="18,16">
+     <Border Style="{StaticResource Card}" Padding="22,16">
       <Grid>
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <StackPanel Margin="0,0,14,0" VerticalAlignment="Center">
-       <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+       <WrapPanel Margin="0,0,0,10">
+        <TextBlock x:Name="DictationHeading" Text="Dictation" Style="{StaticResource RecordTitle}"/>
+        <Border Style="{StaticResource KeyChip}"><TextBlock x:Name="HotkeyHint" Text="Win + Ctrl + ." FontSize="13" ToolTip="Hold to dictate and release to transcribe."/></Border>
+        <StackPanel Orientation="Horizontal" Margin="14,0,0,0" VerticalAlignment="Center">
         <Ellipse x:Name="StatusDot" Width="6" Height="6" Fill="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,7,0"/>
         <TextBlock x:Name="StateBadge" Text="Starting" Style="{StaticResource Secondary}" AutomationProperties.LiveSetting="Polite"/>
-       </StackPanel>
-       <TextBlock x:Name="MainStatus" Text="Preparing Whisper Windows" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+       </WrapPanel>
+       <TextBlock x:Name="MainStatus" Text="Preparing Whisper Windows" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
        <TextBlock x:Name="StatusDetail" Style="{StaticResource Secondary}" Margin="0,5,0,13"/>
        <WrapPanel>
         <Button x:Name="RecordSurface" Style="{DynamicResource AccentButtonStyle}"
@@ -319,22 +361,18 @@
           <TextBlock x:Name="RecordButtonText" Text="Preparing model" VerticalAlignment="Center"/>
          </StackPanel>
         </Button>
-        <Border Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-         BorderThickness="1" CornerRadius="4" Padding="9,5" VerticalAlignment="Center" Margin="0,0,0,4">
-         <TextBlock x:Name="HotkeyHint" Text="Win + Ctrl + ." FontSize="13"/>
-        </Border>
        </WrapPanel>
        <TextBlock x:Name="RecordButtonDetail" Style="{StaticResource Secondary}" Margin="0,4,0,0"/>
        </StackPanel>
        <Border Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" Padding="16,2,0,0" VerticalAlignment="Center">
         <StackPanel>
          <TextBlock Text="Voice commands" FontWeight="SemiBold" Margin="0,0,0,5"/>
-       <WrapPanel><CheckBox x:Name="SpokenLists" Content="Spoken lists" Click="Preferences_Click"/>
-        <Button Content="?" ToolTip="Show or hide an example" Click="Help_Click" Margin="6,0" Padding="6,1" AutomationProperties.Name="About Spoken lists" Tag="Say “start a list, milk, next item, bread, end list” for bullets or “first, milk, second, bread” for numbers."/></WrapPanel>
-       <WrapPanel><CheckBox x:Name="SmartFormat" Content="Smart formatting" Click="Preferences_Click"/>
-        <Button Content="?" ToolTip="Show or hide an example" Click="Help_Click" Margin="6,0" Padding="6,1" AutomationProperties.Name="About Smart formatting" Tag="Say “new line”, “new paragraph”, “comma”, “full stop”, “question mark” or “exclamation point”. Also formats times, email addresses and web domains."/></WrapPanel>
-       <WrapPanel><CheckBox x:Name="SmartEdit" Content="Smart editing" Click="Preferences_Click"/>
-        <Button Content="?" ToolTip="Show or hide an example" Click="Help_Click" Margin="6,0" Padding="6,1" AutomationProperties.Name="About Smart editing" Tag="Say “scratch that” to remove the last sentence or “delete last word” to undo a word. Say “2, actually 3” to correct a number. Only affects this dictation."/></WrapPanel>
+       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><CheckBox x:Name="SpokenLists" Content="Spoken lists" Click="Preferences_Click"/>
+        <Button Grid.Column="1" Content="?" ToolTip="Show or hide an example" Click="Help_Click" Margin="10,0,0,0" Width="23" Height="23" VerticalAlignment="Center" Padding="6,1" AutomationProperties.Name="About Spoken lists" Tag="Say “start a list, milk, next item, bread, end list” for bullets or “first, milk, second, bread” for numbers."/></Grid>
+       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><CheckBox x:Name="SmartFormat" Content="Smart formatting" Click="Preferences_Click"/>
+        <Button Grid.Column="1" Content="?" ToolTip="Show or hide an example" Click="Help_Click" Margin="10,0,0,0" Width="23" Height="23" VerticalAlignment="Center" Padding="6,1" AutomationProperties.Name="About Smart formatting" Tag="Say “new line”, “new paragraph”, “comma”, “full stop”, “question mark” or “exclamation point”. Also formats times, email addresses and web domains."/></Grid>
+       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><CheckBox x:Name="SmartEdit" Content="Smart editing" Click="Preferences_Click"/>
+        <Button Grid.Column="1" Content="?" ToolTip="Show or hide an example" Click="Help_Click" Margin="10,0,0,0" Width="23" Height="23" VerticalAlignment="Center" Padding="6,1" AutomationProperties.Name="About Smart editing" Tag="Say “scratch that” to remove the last sentence or “delete last word” to undo a word. Say “2, actually 3” to correct a number. Only affects this dictation."/></Grid>
         </StackPanel>
        </Border>
       </Grid>
@@ -621,10 +659,10 @@
     <StackPanel>
      <TextBlock Text="General" Margin="0,0,0,8" Style="{StaticResource Section}"/>
      <Border Style="{StaticResource SettingRow}">
-      <DockPanel><ComboBox DockPanel.Dock="Right" x:Name="Theme" SelectionChanged="Theme_Changed" AutomationProperties.Name="Appearance"/>
-       <TextBlock Text="Appearance" VerticalAlignment="Center"/></DockPanel>
-     </Border>
-     <Border Style="{StaticResource SettingRow}">
+      <StackPanel>
+      <DockPanel><ComboBox MinWidth="150" DockPanel.Dock="Right" x:Name="Theme" SelectionChanged="Theme_Changed" AutomationProperties.Name="Appearance"/>
+       <TextBlock Text="Appearance" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
+      <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="0,12"/>
       <Grid>
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
        <DockPanel>
@@ -641,6 +679,7 @@
           Text="App colors, recording and transcription."/>
        </DockPanel>
       </Grid>
+      </StackPanel>
      </Border>
      <Border Style="{StaticResource SettingRow}">
       <DockPanel>
@@ -648,15 +687,6 @@
        <CheckBox x:Name="StartupCheckbox" DockPanel.Dock="Right" Style="{StaticResource SettingsSwitch}" VerticalAlignment="Center"
         AutomationProperties.Name="Launch Whisper Windows when I sign in" Checked="StartupCheckbox_Changed" Unchecked="StartupCheckbox_Changed"/>
        <TextBlock Text="Launch at sign-in" VerticalAlignment="Center" TextWrapping="Wrap"/>
-      </DockPanel>
-     </Border>
-     <Border Style="{StaticResource SettingRow}">
-      <DockPanel>
-       <Button x:Name="CheckUpdates" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="14,0,0,0" Content="Check for Updates" Click="CheckUpdates_Click"/>
-       <StackPanel VerticalAlignment="Center">
-        <TextBlock Text="App updates" FontWeight="SemiBold"/>
-        <TextBlock x:Name="UpdateStatus" Text="Checks GitHub for stable releases only when you ask." Style="{StaticResource Secondary}" Margin="0,4,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-       </StackPanel>
       </DockPanel>
      </Border>
      <TextBlock Text="Input" Style="{StaticResource Section}"/>
@@ -678,7 +708,16 @@
        <ComboBox x:Name="DevicePicker" IsEnabled="False" SelectionChanged="Device_Changed" Margin="0,8,0,4"
           HorizontalAlignment="Stretch" AutomationProperties.Name="Transcription device"/>
        <TextBlock x:Name="DeviceStatus" Text="Checking graphics devices…" Style="{StaticResource Secondary}" AutomationProperties.LiveSetting="Polite"/>
-       <TextBlock Text="Applies to dictation and meetings. Summary models manage acceleration separately." Style="{StaticResource Secondary}" Margin="0,3,0,0"/>
+       <Expander x:Name="HardwareGuide" Header="Suggestions for this PC" Expanded="HardwareGuide_Expanded" Margin="0,10,0,0">
+        <StackPanel Margin="12,6,12,10">
+         <TextBlock x:Name="HardwareInfo" Style="{StaticResource Secondary}" TextWrapping="Wrap"/>
+         <TextBlock Text="Meeting accuracy" FontWeight="SemiBold" Margin="0,10,0,2"/>
+         <TextBlock x:Name="MeetingAdvice" TextWrapping="Wrap"/>
+         <TextBlock Text="Dictation speed" FontWeight="SemiBold" Margin="0,10,0,2"/>
+         <TextBlock x:Name="SpeedAdvice" TextWrapping="Wrap"/>
+         <TextBlock Text="Estimates only. One speech model serves both modes. Summary acceleration is separate." Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+        </StackPanel>
+       </Expander>
       </StackPanel>
      </Border>
      <Border Style="{StaticResource SettingRow}">
@@ -691,15 +730,29 @@
        <TextBlock Text="Switching removes previously downloaded Whisper models after setup succeeds." Style="{StaticResource Secondary}"/>
       </StackPanel>
      </Border>
-     <TextBlock Text="Cleanup and summaries" Style="{StaticResource Section}"/>
      <Border Style="{StaticResource SettingRow}">
       <StackPanel>
-       <DockPanel>
-        <ComboBox DockPanel.Dock="Right" x:Name="Cleanup" Width="120" AutomationProperties.Name="Cleanup level" SelectionChanged="Cleanup_Changed"/>
-        <TextBlock Text="Cleanup" FontWeight="SemiBold" VerticalAlignment="Center"/>
-       </DockPanel>
-       <TextBlock x:Name="CleanupHint" Text="Applies to dictations and meetings." TextWrapping="Wrap" Style="{StaticResource Secondary}" Margin="0,6,0,12"/>
+       <TextBlock Text="Cleanup level" FontWeight="SemiBold" Margin="0,0,0,8"/>
+       <Border HorizontalAlignment="Left" MaxWidth="388" CornerRadius="8" Background="{DynamicResource ControlFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+        <UniformGrid x:Name="Cleanup" Rows="1" AutomationProperties.Name="Cleanup level">
+         <RadioButton Style="{StaticResource Level}" Content="None" Checked="Cleanup_Changed"/>
+         <RadioButton Style="{StaticResource Level}" Content="Light" Checked="Cleanup_Changed"/>
+         <RadioButton Style="{StaticResource Level}" Content="Medium" Checked="Cleanup_Changed"/>
+         <RadioButton Style="{StaticResource Level}" Content="High" Checked="Cleanup_Changed"/>
+        </UniformGrid>
+       </Border>
+       <TextBlock x:Name="CleanupHint" Text="Applies to dictations and meetings." TextWrapping="Wrap" Style="{StaticResource Secondary}" Margin="0,8,0,0"/>
       </StackPanel>
+     </Border>
+     <TextBlock Text="Meetings" Style="{StaticResource Section}"/>
+     <Border Style="{StaticResource SettingRow}">
+      <DockPanel>
+       <ComboBox x:Name="AutoCutoff" DockPanel.Dock="Right" MinWidth="150" Margin="12,0,0,0" VerticalAlignment="Center" SelectionChanged="Cutoff_Changed" AutomationProperties.Name="Auto-cutoff"/>
+       <StackPanel>
+        <TextBlock Text="Auto-cutoff" FontWeight="SemiBold"/>
+        <TextBlock x:Name="CutoffHint" Text="Stop recording and save notes after this time. Applies to new meetings." Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+       </StackPanel>
+      </DockPanel>
      </Border>
      <Border x:Name="SummaryCard" Style="{StaticResource SettingRow}">
       <StackPanel>
@@ -770,6 +823,15 @@
        <Button DockPanel.Dock="Right" x:Name="ReplayTour" Click="Replay_Click" Content="Take the tour" VerticalAlignment="Center"/>
        <StackPanel VerticalAlignment="Center"><TextBlock Text="Getting started" FontWeight="SemiBold"/>
         <TextBlock Style="{StaticResource Secondary}" Text="Review dictation, meetings and local models."/>
+       </StackPanel>
+      </DockPanel>
+     </Border>
+     <Border Style="{StaticResource SettingRow}">
+      <DockPanel>
+       <Button x:Name="CheckUpdates" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="14,0,0,0" Content="Check for Updates" Click="CheckUpdates_Click"/>
+       <StackPanel VerticalAlignment="Center">
+        <TextBlock Text="App updates" FontWeight="SemiBold"/>
+        <TextBlock x:Name="UpdateStatus" Text="Checks GitHub for stable releases only when you ask." Style="{StaticResource Secondary}" Margin="0,4,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
        </StackPanel>
       </DockPanel>
      </Border>
