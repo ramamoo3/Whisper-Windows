@@ -51,6 +51,12 @@ public sealed partial class VoiceRibbon
             dc.DrawImage(_field.Bitmap,target);
             dc.Pop();
         }
+        else if(_phase==RibbonPhase.Complete)
+        {
+            dc.PushOpacity(Math.Clamp(1-_completion,0,1));
+            dc.DrawImage(_field.Bitmap,target);
+            dc.Pop();
+        }
         else dc.DrawImage(_field.Bitmap,target);
     }
 
@@ -98,12 +104,13 @@ public sealed partial class VoiceRibbon
 
         public void Render(FeedbackTheme theme,RibbonPhase phase,float t,float e)
         {
-            // A rigid eclipse only needs a rotation. Reuse its texture for long transcriptions.
-            if(phase==RibbonPhase.Processing && cachedRing==theme) return;
-            cachedRing=phase==RibbonPhase.Processing ? theme : FeedbackTheme.Default;
+            // A rigid eclipse only needs a rotation. Reuse its texture for long transcriptions and completion fade.
+            bool ringPhase=phase is RibbonPhase.Processing or RibbonPhase.Complete;
+            if(ringPhase && cachedRing==theme) return;
+            cachedRing=ringPhase ? theme : FeedbackTheme.Default;
             Array.Clear(fine);
             Array.Clear(halo);
-            if(phase==RibbonPhase.Processing) Eclipse(theme);
+            if(ringPhase) Eclipse(theme);
             else switch(theme)
             {
                 case FeedbackTheme.Aurora: Wave(t,e);break;
@@ -111,18 +118,37 @@ public sealed partial class VoiceRibbon
                 case FeedbackTheme.Cyberpunk: Scan(t,e);break;
                 default: Cloud(t,e,theme==FeedbackTheme.SnowGlobe);break;
             }
-            for(int y=0,p=0;y<Size;y++)
+            static bool Dark(V v)=>v.X<0.001f && v.Y<0.001f && v.Z<0.001f;
+            ReadOnlySpan<float> sixth=[0f,1f/6f,2f/6f,3f/6f,4f/6f,5f/6f];
+            var maxColor=new V(255);
+            for(int y=0,p=0,gy=1,ry=0;y<Size;y++)
             {
-                int row=(1+y/6)*stride+1;
-                float v=y%6/6f;
-                for(int x=0;x<width;x++,p++)
+                int q=gy*stride+1;
+                float v=sixth[ry];
+                if(++ry==6) { ry=0; gy++; }
+                var col0=V.Lerp(halo[q],halo[q+stride],v);
+                var col1=V.Lerp(halo[q+1],halo[q+stride+1],v);
+                bool darkHalo=Dark(col0) && Dark(col1);
+                for(int x=0,rx=0;x<width;x++,p++)
                 {
-                    int q=row+x/6;
-                    float u=x%6/6f;
-                    var light=fine[p]+V.Lerp(V.Lerp(halo[q],halo[q+1],u),V.Lerp(halo[q+stride],halo[q+stride+1],u),v);
-                    var c=V.Min(light*255,new V(255));
-                    int alpha=(int)Min(255,Max(c.X,Max(c.Y,c.Z))*1.5f);
-                    pixels[p]=(alpha<<24)|((int)c.X<<16)|((int)c.Y<<8)|(int)c.Z;
+                    var f=fine[p];
+                    if(darkHalo && Dark(f))
+                        pixels[p]=0;
+                    else
+                    {
+                        var light=darkHalo ? f : f+V.Lerp(col0,col1,sixth[rx]);
+                        var c=V.Min(light*255,maxColor);
+                        int alpha=(int)Min(255,Max(c.X,Max(c.Y,c.Z))*1.5f);
+                        pixels[p]=(alpha<<24)|((int)c.X<<16)|((int)c.Y<<8)|(int)c.Z;
+                    }
+                    if(++rx==6 && x+1<width)
+                    {
+                        rx=0;
+                        q++;
+                        col0=col1;
+                        col1=V.Lerp(halo[q+1],halo[q+stride+1],v);
+                        darkHalo=Dark(col0) && Dark(col1);
+                    }
                 }
             }
             Bitmap.WritePixels(new Int32Rect(0,0,width,Size),pixels,width*4,0);

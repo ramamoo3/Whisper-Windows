@@ -11,29 +11,32 @@
     <RootNamespace>WhisperWindows</RootNamespace>
     <AssemblyTitle>Whisper Windows</AssemblyTitle>
     <Product>Whisper Windows</Product>
-    <Version>0.63.0</Version>
+    <Version>0.63.1</Version>
     <ApplicationIcon>Assets\whisper-windows-neon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
-    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="1.12.20" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.3" />
     <PackageReference Include="NAudio" Version="2.2.1" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Checks" />
     <Resource Include="Assets\whisper-windows-neon.png" />
     <Content Include="Assets\whisper-windows-neon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" TargetPath="Assets\whisper-windows-neon.ico" />
+    <Content Include="..\..\LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="LICENSE" />
+    <Content Include="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="licenses\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <PropertyGroup>
     <LlamaDir>$(MSBuildThisFileDirectory)..\..\.local-build</LlamaDir>
     <LlamaArchive>$(LlamaDir)\llama-b13146.zip</LlamaArchive>
+    <LlamaStageDir>$(LlamaDir)\llama-b13146-stage</LlamaStageDir>
+    <LlamaRuntimeDir>$(LlamaDir)\llama-b13146-runtime</LlamaRuntimeDir>
+    <LlamaStamp>$(LlamaDir)\llama-b13146-runtime.stamp</LlamaStamp>
   </PropertyGroup>
-  <ItemGroup>
-    <EmbeddedResource Include="$(LlamaArchive)" LogicalName="llama.zip"/>
-  </ItemGroup>
-  <Target Name="BundleLlama" BeforeTargets="PrepareForBuild">
+  <Target Name="BundleLlama" BeforeTargets="AssignTargetPaths;PrepareForBuild">
     <MakeDir Directories="$(LlamaDir)" />
     <DownloadFile Condition="!Exists('$(LlamaArchive)')" DestinationFolder="$(LlamaDir)" DestinationFileName="llama-b13146.zip"
                   SourceUrl="https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-win-vulkan-x64.zip"/>
@@ -41,5 +44,29 @@
       <Output TaskParameter="Hash" PropertyName="RuntimeHash"/>
     </GetFileHash>
     <Error Condition="'$(RuntimeHash)' != '58B409381586C749E74FCA92E13223056A1723180E15600C27FC421A69B32257'" Text="Unexpected llama.cpp archive hash. Remove the cached archive and rebuild."/>
+    <PropertyGroup>
+      <_ExtractLlama Condition="!Exists('$(LlamaStamp)') Or !Exists('$(LlamaRuntimeDir)\llama-server.exe')">true</_ExtractLlama>
+    </PropertyGroup>
+    <RemoveDir Directories="$(LlamaStageDir);$(LlamaRuntimeDir)" Condition="'$(_ExtractLlama)' == 'true'" />
+    <Unzip SourceFiles="$(LlamaArchive)" DestinationFolder="$(LlamaStageDir)" Condition="'$(_ExtractLlama)' == 'true'" />
+    <ItemGroup Condition="'$(_ExtractLlama)' == 'true'">
+      <_LlamaRuntimeFiles Include="$(LlamaStageDir)\llama-server.exe;$(LlamaStageDir)\*.dll;$(LlamaStageDir)\LICENSE*" Exclude="$(LlamaStageDir)\*-impl.dll" />
+      <_LlamaRuntimeFiles Include="$(LlamaStageDir)\llama-server-impl.dll" Condition="Exists('$(LlamaStageDir)\llama-server-impl.dll')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_LlamaRuntimeFiles)" DestinationFolder="$(LlamaRuntimeDir)" SkipUnchangedFiles="true" Condition="'$(_ExtractLlama)' == 'true'" />
+    <RemoveDir Directories="$(LlamaStageDir)" Condition="Exists('$(LlamaStageDir)')" />
+    <Error Condition="!Exists('$(LlamaRuntimeDir)\llama-server.exe')" Text="Missing llama-server.exe in llama.cpp runtime archive." />
+    <Touch Files="$(LlamaStamp)" AlwaysCreate="true" Condition="'$(_ExtractLlama)' == 'true'" />
+    <ItemGroup>
+      <_LlamaBundled Remove="@(_LlamaBundled)" />
+      <_LlamaBundled Include="$(LlamaRuntimeDir)\*" />
+      <Content Remove="$(LlamaRuntimeDir)\*" />
+      <Content Include="@(_LlamaBundled)">
+        <Link>llama\%(_LlamaBundled.Filename)%(_LlamaBundled.Extension)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        <Visible>false</Visible>
+      </Content>
+    </ItemGroup>
   </Target>
 </Project>

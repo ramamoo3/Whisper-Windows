@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -13,13 +14,15 @@ internal sealed record AppRelease(string Tag,Version Version,long Bytes,string H
 {
     private const string Repo="ramamoo3/Whisper-Windows";
     private const string Installer="Whisper-Windows-Setup.exe";
+    private static readonly string AppUserAgent="Whisper-Windows/" +
+        (Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.63");
     private static readonly HttpClient Client=new() { Timeout=TimeSpan.FromSeconds(25), MaxResponseContentBufferSize=2_000_000 };
     private string Url=>$"https://github.com/{Repo}/releases/download/{Tag}/{Installer}";
 
     internal static async Task<AppRelease> Latest(CancellationToken token)
     {
         using var request=new HttpRequestMessage(HttpMethod.Get,$"https://api.github.com/repos/{Repo}/releases/latest");
-        request.Headers.UserAgent.ParseAdd("Whisper-Windows/0.63");
+        request.Headers.UserAgent.ParseAdd(AppUserAgent);
         using var response=await Client.SendAsync(request,token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         return Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
@@ -83,6 +86,76 @@ internal sealed record AppRelease(string Tag,Version Version,long Bytes,string H
             throw new InvalidDataException();
     }
 
+    internal enum SignatureState { Trusted, Unsigned, Invalid }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WinTrustFileInfo
+    {
+        public uint StructSize;
+        public string FilePath;
+        public IntPtr FileHandle;
+        public IntPtr KnownSubject;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WinTrustData
+    {
+        public uint StructSize;
+        public IntPtr PolicyCallbackData;
+        public IntPtr SipClientData;
+        public uint UIChoice;
+        public uint RevocationChecks;
+        public uint UnionChoice;
+        public IntPtr FileInfoPtr;
+        public uint StateAction;
+        public IntPtr StateData;
+        public IntPtr UrlReference;
+        public uint ProvFlags;
+        public uint UIContext;
+        public IntPtr SignatureSettings;
+    }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern uint WinVerifyTrust(IntPtr hwnd, ref Guid actionId, ref WinTrustData data);
+
+    internal static SignatureState VerifyAuthenticode(string path)
+    {
+        var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+        var fileInfo = new WinTrustFileInfo { StructSize = (uint)Marshal.SizeOf<WinTrustFileInfo>(), FilePath = path };
+        var filePtr = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustFileInfo>());
+        bool populated = false;
+        try
+        {
+            Marshal.StructureToPtr(fileInfo, filePtr, false);
+            populated = true;
+            var data = new WinTrustData
+            {
+                StructSize = (uint)Marshal.SizeOf<WinTrustData>(),
+                UIChoice = 2,          // WTD_UI_NONE
+                RevocationChecks = 0,  // WTD_REVOKE_NONE
+                UnionChoice = 1,       // WTD_CHOICE_FILE
+                FileInfoPtr = filePtr,
+                StateAction = 1,       // WTD_STATEACTION_VERIFY
+                ProvFlags = 0x10       // WTD_REVOCATION_CHECK_NONE
+            };
+            uint status = WinVerifyTrust(IntPtr.Zero, ref action, ref data);
+            data.StateAction = 2; // WTD_STATEACTION_CLOSE
+            WinVerifyTrust(IntPtr.Zero, ref action, ref data);
+            return status switch
+            {
+                0 => SignatureState.Trusted,
+                0x800B0100 => SignatureState.Unsigned, // TRUST_E_NOSIGNATURE
+                _ => SignatureState.Invalid
+            };
+        }
+        finally
+        {
+            if (populated) Marshal.DestroyStructure<WinTrustFileInfo>(filePtr);
+            Marshal.FreeHGlobal(filePtr);
+        }
+    }
+
     internal static async Task RemoveOldInstallers(string folder)
     {
         try
@@ -94,7 +167,11 @@ internal sealed record AppRelease(string Tag,Version Version,long Bytes,string H
                 .Where(f=>Regex.IsMatch(Path.GetFileName(f),@"\AWhisperUpdate-[a-f0-9]{32}\.exe\z")).ToArray();
             if(files.Length==0) return;
             await Task.Delay(5000).ConfigureAwait(false);
-            foreach(var file in files) { LocalSummary.CheckPath(file); File.Delete(file); }
+            foreach(var file in files)
+            {
+                try { LocalSummary.CheckPath(file); File.Delete(file); }
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException) { }
+            }
         }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException) { }
     }
@@ -103,6 +180,7 @@ internal sealed record AppRelease(string Tag,Version Version,long Bytes,string H
 public partial class MainWindow
 {
     private CancellationTokenSource? _update;
+    private Task? _updateTask;
     private bool CanUpdate=>!_closing && !_deleting && !_savingLabel && _saving.Count==0 && _work==null &&
         _setupCancel==null && _state is State.Ready or State.SetupError;
 
@@ -110,6 +188,14 @@ public partial class MainWindow
     {
         if(_update!=null) { _update.Cancel(); return; }
         if(!CanUpdate) { UpdateStatus.Text="Finish recording, saving or processing before updating."; return; }
+        var task=CheckUpdatesAsync();
+        _updateTask=task;
+        try { await task; }
+        finally { if(_updateTask==task) _updateTask=null; }
+    }
+
+    private async Task CheckUpdatesAsync()
+    {
         using var pending=CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         _update=pending;
         CheckUpdates.Content="Cancel";
@@ -136,9 +222,12 @@ public partial class MainWindow
             await release.Download(path,progress,pending.Token);
             pending.Token.ThrowIfCancellationRequested();
             pending.CancelAfter(Timeout.InfiniteTimeSpan);
+            var sig=await Task.Run(()=>AppRelease.VerifyAuthenticode(path),pending.Token);
+            if(sig==AppRelease.SignatureState.Invalid) throw new InvalidDataException("Invalid installer signature.");
             if(!CanUpdate) { UpdateStatus.Text="Update postponed during recording or processing. Check again when finished."; return; }
-            var warning=_history.Any(d=>!d.Saved) ? "\n\nUnsaved session dictations will be lost. Choose No to save them first." : "";
-            if(!await ConfirmAsync("Update verified",$"Install {release.Tag} and restart now? Saved notes, settings and models will stay in place.{warning}",
+            var sigNote=sig==AppRelease.SignatureState.Trusted ? "" : "\n\nNote: This installer is unsigned and verified by GitHub release SHA-256 only.";
+            var warning=_history.Any(d=>!d.Saved) ? "\n\nUnsaved session dictations will be lost. Choose Cancel to save them first." : "";
+            if(!await ConfirmAsync("Update verified",$"Install {release.Tag} and restart now? Saved notes, settings and models will stay in place.{sigNote}{warning}",
                 "Install and restart") || !CanUpdate)
             { UpdateStatus.Text="Update postponed. Check again when ready."; return; }
             pending.Token.ThrowIfCancellationRequested();
@@ -150,9 +239,11 @@ public partial class MainWindow
                 throw new InvalidDataException();
             pending.Token.ThrowIfCancellationRequested();
             if(!CanUpdate) { UpdateStatus.Text="Finish your current task and check again."; return; }
-            using var setup=Process.Start(new ProcessStartInfo(path,"--update"){UseShellExecute=true,WorkingDirectory=folder})
-                ?? throw new IOException("Could not start setup.");
+            var psi=new ProcessStartInfo(path){UseShellExecute=false,WorkingDirectory=folder};
+            psi.ArgumentList.Add("--update");
+            using var setup=Process.Start(psi) ?? throw new IOException("Could not start setup.");
             path=null;
+            _updateTask=null;
             await QuitAsync();
         }
         catch(OperationCanceledException) { UpdateStatus.Text="Update cancelled or timed out."; }

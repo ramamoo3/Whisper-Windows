@@ -42,24 +42,25 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
         if(File.Exists(path)) throw new IOException($"An unverified file already exists at {path}. Move it before downloading.");
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".download";
         LocalSummary.CheckPath(temp);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(30));
-        token = timeout.Token;
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(token);
+        stall.CancelAfter(TimeSpan.FromMinutes(3));
         bool created=false;
         try
         {
             if(new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace<Size)
                 throw new IOException($"Free at least {Size/1e9:0.00} GB on the model drive. The old model stays until setup succeeds.");
             using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            using var input = await Downloads.GetStreamAsync(Url ?? "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + Name, token);
+            using var input = await Downloads.GetStreamAsync(Url ?? "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + Name, stall.Token);
             await using (var output = new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072,true))
             {
                 created=true;
                 var buffer = new byte[131072];
                 long percent = -1;
-                int count;
-                while ((count = await input.ReadAsync(buffer,token)) > 0)
+                while (true)
                 {
+                    stall.CancelAfter(TimeSpan.FromMinutes(3));
+                    int count = await input.ReadAsync(buffer, stall.Token);
+                    if (count == 0) break;
                     if (output.Position + count > Size) throw new InvalidDataException("Unexpected download size.");
                     hash.AppendData(buffer,0,count);
                     await output.WriteAsync(buffer.AsMemory(0,count), token);
@@ -76,7 +77,11 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
             File.Move(temp,path);
             return path;
         }
-        finally { if(created && File.Exists(temp)) File.Delete(temp); }
+        finally
+        {
+            if(created && File.Exists(temp))
+                try { File.Delete(temp); } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     internal static async Task PruneSpeech(string folder,ModelFile selected,CancellationToken token)
@@ -139,6 +144,7 @@ public partial class MainWindow
     private string _backendLabel = "Ready";
     private bool _settingDevice;
     private bool _initialLoad = true;
+    private bool _legacyMigrated;
     private CancellationTokenSource? _speechDownload;
 
     private void Device_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
@@ -162,11 +168,20 @@ public partial class MainWindow
         bool downloaded=false;
         try
         {
-            if(_initialLoad && _settings.ManagedId is string id && LocalSummary.IsLlama(_settings.Summary) && ActiveRoot!=PrivateRoot)
+            if(!_legacyMigrated && _settings.ManagedId is string id && LocalSummary.IsLlama(_settings.Summary) && ActiveRoot!=PrivateRoot)
             {
-                ModelDetail.Text="Moving llama.cpp into the model folder…";
-                await Relocate(Models,Models,[],()=>true,token,ActiveRoot,id,_settings.Summary);
-                PrivatePath.Text="Private summary downloads · "+ActiveRoot;
+                _legacyMigrated=true;
+                try
+                {
+                    ModelDetail.Text="Moving llama.cpp into the model folder…";
+                    await Relocate(Models,Models,[],()=>true,token,ActiveRoot,id,_settings.Summary);
+                    PrivatePath.Text="Private summary downloads · "+ActiveRoot;
+                }
+                catch(OperationCanceledException) when(_closing) { throw; }
+                catch(Exception ex)
+                {
+                    MoveStatus.Text="Legacy summary folder was kept in place: "+ex.Message;
+                }
             }
             bool existed=File.Exists(candidate);
             string path;
@@ -188,42 +203,58 @@ public partial class MainWindow
                 DevicePicker.SelectedItem = devices.FirstOrDefault(d => d.Id == preference) ?? SpeechDevice.Auto;
             }
             finally { _settingDevice = false; }
+            var existingModel = _model;
+            _model = null;
+            bool canFallback = (previous != selected || preference != original.Device) &&
+                File.Exists(Path.Combine(Models, previous.Name));
             var result = await Task.Run(() =>
             {
-                _model?.Dispose();
-                _model = null;
-                try { return SpeechDevice.Load(path,devices,preference,token); }
-                catch (Exception) when (!token.IsCancellationRequested && previous != selected &&
-                    File.Exists(Path.Combine(Models,previous.Name)))
+                existingModel?.Dispose();
+                try { return (Loaded: ((WhisperFactory Model, SpeechDevice Active, string Warning)?)SpeechDevice.Load(path,devices,preference,token), Fallback: (WhisperFactory?)null, Error: (Exception?)null); }
+                catch (Exception ex) when (!token.IsCancellationRequested && canFallback)
                 {
-                    _model = SpeechDevice.Load(Path.Combine(Models,previous.Name),devices,_settings.Device ?? SpeechDevice.Auto.Id,token).Model;
-                    throw;
+                    WhisperFactory? restored = null;
+                    try { restored = SpeechDevice.Load(Path.Combine(Models,previous.Name),devices,original.Device,token).Model; }
+                    catch (Exception) { }
+                    return (Loaded: ((WhisperFactory Model, SpeechDevice Active, string Warning)?)null, Fallback: restored, Error: ex);
                 }
             },token);
-            _model = result.Model;
-            bool retryGpuOnRestart=_settings.Device==SpeechDevice.Cpu.Id && preference==SpeechDevice.Auto.Id && result.Active.Index<0;
+            if (token.IsCancellationRequested || _closing)
+            {
+                result.Loaded?.Model.Dispose();
+                result.Fallback?.Dispose();
+                return;
+            }
+            if (result.Error != null || result.Loaded is not { } loaded)
+            {
+                _model = result.Fallback;
+                throw result.Error ?? new IOException("Could not load speech model.");
+            }
+            _model = loaded.Model;
+            bool retryGpuOnRestart=_settings.Device==SpeechDevice.Cpu.Id && preference==SpeechDevice.Auto.Id && loaded.Active.Index<0;
             _settings.Device = preference;
             _settings.Speech = selected.Name;
             if(!SaveSettings())
             {
                 (_settings.Device,_settings.Speech)=original;
-                _model.Dispose();
+                var failed = _model;
                 _model=null;
-                if(selected!=previous && File.Exists(Path.Combine(Models,previous.Name)))
+                await Task.Run(() => failed.Dispose());
+                if(canFallback && !token.IsCancellationRequested)
                     _model=await Task.Run(()=>SpeechDevice.Load(Path.Combine(Models,previous.Name),devices,original.Device,token).Model,token);
                 throw new IOException("Could not save the new speech model. Check folder permissions.");
             }
             downloaded=false;
             SpeechPicker.SelectedItem = selected;
-            _activeSpeech=result.Active;
+            _activeSpeech=loaded.Active;
             _speechCosts.Clear();
             ShowHardwareGuide();
-            _backendLabel = result.Active.Index >= 0 ? "GPU" : "CPU";
-            DeviceStatus.Text = result.Active.Index >= 0
-                ? $"{result.Warning}Active GPU · {result.Active.Name} ({result.Active.Backend})"
-                : result.Warning.Length > 0 ? result.Warning : "Active device · CPU";
+            _backendLabel = loaded.Active.Index >= 0 ? "GPU" : "CPU";
+            DeviceStatus.Text = loaded.Active.Index >= 0
+                ? $"{loaded.Warning}Active GPU · {loaded.Active.Name} ({loaded.Active.Backend})"
+                : loaded.Warning.Length > 0 ? loaded.Warning : "Active device · CPU";
             if (retryGpuOnRestart) DeviceStatus.Text="CPU session · Quit from the tray and reopen to scan for a GPU.";
-            ModelDetail.Text = $"{selected.Label} · {result.Active.Backend}";
+            ModelDetail.Text = $"{selected.Label} · {loaded.Active.Backend}";
             if (selected != previous || _initialLoad)
             {
                 // Stay in Preparing until pruning completes so a second switch cannot race deletion.
@@ -232,7 +263,7 @@ public partial class MainWindow
                 { ModelDetail.Text+=" · Previous model could not be removed. Check the model folder."; }
             }
             _initialLoad = false;
-            SetStatus(State.Ready,"Ready to dictate",result.Warning.Length > 0
+            SetStatus(State.Ready,"Ready to dictate",loaded.Warning.Length > 0
                 ? DeviceStatus.Text : "Hold your shortcut in a text field, then release to transcribe.");
         }
         catch (OperationCanceledException) when (_closing) { }

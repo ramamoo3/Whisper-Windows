@@ -4,7 +4,10 @@
 #include <objbase.h>
 #include <string>
 #include <atomic>
+#include <cwchar>
 #include <thread>
+
+enum class Mode { Normal, Update, Silent };
 
 constexpr auto caption = L"Preparing Whisper Windows Setup";
 constexpr auto activate = WM_APP + 1;
@@ -26,7 +29,7 @@ static HWND setupDialog() {
 }
 
 // Only stage the small .NET setup host. The app ZIP stays in this EXE.
-static int launch(bool update) {
+static int launch(Mode mode) {
     wchar_t temp[32768], self[32768], id[40];
     GUID guid;
     DWORD n = GetTempPathW(ARRAYSIZE(temp), temp);
@@ -41,7 +44,8 @@ static int launch(bool update) {
 
     std::wstring dir = std::wstring(temp) + L"WhisperSetup-" + id;
     auto exe = dir + L"\\WhisperWindowsSetup.exe";
-    auto args = L"\"" + exe + L"\" --package \"" + self + L"\"" + (update ? L" --update" : L"");
+    const wchar_t* flag = mode == Mode::Update ? L" --update" : mode == Mode::Silent ? L" --silent" : L"";
+    auto args = L"\"" + exe + L"\" --package \"" + self + L"\"" + flag;
     if (!CreateDirectoryW(dir.c_str(), nullptr)) return 1;
     int code = 1;
     HANDLE file = CreateFileW(exe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -56,7 +60,10 @@ static int launch(bool update) {
             CloseHandle(pi.hThread);
             WaitForSingleObject(pi.hProcess, INFINITE);
             DWORD exitCode = 1;
-            if (GetExitCodeProcess(pi.hProcess, &exitCode) && exitCode == 0) code = 0;
+            if (GetExitCodeProcess(pi.hProcess, &exitCode)) {
+                if (exitCode == 0) code = 0;
+                else if (exitCode == 2) code = 2;
+            }
             CloseHandle(pi.hProcess);
         }
         for (int i=0; i<10 && !DeleteFileW(exe.c_str()); ++i) Sleep(50);
@@ -81,23 +88,41 @@ static INT_PTR CALLBACK splash(HWND w, UINT msg, WPARAM, LPARAM) {
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
+    std::wstring trimmed = args ? args : L"";
+    while (!trimmed.empty() && (trimmed.front() == L' ' || trimmed.front() == L'\t')) trimmed.erase(trimmed.begin());
+    while (!trimmed.empty() && (trimmed.back() == L' ' || trimmed.back() == L'\t')) trimmed.pop_back();
+    Mode mode = Mode::Normal;
+    if (_wcsicmp(trimmed.c_str(), L"--update") == 0) mode = Mode::Update;
+    else if (_wcsicmp(trimmed.c_str(), L"--silent") == 0 ||
+             _wcsicmp(trimmed.c_str(), L"/s") == 0 ||
+             _wcsicmp(trimmed.c_str(), L"/silent") == 0) mode = Mode::Silent;
+
     HANDLE lock = CreateMutexW(nullptr, FALSE, L"Local\\WhisperWindows.Setup.Launcher");
     if (!lock) return 1;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (auto first = FindWindowW(L"#32770", caption)) PostMessageW(first, activate, 0, 0);
-        return 0;
+        if (mode != Mode::Silent) {
+            if (auto first = FindWindowW(L"#32770", caption)) PostMessageW(first, activate, 0, 0);
+        }
+        CloseHandle(lock);
+        return mode == Mode::Silent ? 1 : 0;
+    }
+    if (mode == Mode::Silent) {
+        int code = launch(Mode::Silent);
+        CloseHandle(lock);
+        return code == 0 ? 0 : 1;
     }
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_PROGRESS_CLASS};
     InitCommonControlsEx(&controls);
     HWND w = CreateDialogW(instance, MAKEINTRESOURCEW(10), nullptr, splash);
     if (!w) {
+        CloseHandle(lock);
         MessageBoxW(nullptr, L"Could not open setup. Please download the installer again.", caption, MB_ICONERROR);
         return 1;
     }
     ShowWindow(w, SW_SHOW);
     UpdateWindow(w);
-    std::thread worker([update = wcscmp(args, L"--update") == 0] {
-        result = launch(update);
+    std::thread worker([mode] {
+        result = launch(mode);
     });
     HANDLE thread = worker.native_handle();
     bool waiting = true;
@@ -115,8 +140,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
         }
     }
     worker.join();
-    if (result) MessageBoxW(nullptr, L"Setup could not start or closed unexpectedly. Check free space in your temporary folder and download setup again.", caption, MB_ICONERROR);
+    if (result == 1) MessageBoxW(nullptr, L"Setup could not start or closed unexpectedly. Check free space in your temporary folder and download setup again.", caption, MB_ICONERROR);
     DestroyWindow(w);
     CloseHandle(lock);
-    return result;
+    return result == 0 ? 0 : 1;
 }

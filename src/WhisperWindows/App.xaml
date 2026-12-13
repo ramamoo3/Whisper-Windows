@@ -52,6 +52,10 @@
        </Trigger>
        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="Opacity" Value=".85"/></Trigger>
        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource TextFillColorPrimaryBrush}"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Track" Property="Opacity" Value=".45"/>
+        <Setter TargetName="Label" Property="Opacity" Value=".45"/>
+       </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
     </Setter.Value>

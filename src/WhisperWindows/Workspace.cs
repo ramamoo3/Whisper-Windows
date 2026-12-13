@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -11,6 +12,8 @@ public partial class MainWindow
 {
     private string Folder => _settings.Folder ?? Path.Combine(_data,"Notes");
     private CancellationTokenSource? _search;
+    private CancellationTokenSource? _previewLoad;
+    private readonly List<Task> _saveTasks = [];
     private string PrivateReady => $"Active · {_settings.Summary}";
 
     private void NoteToolbar_SizeChanged(object sender,SizeChangedEventArgs e)
@@ -106,6 +109,7 @@ public partial class MainWindow
     {
         var dark = TryFindResource("TextFillColorPrimaryBrush") is Media.SolidColorBrush ink && ink.Color.R > 128;
         bool themed=ApplyPalette(!dark);
+        if (!_layoutOnly) _overlay.RefreshStyle();
         if (_windowSource?.CompositionTarget is not { } target) return;
         var glass = OverlayBackdrop.ApplyWindow(_windowSource.Handle,dark);
         if (SystemParameters.HighContrast)
@@ -114,10 +118,14 @@ public partial class MainWindow
         }
         else if(!themed)
         {
-            NavigationTint.Background = new Media.SolidColorBrush(dark
+            var nav = new Media.SolidColorBrush(dark
                 ? Media.Color.FromArgb(100, 26, 34, 48) : Media.Color.FromArgb(124, 249, 251, 255));
-            ContentSurface.Background = new Media.SolidColorBrush(dark
+            nav.Freeze();
+            var contentBg = new Media.SolidColorBrush(dark
                 ? Media.Color.FromRgb(23, 25, 31) : Media.Color.FromRgb(235, 238, 243));
+            contentBg.Freeze();
+            NavigationTint.Background = nav;
+            ContentSurface.Background = contentBg;
         }
         if (glass)
         {
@@ -146,11 +154,14 @@ public partial class MainWindow
         SelectActiveOption();
     }
 
+    private Notes.Choice? ActiveSummaryChoice => _settings.Excerpts ? null : _installed;
+
     private void SelectActiveOption()
     {
         var options=Suggestions.Items.Cast<SummaryOption>();
-        Suggestions.SelectedItem=options.First(x=>x.Choice==_installed && x.Excerpts==(_installed==null && _settings.Excerpts));
-        Advice.Text=_installed!=null ? PrivateReady : _settings.Excerpts ? "Active · Source excerpts" :
+        var active=ActiveSummaryChoice;
+        Suggestions.SelectedItem=options.First(x=>x.Choice==active && x.Excerpts==_settings.Excerpts);
+        Advice.Text=_settings.Excerpts ? "Active · Source excerpts" : _installed!=null ? PrivateReady :
             _settings.Summary!=null ? "Choose a new local model below." : "Active · Transcript only";
         ShowSuggestion();
     }
@@ -158,13 +169,13 @@ public partial class MainWindow
     private void Suggestion_Changed(object sender,SelectionChangedEventArgs e) => ShowSuggestion();
 
     private bool DifferentSummary => Suggestions.SelectedItem is SummaryOption choice &&
-        (choice.Choice!=_installed || choice.Excerpts!=_settings.Excerpts);
+        (choice.Choice!=ActiveSummaryChoice || choice.Excerpts!=_settings.Excerpts);
 
     private void ShowSuggestion()
     {
         if (_setupCancel!=null || Suggestions.SelectedItem is not SummaryOption option) return;
         var model=option.Choice;
-        GetSummary.Content=!DifferentSummary ? "In use" : model!=null ? "Download & use" : "Apply";
+        GetSummary.Content=!DifferentSummary ? "In use" : model!=null && model!=_installed ? "Download & use" : "Apply";
         GetSummary.IsEnabled=DifferentSummary && _state is State.Ready or State.SetupError;
         var free=Notes.FreeGB();
         SuggestionDetail.Text=model==null ? (option.Excerpts ? "Save timestamped quotes without AI." : "Save only the transcript.") :
@@ -180,7 +191,10 @@ public partial class MainWindow
     {
         var picker = new Microsoft.Win32.OpenFolderDialog {Title="Save new meeting notes and dictations here",InitialDirectory=Folder};
         if (picker.ShowDialog(this) != true) return;
+        try { LocalSummary.CheckPath(picker.FolderName, allowCloud: true); }
+        catch (IOException ex) { StorageError.Text = ex.Message; return; }
         _search?.Cancel();
+        _reader?.Close();
         var old=_settings.Folder;
         _settings.Folder=picker.FolderName;
         if(!SaveSettings()) { _settings.Folder=old; StorageError.Text="Could not save the new folder."; return; }
@@ -209,9 +223,12 @@ public partial class MainWindow
         {
             await Task.Run(() =>
             {
-                if (!Path.IsPathFullyQualified(path)) throw new IOException("Choose a valid folder first.");
-                Directory.CreateDirectory(path);
-                using var folder = Process.Start(new ProcessStartInfo(path) {UseShellExecute=true});
+                LocalSummary.CheckPath(path, allowCloud: true);
+                var full = Path.GetFullPath(path);
+                Directory.CreateDirectory(full);
+                var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+                psi.ArgumentList.Add(full);
+                using var folder = Process.Start(psi);
             });
         }
         catch (Exception ex) { status.Text = ex.Message; }
@@ -229,11 +246,16 @@ public partial class MainWindow
         var item = sender == SaveSession ? (Files.SelectedItem as Entry)?.Session : button.DataContext as Dictation;
         if (item == null || item.Saved || !_saving.Add(item.Id)) return;
         button.IsEnabled = false;
+        bool savedOk = false;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _saveTasks.Add(done.Task);
         try
         {
             await SaveDictation(item,_shutdown.Token);
+            savedOk = true;
             int index = _history.IndexOf(item);
             if (index >= 0) _history[index] = item with { Saved = true };
+            if (sender == SaveSession) SaveSession.Visibility = Visibility.Collapsed;
             if (!_closing) UpdateHistory();
         }
         catch (OperationCanceledException) when (_closing) { }
@@ -246,7 +268,9 @@ public partial class MainWindow
         finally
         {
             _saving.Remove(item.Id);
-            if (sender == SaveSession || _history.Contains(item)) button.IsEnabled = true;
+            done.TrySetResult();
+            _saveTasks.Remove(done.Task);
+            if (!savedOk && (sender == SaveSession || _history.Contains(item))) button.IsEnabled = true;
         }
     }
 
@@ -254,9 +278,14 @@ public partial class MainWindow
     private async void CopyHistory_Click(object sender,RoutedEventArgs e)
     {
         if(_copyText is not string text || _closing) return;
-        var copied=await TryCopyAsync(text,CancellationToken.None);
-        if(ReferenceEquals(_copyText,text))
-            LibraryStatus.Text=copied ? "Dictation copied." : "Could not confirm the copy. Try again.";
+        try
+        {
+            var copied=await TryCopyAsync(text,_shutdown.Token);
+            if(!_closing && ReferenceEquals(_copyText,text))
+                LibraryStatus.Text=copied ? "Dictation copied." : "Could not confirm the copy. Try again.";
+        }
+        catch(OperationCanceledException) when(_closing) { }
+        catch(Exception ex) { if(!_closing) LibraryStatus.Text=ex.Message; }
     }
 
     private void Library_Click(object sender,RoutedEventArgs e)
@@ -290,8 +319,16 @@ public partial class MainWindow
         if (IsLoaded && LibraryPage.IsVisible) Search();
     }
 
+    private sealed record CachedNote(long ModifiedTicks,long Length,string Content);
+    private static readonly ConcurrentDictionary<string,CachedNote> SearchCache = new(StringComparer.OrdinalIgnoreCase);
+
     internal static List<Entry> LibraryEntries(string folder,Dictation[] session,string query,int filter,CancellationToken token)
     {
+        if (!string.IsNullOrWhiteSpace(folder))
+        {
+            try { folder = Path.GetFullPath(folder); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { folder = ""; }
+        }
         var result = new List<Entry>();
         if (filter != 1)
             foreach (var item in session.Where(d=>!d.Saved))
@@ -302,11 +339,13 @@ public partial class MainWindow
                     result.Add(new Entry(Path.Combine(folder,item.FileName),title,false,item));
             }
         var pendingPaths = result.Select(e=>e.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (Directory.Exists(folder))
         {
             foreach (var path in Directory.EnumerateFiles(folder,"Whisper *.md"))
             {
                 token.ThrowIfCancellationRequested();
+                seenPaths.Add(path);
                 var name = Path.GetFileNameWithoutExtension(path);
                 var split = name.LastIndexOf(' ');
                 if (split <= 8 || !Guid.TryParseExact(name[(split+1)..],"N",out _)) continue;
@@ -314,14 +353,38 @@ public partial class MainWindow
                 bool meeting = title.StartsWith("Meeting ",StringComparison.Ordinal);
                 if (filter == 1 && !meeting || filter == 2 && !title.StartsWith("Dictation ",StringComparison.Ordinal)) continue;
                 if (pendingPaths.Contains(path)) continue;
-                if (!title.Contains(query,StringComparison.OrdinalIgnoreCase) &&
-                    !File.ReadLines(path).Any(line =>
+                if (!title.Contains(query,StringComparison.OrdinalIgnoreCase))
+                {
+                    bool matched;
+                    try
                     {
-                        token.ThrowIfCancellationRequested();
-                        return line.Contains(query,StringComparison.OrdinalIgnoreCase);
-                    })) continue;
+                        var info = new FileInfo(path);
+                        long modifiedTicks = info.LastWriteTimeUtc.Ticks;
+                        long fileLength = info.Length;
+                        if (!SearchCache.TryGetValue(path, out var cached) ||
+                            cached.ModifiedTicks != modifiedTicks || cached.Length != fileLength)
+                        {
+                            cached = new CachedNote(modifiedTicks, fileLength, File.ReadAllText(path));
+                            SearchCache[path] = cached;
+                        }
+                        matched = cached.Content.Contains(query,StringComparison.OrdinalIgnoreCase);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        SearchCache.TryRemove(path, out _);
+                        continue;
+                    }
+                    if (!matched) continue;
+                }
                 result.Add(new Entry(path,title,meeting));
             }
+        }
+        if (!SearchCache.IsEmpty && !string.IsNullOrWhiteSpace(folder))
+        {
+            var folderPrefix = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            foreach (var key in SearchCache.Keys)
+                if (key.StartsWith(folderPrefix,StringComparison.OrdinalIgnoreCase) && !seenPaths.Contains(key))
+                    SearchCache.TryRemove(key, out _);
         }
         return result.OrderByDescending(x=>x.Title[(x.Title.IndexOf(' ')+1)..],StringComparer.Ordinal).ToList();
     }
@@ -383,15 +446,24 @@ public partial class MainWindow
             Teach.Visibility=CopyHistory.Visibility=Visibility.Visible;
             return;
         }
+        _previewLoad?.Cancel();
+        using var loadCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        _previewLoad = loadCts;
         try
         {
-            var text = await File.ReadAllTextAsync(item.Path,_shutdown.Token);
+            var text = await File.ReadAllTextAsync(item.Path, loadCts.Token);
             if (Files.SelectedItems.Count==1 && ReferenceEquals(Files.SelectedItem,item))
             {
                 ShowNote(text,item.Meeting);
                 if(!item.Meeting) { _copyText=text; Teach.Visibility=CopyHistory.Visibility=Visibility.Visible; }
             }
         }
-        catch (Exception ex) { LibraryStatus.Text = ex.Message; }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!_closing && Files.SelectedItems.Count==1 && ReferenceEquals(Files.SelectedItem,item))
+                LibraryStatus.Text = ex.Message;
+        }
+        finally { if (_previewLoad == loadCts) _previewLoad = null; }
     }
 }

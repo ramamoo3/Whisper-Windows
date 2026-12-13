@@ -305,7 +305,15 @@ Check(!MainWindow.AtCutoff(0,TimeSpan.FromDays(3)) && !MainWindow.AtCutoff(30,Ti
     && MainWindow.AtCutoff(30,TimeSpan.FromMinutes(30)) && MainWindow.AtCutoff(60,TimeSpan.FromMinutes(61)),"auto-cutoff disabled, exact and delayed ticks");
 Check(Notes.Repeats("Incremental upgrades offer better value than buying a high-end system.",
     "Incremental upgrades provide better value than buying a top-tier system immediately.") &&
-    !Notes.Repeats("Ship the final order on May 5","Ship the final order on May 6"),"duplicate claims and distinct dates");
+    !Notes.Repeats("Ship the final order on May 5","Ship the final order on May 6") &&
+    !Notes.Repeats("The team supports local offline mode.","The team doesn't support local offline mode."),"duplicate claims, distinct dates, and n't contradictions");
+Check(Notes.Supported("The team won't ship on Friday.","We won't ship on Friday because testing continues."),"retain accurate negative claims");
+foreach(var badPath in new[]{"//server/share","/\\server/share","\\\\server\\share"})
+{
+    bool blockedPath=false;
+    try { LocalSummary.CheckPath(badPath); } catch(IOException) { blockedPath=true; }
+    Check(blockedPath,"reject UNC path variant "+badPath);
+}
 var boundedAd=Notes.FilterAds([new("","","The previous item."),new("","","Click the link to our sponsor."),new("","","Buy the sample."),new("","","Go to sample.com"),new("","","We are back.")]);
 Check(boundedAd.Count==2 && boundedAd[^1].Speech=="We are back.","bounded sponsor removal");
 Check(Notes.EvidenceFor("Premium subscription is recommended for safety and to support creators, while adblock piracy remains a contentious choice.",
@@ -324,6 +332,10 @@ Check(SpokenText.Apply("first, apples, second, milk",true,false,false)=="1. appl
 Check(SpokenText.Apply("first person, third time",true,false,false)=="first person, third time","avoid non-sequential lists");
 Check(SpokenText.Apply("hello comma friend full stop new paragraph ready question mark",false,true,false)=="Hello, friend.\r\n\r\nReady?","spoken punctuation");
 Check(SpokenText.Apply("sam at example dot com at 3 p.m.",false,true,false)=="sam@example.com at 3 PM.","email and time");
+Check(SpokenText.Apply("Look at example dot com at 3 p.m. today",false,true,false)=="Look at example.com at 3 PM today","avoid prose email rewrite and stray mid-sentence period");
+Check(SpokenText.Apply("Are you ready question mark?",false,true,false)=="Are you ready?","avoid duplicate terminal question mark");
+Check(SpokenText.Apply("100,000, actually 200,000",false,false,true)=="200,000","comma-grouped number correction");
+Check(SpokenText.Apply("hello new line blue delete last word green",false,true,true)=="Hello\r\nGreen","delete last word preserves newline");
 Check(SpokenText.Apply("Send it. Wrong phrase. Strike that, bring 2, actually 3 copies",false,false,true)=="Send it. bring 3 copies","spoken edits");
 Check(SpokenText.Apply("try blue delete last word green",false,false,true)=="try green","word undo");
 Check(MicSignal.Silent(2000,0,false) && !MicSignal.Silent(3000,1800,false) &&
@@ -428,6 +440,21 @@ try
         File.Delete(other);
         if(!LocalSummary.Remove(sandbox,id,tag)||Directory.Exists(store)) throw new Exception("leftover private store");
     }
+    // Verify SHA-256 binary integrity in whisper-owned.json catches same-length/same-mtime tampering
+    var binId=Guid.NewGuid().ToString("N");
+    var binStore=Path.Combine(sandbox,binId);
+    Directory.CreateDirectory(binStore);
+    var dllPath=Path.Combine(binStore,"test.dll");
+    File.WriteAllText(dllPath,"AAAA");
+    var mtime=File.GetLastWriteTimeUtc(dllPath);
+    LocalSummary.Record(sandbox,binId,tag);
+    Check(LocalSummary.Owned(sandbox,binId,tag,true),"recorded binary hash verifies cleanly");
+    File.WriteAllText(dllPath,"BBBB");
+    File.SetLastWriteTimeUtc(dllPath,mtime);
+    Check(!LocalSummary.Owned(sandbox,binId,tag,true),"same-size same-mtime binary tampering rejected");
+    File.WriteAllText(dllPath,"AAAA");
+    File.SetLastWriteTimeUtc(dllPath,mtime);
+    Check(LocalSummary.Remove(sandbox,binId,tag),"restored binary cleans up");
     Check(File.Exists(Path.Combine(personal,"model")),"100 private cleanup cycles preserve neighboring library and changed stores");
 }
 finally {Directory.Delete(sandbox,true);}
@@ -435,6 +462,18 @@ finally {Directory.Delete(sandbox,true);}
 List<SpeakerAnalysis.Turn> ranges=[new(0,2,"Speaker 1"),new(1.6,3,"Speaker 2"),new(3,5,"Speaker 1")];
 Check(SpeakerAnalysis.Match(ranges,0,1)=="Speaker 1" && SpeakerAnalysis.Match(ranges,1.6,1.9)=="overlap","speaker and simultaneous voices");
 Check(SpeakerAnalysis.Match(ranges,2.6,3.2)=="unknown" && SpeakerAnalysis.Match(ranges,7,8)=="unknown","ambiguous and unsupported times stay unknown");
+List<SpeakerAnalysis.Turn> pauseRanges=[new(0,1,"Speaker 1"),new(0.1,1.1,"Speaker 2"),new(2.05,2.5,"Speaker 3")];
+Check(SpeakerAnalysis.InPause(pauseRanges,2.0,0,3)=="Speaker 3","InPause picks closer turn instead of aborting on earlier distant pair");
+// Verify 6-channel surround downmix preserves Center channel (channel 2)
+var surroundFmt=WaveFormat.CreateIeeeFloatWaveFormat(16000,6);
+var surroundBytes=new byte[6*4*160];
+for(int f=0;f<160;f++) BitConverter.TryWriteBytes(surroundBytes.AsSpan((f*6+2)*4,4),0.6f);
+using(var rawSurround=new RawSourceWaveStream(surroundBytes,0,surroundBytes.Length,surroundFmt))
+{
+    var monoOut=new float[160];
+    int got=Meeting.Mono(rawSurround.ToSampleProvider(),surroundFmt).Read(monoOut,0,monoOut.Length);
+    Check(got==160 && monoOut.Average()>0.09f,"downmix preserves surround center channel");
+}
 var reviewNote="# Meeting\r\n## Transcript\r\n[00:00:00] PC · Speaker 1: Hello.\r\n[00:00:02] Mic · Speaker 1: Hi.\r\n[00:00:03] PC · Speaker 1: Me again.\r\n";
 var firstTurn=Notes.Review(reviewNote).First();
 var updatedNote=Notes.Relabel(reviewNote,firstTurn,"Lee",true);
@@ -509,6 +548,8 @@ var echoCase="""
 """;
 var compact=Notes.ReadableTranscript(echoCase);
 Check(!compact.Contains("[00:00:00] Mic") && compact.Contains("What about the warranty?") && compact.Contains("not approve") && compact.Contains("[00:01:10] Mic"),"new notes drop split playback echo and keep novel, negated and later mic comments");
+var headphoneReply="[00:00:00] PC · Speaker 1: Yes, that sounds good.\n[00:00:02] Mic · Speaker 1: Yes, that sounds good.\n";
+Check(Notes.WithoutEcho(headphoneReply).Any(t=>t.Source=="Mic"),"preserve short headphone agreement without acoustic dominance");
 Check(Notes.Resolve(Notes.Template.Automatic,"Many viewers had concerns about our test.")==Notes.Template.Podcast,"detect presentation context");
 Check(Notes.FollowUps(Notes.Passages("I'll look up this."),Notes.Template.Meeting)=="","vague recognition fragment isn't a commitment");
 Check(Notes.Passages("[00:00:01] PC · Speaker 1: A full\n[00:00:03] PC · Speaker 1: sentence.\n[00:00:05] PC · Speaker 2: Yes.")[0].Speech=="A full sentence.",
@@ -598,8 +639,11 @@ try
     catch (IOException) { }
     Check(await File.ReadAllTextAsync(savedPath) == recent.Transcript &&
         !Directory.EnumerateFiles(folder,recent.FileName+".*.tmp").Any(),"duplicate save cannot overwrite a note or leave temporary files");
+    await File.WriteAllTextAsync(file,"# Mixed\n## Transcript\r\n[00:00:01] Mic: We decided to use the smaller model on laptops for faster startup.\r\n");
+    await Notes.Summarize(file,"",default,Notes.Template.Meeting,true);
+    Check((await File.ReadAllTextAsync(file)).Contains("## Source excerpts"),"mixed line endings summarize without crashing");
 }
-finally { File.Delete(savedPath); }
+finally { if(File.Exists(savedPath)) File.Delete(savedPath); }
 using (var onlyPC = new Meeting(folder,(IWaveIn?)null,()=>new Fake(new WaveFormat(16000,16,1),new byte[3200])))
 {
     await onlyPC.Stop();
@@ -621,13 +665,89 @@ var broken = new Meeting(folder, new Fake(new WaveFormat(16000,16,1),new byte[16
     () => new Fake(new WaveFormat(16000,16,1),new byte[1600]));
 await broken.Stop();
 Check(Directory.EnumerateFiles(folder,"*.pcm").Count() == 2,"both tracks present until processing ends");
+broken.Dispose();
+Check(broken.CloseError is IOException { InnerException: InvalidOperationException },"device disposal error recorded without throwing");
+Check(!Directory.EnumerateFiles(folder,"*.pcm").Any(),"both tracks deleted after device disposal error");
+var silenceAudio = new float[16000 * 3];
+for (int i = 16000; i < 16000 * 2; i++) silenceAudio[i] = 0.25f;
+var (trimmedAudio, trimOffset) = Meeting.TrimSilence(silenceAudio, silenceAudio.Length);
+Check(trimOffset == 16000 - 3200 && trimmedAudio.Length == 16000 + 6400, "trim silence keeps safety padding and leading offset");
+Check(Meeting.TrimSilence(new float[8000], 8000).Samples.Length == 0, "all silence trims to empty array");
+var splitAudio = new float[16000 * 30];
+Array.Fill(splitAudio, 0.25f);
+Array.Clear(splitAudio, 16000 * 24, 16000 * 2);
+int quietSplit = Meeting.FindQuietSplit(splitAudio, splitAudio.Length);
+Check(quietSplit >= 16000 * 24 && quietSplit <= 16000 * 26, "quiet split selects silent window before chunk cap");
+var cacheNote = new MainWindow.Dictation(new DateTime(2026,12,12,9,0,0),"Initial alpha keyword note",Guid.NewGuid());
+var cachePath = Path.Combine(folder,cacheNote.FileName);
 try
 {
-    broken.Dispose();
-    throw new Exception("Expected simulated device failure");
+    await cacheNote.WriteAsync(folder,default);
+    Check(MainWindow.LibraryEntries(folder,[],"alpha",0,default).Any(e=>e.Path==cachePath),"search cache indexes initial note");
+    await File.WriteAllTextAsync(cachePath,"Updated beta longer keyword note");
+    Check(!MainWindow.LibraryEntries(folder,[],"alpha",0,default).Any(e=>e.Path==cachePath)
+        && MainWindow.LibraryEntries(folder,[],"beta",0,default).Any(e=>e.Path==cachePath),"search cache invalidates modified note");
+    File.Delete(cachePath);
+    Check(!MainWindow.LibraryEntries(folder,[],"beta",0,default).Any(e=>e.Path==cachePath),"search cache evicts deleted note");
 }
-catch (IOException ex) when (ex.InnerException is InvalidOperationException) { }
-Check(!Directory.EnumerateFiles(folder,"*.pcm").Any(),"both tracks deleted after device disposal error");
+finally { if(File.Exists(cachePath)) File.Delete(cachePath); }
+const string stubTranscript = "# Meeting\n## Transcript\n" +
+    "[00:00:01] Mic: The engineering team measured major storage savings after trimming redundant runtime packages.\n" +
+    "[00:00:15] PC: Flash attention lowered inference latency across local graphics cards during long summaries.\n" +
+    "[00:00:30] Mic: Incremental search caching eliminated repeated disk reads across notes directories.\n";
+const string sentence1Reply = "Storage savings improved once engineering trimmed redundant runtime packages. || measured major storage savings after trimming redundant";
+const string point1Reply = "Flash attention cuts summary latency across graphics cards. || lowered inference latency across local graphics cards";
+const string point2Reply = "Incremental search caching avoids repeated disk reads. || search caching eliminated repeated disk reads";
+var singlePass = new StubSummaryHandler((_,_) => new()
+{
+    ["sentence1"] = sentence1Reply,
+    ["point1"] = point1Reply,
+    ["point2"] = point2Reply,
+    ["point3"] = ""
+});
+using(var client = new HttpClient(singlePass){BaseAddress=new Uri("http://localhost/")})
+{
+    Notes.PrivateClient.Value = client;
+    try
+    {
+        await File.WriteAllTextAsync(file,stubTranscript);
+        await Notes.Summarize(file,LocalSummary.Downloads[0].Name,default,Notes.Template.Meeting);
+        var summarized = await File.ReadAllTextAsync(file);
+        Check(singlePass.Calls==1 && summarized.Contains("Storage savings improved") && summarized.Contains("Flash attention cuts"),
+            "single-pass grounded synthesis avoids second LLM pass when verified");
+    }
+    finally { Notes.PrivateClient.Value=null; }
+}
+var selectiveRepair = new StubSummaryHandler((call,keys) => call==1
+    ? new()
+    {
+        ["sentence1"] = "Unsupported invented claim without grounding.",
+        ["point1"] = point1Reply,
+        ["point2"] = point2Reply,
+        ["point3"] = ""
+    }
+    : keys.ToDictionary(k=>k,k=>k=="sentence1" ? sentence1Reply : ""));
+using(var client = new HttpClient(selectiveRepair){BaseAddress=new Uri("http://localhost/")})
+{
+    Notes.PrivateClient.Value = client;
+    try
+    {
+        await File.WriteAllTextAsync(file,stubTranscript);
+        await Notes.Summarize(file,LocalSummary.Downloads[0].Name,default,Notes.Template.Meeting);
+        var repaired = await File.ReadAllTextAsync(file);
+        Check(selectiveRepair.Calls==2 && selectiveRepair.Schemas[1].Contains("sentence1")
+            && !selectiveRepair.Schemas[1].Contains("point1") && !selectiveRepair.Schemas[1].Contains("point2")
+            && repaired.Contains("Storage savings improved") && repaired.Contains("Flash attention cuts")
+            && !repaired.Contains("## Source excerpts"),
+            "selective repair retries only unverified summary keys");
+    }
+    finally { Notes.PrivateClient.Value=null; }
+}
+if(args.Length==0)
+{
+    try { if(File.Exists(file)) File.Delete(file); if(Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); }
+    catch(IOException) { }
+}
 if (args is ["--import",var inputPath])
 {
     var full=Path.GetFullPath(inputPath);
@@ -711,7 +831,6 @@ Check(cleaned.Contains("Friday") && cleaned.Contains("[00:03:16] Mic"),"retain d
 await Notes.Summarize(file,"",default,Notes.Template.Meeting,true);
 var excerpts=await File.ReadAllTextAsync(file);
 Check(excerpts.Contains("## Source excerpts") && excerpts.EndsWith(cleaned[cleaned.IndexOf(Notes.Divider)..]),"offline draft keeps timed transcript");
-result=cleaned;
 
 sealed class Fake(WaveFormat format,byte[] data,bool failOnDispose=false) : IWaveIn
 {
@@ -746,6 +865,28 @@ sealed class TruncatedReply : HttpMessageHandler
         return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
         {
             Content=new StringContent("""{"choices":[{"finish_reason":"length"}]}""",System.Text.Encoding.UTF8,"application/json")
+        };
+    }
+}
+
+sealed class StubSummaryHandler(Func<int,string[],Dictionary<string,string>> respond) : HttpMessageHandler
+{
+    internal int Calls;
+    internal List<string[]> Schemas = [];
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+    {
+        Calls++;
+        using var doc = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+        var keys = doc.RootElement.GetProperty("response_format").GetProperty("json_schema")
+            .GetProperty("schema").GetProperty("required").EnumerateArray().Select(e=>e.GetString()!).ToArray();
+        Schemas.Add(keys);
+        var content = System.Text.Json.JsonSerializer.Serialize(respond(Calls,keys));
+        var body = System.Text.Json.JsonSerializer.Serialize(new {
+            choices = new[] { new { finish_reason = "stop", message = new { content } } }
+        });
+        return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent(body,System.Text.Encoding.UTF8,"application/json")
         };
     }
 }

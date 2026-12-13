@@ -13,6 +13,7 @@ public sealed partial class VoiceRibbon : FrameworkElement
     private static readonly Media.Brush[] Dark = Palette(0x58DBF9,0xD6A3FF);
     private RibbonPhase _phase;
     private double _seconds;
+    private double _completion;
     private double _lastSample;
     private bool _motion;
     internal bool LightTheme { get; set; }
@@ -52,6 +53,7 @@ public sealed partial class VoiceRibbon : FrameworkElement
         }
         _phase = phase;
         _seconds = seconds;
+        _completion = Math.Clamp(completion, 0, 1);
         _motion = motion;
         // The bars carry the last half-second of actual microphone levels.
         if (phase == RibbonPhase.Listening && seconds - _lastSample >= .05)

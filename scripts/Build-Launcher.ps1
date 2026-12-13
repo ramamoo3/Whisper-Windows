@@ -2,6 +2,7 @@ param([string]$Output,[string]$Package,[string]$Installer)
 $ErrorActionPreference='Stop'
 $src = Join-Path $PSScriptRoot '..\src'
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (!(Test-Path -LiteralPath $vswhere)) { throw 'Install the Visual Studio C++ x64 build tools.' }
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$vs) { throw 'Install the Visual Studio C++ x64 build tools.' }
 $tools = Get-Content -Raw (Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt')
@@ -13,7 +14,8 @@ $sdk = Get-ChildItem (Join-Path $kits 'Include') -Directory | Where-Object {
 if (!$sdk) { throw 'Install the Windows SDK.' }
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo("$Output\WhisperWindowsSetup.exe")
 $numbers = @($version.FileMajorPart,$version.FileMinorPart,$version.FileBuildPart,$version.FilePrivatePart) -join ','
-@("#define APP_NUMBERS $numbers",('#define APP_VERSION "' + $version.ProductVersion + '"')) | Set-Content "$Output\version.h" -Encoding ASCII
+$productVersion = ($version.ProductVersion -split '\+')[0]
+@("#define APP_NUMBERS $numbers",('#define APP_VERSION "' + $productVersion + '"')) | Set-Content "$Output\version.h" -Encoding ASCII
 
 $oldInclude=$env:INCLUDE
 $oldLib=$env:LIB

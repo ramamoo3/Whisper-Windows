@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -13,56 +14,82 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args is not (["--package", _] or ["--package", _, "--update"]) ||
+        if (args is not (["--package", _] or ["--package", _, "--update"] or ["--package", _, "--silent"]) ||
             !Path.IsPathFullyQualified(args[1])) { Environment.ExitCode=1; return; }
-        ApplicationConfiguration.Initialize();
+        bool updating = args.Length == 3 && args[2] == "--update";
+        bool silent = args.Length == 3 && args[2] == "--silent";
+        if (!silent) ApplicationConfiguration.Initialize();
         using var mutex = new Mutex(true, @"Local\WhisperWindows.Setup", out var acquired);
         if (!acquired)
         {
-            MessageBox.Show("Setup is already open.", Title);
+            if (silent) Environment.ExitCode = 2;
+            else MessageBox.Show("Setup is already open.", Title);
             return;
         }
 
         try
         {
+            if (silent)
+            {
+                try
+                {
+                    CloseRunningAppAsync(null, null, silent: true).GetAwaiter().GetResult();
+                    Install(new Progress<string>(), args[1], createDesktopShortcut: false);
+                }
+                catch (Exception) { Environment.ExitCode = 2; }
+                return;
+            }
             using var dialog = new Form
             {
-                Text = Title, ClientSize = new Size(440, 178), StartPosition = FormStartPosition.CenterScreen,
+                Text = Title, ClientSize = new Size(440, 212), StartPosition = FormStartPosition.CenterScreen,
                 FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
                 ControlBox = false, BackColor = Color.FromArgb(238, 238, 240),
-                ShowIcon = false
+                ShowIcon = true
             };
+            try
+            {
+                if (Environment.ProcessPath is string exePath)
+                    dialog.Icon = Icon.ExtractAssociatedIcon(exePath);
+            }
+            catch (Exception) { }
             var label = new Label
             {
-                Text = "Installing Whisper Windows", AutoSize = true, Location = new Point(22, 22),
+                Text = "Set up Whisper Windows", AutoSize = true, Location = new Point(22, 22),
                 Font = new Font("Segoe UI", 15, FontStyle.Bold)
             };
             var progress = new ProgressBar
             {
-                Style = ProgressBarStyle.Marquee, Location = new Point(24, 73), Size = new Size(372, 13)
+                Style = ProgressBarStyle.Marquee, Location = new Point(24, 73), Size = new Size(372, 13),
+                Visible = false
+            };
+            var desktop = new CheckBox
+            {
+                Text = "Create a Desktop shortcut",
+                Checked = true, AutoSize = true, Location = new Point(24, 96), TabIndex = 0
             };
             var cpu = new CheckBox
             {
-                Text="Use CPU transcription and source excerpts",
-                AutoSize=true,Location=new Point(24,98),TabIndex=0
+                Text = "Use CPU transcription and source excerpts",
+                AutoSize = true, Location = new Point(24, 124), TabIndex = 1
             };
-            var begin=new Button {Text="Install",Location=new Point(316,134),Size=new Size(92,32),TabIndex=1};
-            var cancel=new Button {Text="Cancel",Location=new Point(216,134),Size=new Size(92,32),TabIndex=2};
-            label.Text="Set up Whisper Windows";
-            progress.Visible=false;
-            dialog.Controls.Add(new Label {Text="Leave unchecked to use your saved settings or automatic GPU selection.",Location=new Point(24,58),Size=new Size(400,38)});
-            dialog.Controls.AddRange([cpu,begin,cancel]);
+            var begin = new Button { Text = "Install", Location = new Point(316, 164), Size = new Size(92, 32), TabIndex = 2 };
+            var cancel = new Button { Text = "Cancel", Location = new Point(216, 164), Size = new Size(92, 32), TabIndex = 3 };
+            dialog.Controls.Add(new Label
+            {
+                Text = "Leave options unchanged for standard desktop install and automatic GPU detection.",
+                Location = new Point(24, 54), Size = new Size(392, 34)
+            });
+            dialog.Controls.AddRange([desktop, cpu, begin, cancel]);
             cancel.Click+=(_,_)=>dialog.Close();
             dialog.AcceptButton=begin;
             dialog.CancelButton=cancel;
             dialog.Controls.Add(label);
             dialog.Controls.Add(progress);
-            bool updating=args.Length==3;
             async Task RunSetup()
             {
                 try
                 {
-                    begin.Enabled=cancel.Enabled=cpu.Enabled=false;
+                    begin.Enabled=cancel.Enabled=cpu.Enabled=desktop.Enabled=false;
                     dialog.CancelButton=null;
                     label.Text=updating ? "Updating Whisper Windows" : "Installing Whisper Windows";
                     foreach(Control control in dialog.Controls)
@@ -74,15 +101,15 @@ internal static class Program
                     {
                         label.Text="Waiting for Whisper Windows to close…";
                         // Wait for graceful shutdown. Install also checks again before replacing files.
-                        for(int i=0;i<150;i++)
-                        {
-                            var running=Process.GetProcessesByName("WhisperWindows");
-                            foreach(var process in running) process.Dispose();
-                            if(running.Length==0) break;
+                        for(int i=0;i<150 && IsAppRunning();i++)
                             await Task.Delay(200);
-                        }
                     }
-                    var executable=await Task.Run(()=>Install(stages,args[1]));
+                    else
+                    {
+                        if(!await CloseRunningAppAsync(dialog,label,silent:false)) return;
+                        await EnsureVcRedistAsync(dialog,label);
+                    }
+                    var executable=await Task.Run(()=>Install(stages,args[1],desktop.Checked));
                     label.Text="Opening Whisper Windows…";
                     dialog.Update();
                     Process.Start(new ProcessStartInfo(executable)
@@ -91,7 +118,11 @@ internal static class Program
                         WorkingDirectory=Path.GetDirectoryName(executable)!,UseShellExecute=true
                     });
                 }
-                catch(Exception ex) { MessageBox.Show(dialog,ex.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error); }
+                catch(Exception ex)
+                {
+                    Environment.ExitCode = 2;
+                    MessageBox.Show(dialog,ex.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error);
+                }
                 finally { dialog.Close(); }
             }
             if(updating) dialog.Shown+=async (_,_)=>await RunSetup();
@@ -101,7 +132,91 @@ internal static class Program
         finally { mutex.ReleaseMutex(); }
     }
 
-    private static string Install(IProgress<string> progress, string package)
+    private static bool IsAppRunning()
+    {
+        var running = Process.GetProcessesByName("WhisperWindows");
+        foreach (var process in running) process.Dispose();
+        return running.Length > 0;
+    }
+
+    private static async Task<bool> CloseRunningAppAsync(Form? dialog, Label? label, bool silent)
+    {
+        if (!IsAppRunning()) return true;
+        if (!silent)
+        {
+            var answer = MessageBox.Show(dialog!,
+                "Whisper Windows is currently running.\n\nClose it now and continue setup? Make sure any active meeting recording is stopped first.",
+                Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (answer != DialogResult.Yes) return false;
+        }
+        if (label != null && (dialog == null || !dialog.IsDisposed))
+        {
+            label.Text = "Closing Whisper Windows…";
+            dialog?.Update();
+        }
+        if (EventWaitHandle.TryOpenExisting(@"Local\WhisperWindows.Shutdown", out var shutdown))
+        {
+            using (shutdown) shutdown.Set();
+            for (int i = 0; i < 40 && IsAppRunning(); i++)
+                await Task.Delay(200);
+        }
+        if (IsAppRunning())
+            throw new InvalidOperationException("Whisper Windows is still running (or finishing a recording). Quit it from the notification area, then run setup again.");
+        return true;
+    }
+
+    private static bool HasVcRedist()
+    {
+        var sys = Environment.SystemDirectory;
+        return File.Exists(Path.Combine(sys, "vcruntime140.dll")) &&
+               File.Exists(Path.Combine(sys, "vcruntime140_1.dll")) &&
+               File.Exists(Path.Combine(sys, "msvcp140.dll"));
+    }
+
+    private static async Task EnsureVcRedistAsync(Form dialog, Label label)
+    {
+        if (HasVcRedist()) return;
+        var ask = MessageBox.Show(dialog,
+            "Whisper Windows requires the Microsoft Visual C++ 2015\u20132022 Redistributable (x64).\n\nInstall it automatically now using Windows Package Manager (winget)?",
+            Title, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        if (ask == DialogResult.Yes)
+        {
+            if (!dialog.IsDisposed)
+            {
+                label.Text = "Installing Microsoft Visual C++ Runtime…";
+                dialog.Update();
+            }
+            try
+            {
+                using var child = Process.Start(new ProcessStartInfo("winget.exe")
+                {
+                    Arguments = "install --id Microsoft.VCRedist.2015+.x64 --exact --accept-package-agreements --accept-source-agreements --disable-interactivity",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+                if (child != null)
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+                    try { await child.WaitForExitAsync(cts.Token); }
+                    catch (OperationCanceledException) { try { child.Kill(entireProcessTree: true); } catch (Exception) { } }
+                }
+            }
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) { }
+        }
+        if (!HasVcRedist())
+        {
+            var dl = MessageBox.Show(dialog,
+                "The Visual C++ 2015\u20132022 Redistributable (x64) was not detected.\n\nOpen Microsoft\u2019s official download page in your browser? You can still finish setup now and install it before launching Whisper Windows.",
+                Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (dl == DialogResult.Yes)
+            {
+                try { Process.Start(new ProcessStartInfo("https://aka.ms/vs/17/release/vc_redist.x64.exe") { UseShellExecute = true }); }
+                catch (Exception) { }
+            }
+        }
+    }
+
+    private static string Install(IProgress<string> progress, string package, bool createDesktopShortcut)
     {
         progress.Report("Checking the installation folder…");
         EnsureClosed();
@@ -118,7 +233,7 @@ internal static class Program
         {
             progress.Report("Unpacking Whisper Windows…");
             Payload.Extract(package, staging);
-            foreach (var file in new[] { Executable, "Uninstall-WhisperWindows.ps1", @"Assets\whisper-windows-neon.ico", @"runtimes\win-x64\whisper.dll", @"runtimes\vulkan\win-x64\whisper.dll" })
+            foreach (var file in new[] { Executable, "Uninstall-WhisperWindows.ps1", @"Assets\whisper-windows-neon.ico", @"runtimes\win-x64\whisper.dll", @"runtimes\vulkan\win-x64\whisper.dll", @"llama\llama-server.exe" })
                 if (!File.Exists(Path.Combine(staging, file)))
                     throw new InvalidDataException("The setup payload is incomplete. Download setup again.");
 
@@ -142,7 +257,12 @@ internal static class Program
 
         progress.Report("Updating shortcuts…");
         var appPath = Path.Combine(destination, Executable);
-        CreateStartMenuShortcut(destination, appPath);
+        var menuShortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk");
+        CreateShortcut(menuShortcut, destination, appPath);
+        var desktopShortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk");
+        bool safeDesktopTarget = !File.Exists(desktopShortcut) || (File.GetAttributes(desktopShortcut) & FileAttributes.ReparsePoint) == 0;
+        if (safeDesktopTarget && (createDesktopShortcut || File.Exists(desktopShortcut)))
+            CreateShortcut(desktopShortcut, destination, appPath);
         UpdateStartupPath(local, appPath);
         RegisterUninstall(destination, appPath);
         return appPath;
@@ -162,14 +282,13 @@ internal static class Program
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private static void CreateStartMenuShortcut(string directory, string appPath)
+    private static void CreateShortcut(string shortcutPath, string directory, string appPath)
     {
-        var menu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-        Directory.CreateDirectory(menu);
+        Directory.CreateDirectory(Path.GetDirectoryName(shortcutPath)!);
         var type = Type.GetTypeFromProgID("WScript.Shell")
-            ?? throw new InvalidOperationException("Windows couldn’t create a Start menu shortcut.");
+            ?? throw new InvalidOperationException("Windows couldn’t create a shortcut.");
         dynamic shell = Activator.CreateInstance(type)!;
-        dynamic shortcut = shell.CreateShortcut(Path.Combine(menu, AppName + ".lnk"));
+        dynamic shortcut = shell.CreateShortcut(shortcutPath);
         shortcut.TargetPath = appPath;
         shortcut.WorkingDirectory = directory;
         shortcut.IconLocation = Path.Combine(directory, @"Assets\whisper-windows-neon.ico") + ",0";
@@ -180,13 +299,21 @@ internal static class Program
     {
         var script = Path.Combine(directory,"Uninstall-WhisperWindows.ps1");
         var shell = Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
+        long totalBytes = 0;
+        try { totalBytes = new DirectoryInfo(directory).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        int estimatedKb = (int)Math.Clamp(totalBytes / 1024, 1, int.MaxValue);
         using var key = Registry.CurrentUser.CreateSubKey(
             @"Software\Microsoft\Windows\CurrentVersion\Uninstall\WhisperWindows");
         key.SetValue("DisplayName", AppName);
         key.SetValue("DisplayIcon", executable);
         key.SetValue("DisplayVersion", FileVersionInfo.GetVersionInfo(executable).ProductVersion?.Split('+')[0] ?? "");
+        key.SetValue("Publisher", AppName);
+        key.SetValue("URLInfoAbout", "https://github.com/ramamoo3/Whisper-Windows");
+        key.SetValue("EstimatedSize", estimatedKb, RegistryValueKind.DWord);
         key.SetValue("InstallLocation", directory);
         key.SetValue("UninstallString", $"\"{shell}\" -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{script}\"");
+        key.SetValue("QuietUninstallString", $"\"{shell}\" -NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{script}\" -Silent");
         key.SetValue("NoModify",1,RegistryValueKind.DWord);
         key.SetValue("NoRepair",1,RegistryValueKind.DWord);
     }

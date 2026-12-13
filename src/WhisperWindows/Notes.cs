@@ -16,6 +16,7 @@ internal static partial class Notes
     public static string RemoveFillers(string input)
     {
         var text = Regex.Replace(input,@"(?i)\b(?:u+h+m*|u+m+|e+r+m+|a+h+m+)\b[, ]*", "");
+        text = Regex.Replace(text,@",[ \t]*([.?!])","$1");
         return Regex.Replace(text,@"[ \t]+([.,?!])","$1").Trim(' ', ',');
     }
 
@@ -36,7 +37,7 @@ internal static partial class Notes
         }
         // Limit replacements to explicit, short corrections with a clear boundary.
         text = Regex.Replace(text,@"(?i)\b[\w'-]+,\s*(?:no,?\s+I mean|I mean|sorry,?\s+make that|no,?\s+make that),?\s+(?=\w)", "");
-        text = Regex.Replace(text,@"\s+([.,?!])","$1");
+        text = Regex.Replace(text,@"[ \t]+([.,?!])","$1");
         return Regex.Replace(text,@"[ \t]+"," ").Trim(' ', ',');
     }
 
@@ -46,7 +47,8 @@ internal static partial class Notes
         public uint Length, Load;
         public ulong Total, Free, Page, FreePage, Virtual, FreeVirtual, Extended;
     }
-    [DllImport("kernel32.dll")] private static extern bool GlobalMemoryStatusEx(ref Memory memory);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)] private static extern bool GlobalMemoryStatusEx(ref Memory memory);
     public static double FreeGB()
     {
         var info = new Memory { Length = (uint)Marshal.SizeOf<Memory>() };
@@ -73,6 +75,7 @@ internal static partial class Notes
 
     private static readonly Regex TrackLine = new(
         @"^\[(?<time>\d\d:\d\d:\d\d)\] (?<source>Mic|PC|File)(?: · (?<speaker>[\p{L}\p{M}\p{N} .’'\-]{1,48}))?:\s*(?<speech>.*)$");
+    internal static Match MatchTrackLine(string line) => TrackLine.Match(line);
 
     internal sealed record ReviewLine(int Index,string Source,string Label,string Display);
     internal static List<ReviewLine> Review(string note)
@@ -187,6 +190,8 @@ internal static partial class Notes
     internal static async Task<bool> Summarize(string path,string model,CancellationToken token,Template template=Template.Automatic,bool excerpts=false,IProgress<string>? progress=null)
     {
         var snapshot = await File.ReadAllTextAsync(path,token);
+        var divMatch = Regex.Match(snapshot, @"\r?\n## Transcript\r?\n");
+        if (!divMatch.Success) throw new InvalidDataException("This file has no meeting transcript.");
         var original = snapshot.Replace("\r\n","\n");
         var start = original.IndexOf(Divider,StringComparison.Ordinal);
         if (start < 0) throw new InvalidDataException("This file has no meeting transcript.");
@@ -206,16 +211,19 @@ internal static partial class Notes
         {
             var updated = WithDraft(original,summary);
             // Preserve even mixed line endings in the original transcript.
-            var originalDivider = snapshot.Contains("\r\n## Transcript\r\n") ? "\r\n## Transcript\r\n" : Divider;
             var header = updated[..updated.IndexOf(Divider,StringComparison.Ordinal)];
-            if (originalDivider != Divider) header = header.Replace("\n","\r\n");
-            updated = header + snapshot[snapshot.IndexOf(originalDivider,StringComparison.Ordinal)..];
+            if (divMatch.Value.Contains("\r\n")) header = header.Replace("\n","\r\n");
+            updated = header + snapshot[divMatch.Index..];
             await File.WriteAllTextAsync(temp,updated,token);
             if (snapshot != await File.ReadAllTextAsync(path,token)) throw new IOException("Meeting edited during summary. Retry.");
             token.ThrowIfCancellationRequested();
             File.Move(temp,path,true);
             return summary.Split('\n').Contains("## Summary");
         }
-        finally { File.Delete(temp); }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 }

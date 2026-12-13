@@ -116,16 +116,23 @@ static class AnimationChecks
             if(i==106) turned=frame;
             stream.Write(frame);
         }
+        Directory.CreateDirectory(".local-build");
         if(!SystemParameters.HighContrast)
         for(int i=0;i<views.Count;i++)
         {
-            const int stride=1640*4*176;
-            if(initial.AsSpan(i*stride,stride).SequenceEqual(later.AsSpan(i*stride,stride)))
-                throw new Exception("Static preset "+i);
+            // Compare only the VoiceRibbon pixel column (x=146..254 logical => 292..508 at 192 DPI)
+            // so changing timer text cannot mask a frozen animation.
+            bool moved=false;
+            for(int row=i*176;row<(i+1)*176;row++)
+            {
+                int start=(row*1640+292)*4;
+                if(!initial.AsSpan(start,216*4).SequenceEqual(later!.AsSpan(start,216*4))) { moved=true; break; }
+            }
+            if(!moved) throw new Exception("Static preset "+i);
             for(int row=i*176;row<(i+1)*176;row++)
             {
                 int start=(row*1640+300)*4;
-                if(!ring.AsSpan(start,202*4).SequenceEqual(turned.AsSpan(start,202*4))) break;
+                if(!ring!.AsSpan(start,202*4).SequenceEqual(turned!.AsSpan(start,202*4))) break;
                 if(row==(i+1)*176-1) throw new Exception("Static processing art "+i);
             }
         }
@@ -140,7 +147,8 @@ static class AnimationChecks
             if(status.RedDot.Visibility!=Visibility.Collapsed || status.Stop.Visibility!=Visibility.Collapsed ||
                 status.Stage.ActualWidth<status.Stage.DesiredSize.Width-1)
                 throw new Exception("Incorrect processing indicator "+name);
-            var image=new RenderTargetBitmap(620,144,192,192,PixelFormats.Pbgra32);
+            int pxW=(int)Math.Round(status.Width*2), pxH=(int)Math.Round(status.Height*2);
+            var image=new RenderTargetBitmap(pxW,pxH,192,192,PixelFormats.Pbgra32);
             image.Render(host);
             var png=new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(image));
@@ -156,6 +164,9 @@ static class AnimationChecks
         if(status.OpenSaved.Visibility!=Visibility.Visible || status.MeetingArt.Visibility!=Visibility.Collapsed)
             throw new Exception("Saved folder action missing");
         Inspect("saved");
+        status.Finish();
+        foreach(var (_,overlay,indicator) in views) { overlay.Close(); indicator.Finish(); }
+        page.Close();
         Console.WriteLine($"PASS {views.Count} animation presets, floating progress, fallback and reduced motion");
     }
 }

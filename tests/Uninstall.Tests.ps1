@@ -23,11 +23,12 @@ try {
         $seg=Join-Path $data 'Models\pyannote-segmentation-3.0.onnx'
         $partial=Join-Path $data 'Models\ggml-tiny.en.bin.download'
         $mic=Join-Path $data ('Temp\'+[guid]::NewGuid().ToString()+'.pcm')
+        $updater=Join-Path $data ('Temp\WhisperUpdate-'+[guid]::NewGuid().ToString('N')+'.exe')
         $meeting=Join-Path $shared ('Whisper Meeting 2026-12-11 10-00-00 '+[guid]::NewGuid().ToString('N')+'.md')
         $dictation=Join-Path $data ('Notes\Whisper Dictation 2026-12-11 10-00-00 '+[guid]::NewGuid().ToString('N')+'.md')
         $others=@((Join-Path $install 'user.txt'),(Join-Path $shared 'Whisper Meeting personal.md'),
             (Join-Path $shared 'recording.wav'),(Join-Path $data 'Temp\personal.pcm'),(Join-Path $data 'Models\other.bin'))
-        foreach ($file in (@($exe,$dll,$settings,$tokens,$voice,$fast,$seg,$partial,$mic,$meeting,$dictation)+$others)) {
+        foreach ($file in (@($exe,$dll,$settings,$tokens,$voice,$fast,$seg,$partial,$mic,$updater,$meeting,$dictation)+$others)) {
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
             [IO.File]::WriteAllText($file,'fixture')
         }
@@ -47,7 +48,8 @@ try {
         $blob = Join-Path $private 'blobs\test'
         $receipt = Join-Path $private 'whisper-owned.json'
         [IO.File]::WriteAllText($blob,'abc')
-        [IO.File]::WriteAllText($receipt,(@{Tag=$tag;Files=@(@{File='blobs\test';Size=3;Modified=[IO.File]::GetLastWriteTimeUtc($blob).Ticks})}|ConvertTo-Json -Depth 4))
+        $blobHash=(Get-FileHash -LiteralPath $blob -Algorithm SHA256).Hash
+        [IO.File]::WriteAllText($receipt,(@{Tag=$tag;Files=@(@{File='blobs\test';Size=3;Modified=[IO.File]::GetLastWriteTimeUtc($blob).Ticks;Sha256=$blobHash})}|ConvertTo-Json -Depth 4))
         [IO.File]::WriteAllText($settings,(@{Folder=$shared;ModelFolder=$custom}|ConvertTo-Json))
         $package=@(Get-WhisperPackagePaths $install "WhisperWindows.exe`nruntime\test.dll")
         $plan=Get-WhisperDataPlan $data
@@ -57,7 +59,7 @@ try {
         if ($mask -band 2) { $selection+='Dictation' }
         if ($mask -band 4) { $selection+='Audio' }
         Remove-WhisperContent $plan $selection $package $install $data
-        foreach ($file in $exe,$dll,$settings,$tokens,$voice,$fast,$seg,$partial) { Assert-FileState $file $false }
+        foreach ($file in $exe,$dll,$settings,$tokens,$voice,$fast,$seg,$partial,$updater) { Assert-FileState $file $false }
         Assert-FileState $unverified $true
         Assert-FileState $blob $false
         Assert-FileState $receipt $false

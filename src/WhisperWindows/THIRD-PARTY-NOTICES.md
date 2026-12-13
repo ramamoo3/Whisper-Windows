@@ -1,18 +1,27 @@
 # Third-party notices
 
-Whisper Windows includes the following open-source components:
+Whisper Windows is licensed under the Apache License 2.0 (see `LICENSE`) and includes the following open-source components:
 
-- Whisper.net and the Whisper.net CPU/Vulkan runtimes — MIT: https://github.com/sandrohanea/whisper.net
-- whisper.cpp model format and `large-v3-turbo-q5_0` model — MIT: https://github.com/ggml-org/whisper.cpp
-- NAudio — MIT: https://github.com/naudio/NAudio
-- .NET runtime — Microsoft .NET license and notices: https://dotnet.microsoft.com/en-us/dotnet
-- sherpa-onnx 1.12.20 — Apache-2.0: https://github.com/k2-fsa/sherpa-onnx
-- ONNX Runtime — MIT: https://github.com/microsoft/onnxruntime
+- Whisper.net and the Whisper.net CPU/Vulkan runtimes — MIT: https://github.com/sandrohanea/whisper.net (see `licenses/Whisper.net-LICENSE.txt`)
+- whisper.cpp runtime & GGML model format — MIT: https://github.com/ggml-org/whisper.cpp (see `licenses/whisper.cpp-LICENSE.txt`)
+- OpenAI Whisper model weights (`ggml-large-v3-turbo-q5_0.bin`, `ggml-small.en.bin`, `ggml-base.en.bin`, `ggml-tiny.en.bin`) — MIT, © OpenAI: https://github.com/openai/whisper (converted weights hosted at https://huggingface.co/ggerganov/whisper.cpp)
+- NAudio — MIT: https://github.com/naudio/NAudio (see `licenses/NAudio-LICENSE.txt`)
+- .NET 10 runtime — MIT, © .NET Foundation and Contributors: https://github.com/dotnet/runtime (notices: https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT)
+- sherpa-onnx 2.0.3 — Apache-2.0 (without GPLv3 `espeak-ng` / `piper-phonemize`): https://github.com/k2-fsa/sherpa-onnx (see `licenses/sherpa-onnx-LICENSE.txt`)
+- ONNX Runtime — MIT, © Microsoft Corporation: https://github.com/microsoft/onnxruntime (see `licenses/onnxruntime-LICENSE.txt` and upstream `ThirdPartyNotices.txt` at https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt)
+- llama.cpp b13146 (Windows x64 Vulkan/CPU server, bundled for optional local summaries) — MIT: https://github.com/ggml-org/llama.cpp/blob/b13146/LICENSE (see `licenses/llama.cpp.txt`)
 
-The speech models are downloaded from https://huggingface.co/ggerganov/whisper.cpp.
-Optional speaker detection uses 3D-Speaker CAM++ English VoxCeleb and WeSpeaker English VoxCeleb ResNet34 models from the [sherpa-onnx release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
-Speaker turn detection uses [pyannote segmentation 3.0 for sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0) under the MIT license, © 2022 CNRS. See licenses/pyannote-segmentation.txt.
-The app checks model sizes and SHA-256 digests before loading them. New local summaries use [llama.cpp b13146](https://github.com/ggml-org/llama.cpp/releases/tag/b13146) for Windows x64, available under the [MIT license](https://github.com/ggml-org/llama.cpp/blob/b13146/LICENSE).
-The optional [Qwen 3.5](https://huggingface.co/Qwen) models use Q4_K_M weights from [Unsloth](https://huggingface.co/unsloth). The runtime is bundled. Legacy installations may use [LiquidAI LFM3 1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF). Only the selected weights are downloaded.
+## Optional downloaded models
 
-Other optional downloads include [Gemma 4 E2B](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF), [LokalBot v4](https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF), [Qwen3 4B Instruct 2507](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) and legacy [Granite 4.1 8B](https://huggingface.co/ibm-granite/granite-4.1-8b-GGUF). See the linked model cards for terms. The dictation and correction workflow draws inspiration from [whisper-local](https://github.com/drajb/whisper-local).
+The app checks exact file sizes and SHA-256 digests before loading any downloaded model. Review the linked model cards for full license terms:
+
+- **3D-Speaker CAM++ English VoxCeleb** (`3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx`) — Apache-2.0 (Alibaba 3D-Speaker), trained on VoxCeleb (**CC-BY-4.0**, https://creativecommons.org/licenses/by/4.0/), hosted via [sherpa-onnx speaker-recongition-models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
+- **WeSpeaker English VoxCeleb ResNet34** (`wespeaker_en_voxceleb_resnet34.onnx`) — trained on VoxCeleb (**CC-BY-4.0**, https://creativecommons.org/licenses/by/4.0/), hosted via [sherpa-onnx speaker-recongition-models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
+- **pyannote segmentation 3.0 for sherpa-onnx** (`pyannote-segmentation-3.0.onnx`) — MIT, © 2022 CNRS, mirrored at [csukuangfj/sherpa-onnx-pyannote-segmentation-3-0](https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0) (see `licenses/pyannote-segmentation.txt`).
+- **Qwen 3.5 (2B / 4B / 9B)** & **Qwen3 4B Instruct 2507** — Apache-2.0, Q4_K_M GGUF quantizations from [Unsloth](https://huggingface.co/unsloth) (base weights by [Qwen](https://huggingface.co/Qwen)).
+- **Gemma 4 E2B** — Apache-2.0, Q4_K_M GGUF quantization from [unsloth/gemma-4-E2B-it-GGUF](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF) (base weights by Google).
+- **LokalBot v4 4B** — Apache-2.0 community fine-tune hosted by an independent third-party Hugging Face account ([stevyhacker/Qwen3.5-4B-LokalBot-GGUF](https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF)).
+- **Granite 4.1 8B** (legacy installs only) — Apache-2.0, [ibm-granite/granite-4.1-8b-GGUF](https://huggingface.co/ibm-granite/granite-4.1-8b-GGUF).
+- **LiquidAI LFM3 1.7B** (legacy installs only) — **LFM Open License v1.0** (non-OSI; free commercial use is capped at $10M USD annual revenue; enterprise license required above $10M USD), [LiquidAI/LFM3-1.7B-GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF).
+
+The dictation and correction workflow draws inspiration from [whisper-local](https://github.com/drajb/whisper-local).

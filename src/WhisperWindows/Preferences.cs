@@ -222,9 +222,19 @@ public partial class MainWindow
         if(picker.ShowDialog(this)!=true || _closing) return;
         try
         {
-            if(string.Equals(Path.GetFullPath(picker.FileName),Path.Combine(_data,"settings.json"),StringComparison.OrdinalIgnoreCase))
+            if(string.Equals(Path.GetFullPath(picker.FileName),Path.GetFullPath(Path.Combine(_data,"settings.json")),StringComparison.OrdinalIgnoreCase))
             { BackupStatus.Text="Choose a different file from the live settings."; return; }
-            File.WriteAllText(picker.FileName,Portable.From(_settings).Export());
+            var temp = picker.FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, Portable.From(_settings).Export());
+                File.Move(temp, picker.FileName, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
             BackupStatus.Text="Settings backed up. Keep this file private.";
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { BackupStatus.Text="Could not write the backup. Choose another folder."; }
@@ -242,15 +252,17 @@ public partial class MainWindow
             using var reader=new StreamReader(stream);
             p=Portable.Read(reader.ReadToEnd());
         }
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or NotSupportedException or ArgumentException)
         { BackupStatus.Text="Cannot read this backup. Choose a valid Whisper Windows settings file."; return; }
         if(!await ConfirmAsync("Restore settings?",$"Replace your portable preferences and learned spellings?\n\nDictation   {p.Dictation.Display()}\nMeeting   {p.Meeting.Display()}\nLearned spellings   {p.Spellings.Count}\nSave new dictations   {(p.Persist?"On":"Off")}\nCount activity   {(p.CountUsage?"On":"Off")}",
             "Restore")) return;
         if(!Restore.IsEnabled || _closing) return;
         var old=Portable.From(_settings);
+        var prevDict=_registeredShortcut;
+        var prevMeet=_registeredMeeting;
         if(!BindPair(p))
         {
-            BindPair(old);
+            RestoreHotkeys(old,prevDict,prevMeet);
             UpdateShortcutLabel();
             BackupStatus.Text="Shortcut conflict. Check Shortcuts and retry. Preferences were kept.";
             return;
@@ -259,19 +271,34 @@ public partial class MainWindow
         if(!SaveSettings())
         {
             old.Apply(_settings);
-            BindPair(old);
+            RestoreHotkeys(old,prevDict,prevMeet);
             UpdateShortcutLabel();
             BackupStatus.Text="Could not save. Preferences were kept.";
             return;
         }
-        Theme.SelectedItem=p.Appearance;
-        AnimationChoice.SelectedIndex=(int)ParseAnimation(p.Animation);
+        _loadingPreferences=true;
+        try
+        {
+            Theme.SelectedItem=p.Appearance;
+            AnimationChoice.SelectedIndex=(int)ParseAnimation(p.Animation);
+        }
+        finally { _loadingPreferences=false; }
         InitTextOptions();
         UpdateShortcutLabel();
         Heard.Clear(); Spelling.Clear(); LearnStatus.Text="";
         Candidates.ItemsSource=null;
         UpdateStorageHint();
         BackupStatus.Text="Settings restored.";
+    }
+
+    private void RestoreHotkeys(Portable old,DictationShortcut? prevDict,DictationShortcut? prevMeet)
+    {
+        if(_windowSource==null) return;
+        if(prevDict==null && _registeredShortcut!=null) { UnregisterHotKey(_windowSource.Handle,_hotkeyId); _registeredShortcut=null; }
+        if(prevMeet==null && _registeredMeeting!=null) { UnregisterHotKey(_windowSource.Handle,_meetingHotkeyId); _registeredMeeting=null; }
+        if(prevDict!=null && prevMeet!=null) BindPair(old);
+        else if(prevDict!=null) TryRegisterShortcut(prevDict.Value,false);
+        else if(prevMeet!=null) TryRegisterShortcut(prevMeet.Value,true);
     }
 
     private bool BindPair(Portable p)

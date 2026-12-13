@@ -1,4 +1,6 @@
-# Whisper Windows preview audit · December 11, 2026
+# Whisper Windows preview audit · December 11, 2026 (Historical · Preview 2)
+
+> **Historical snapshot:** This audit was recorded on December 11, 2026 against `0.6.0-preview.2` (when onboarding had 4 steps and summaries used an external Ollama server). Starting in `v0.63`, onboarding has 7 steps and local summaries run on bundled `llama.cpp` (no external Ollama server).
 
 ## Verdict
 

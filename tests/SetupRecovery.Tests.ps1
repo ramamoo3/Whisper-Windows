@@ -1,3 +1,4 @@
+#Requires -Version 7
 # Run with PowerShell 7. Only disposable fixtures under the project are changed.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot

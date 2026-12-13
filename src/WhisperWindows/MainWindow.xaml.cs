@@ -188,9 +188,11 @@ public partial class MainWindow : Window
 
     private UserSettings LoadSettings()
     {
+        var path = Path.Combine(_data, "settings.json");
         try
         {
-            var settings = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(Path.Combine(_data, "settings.json")));
+            if (!File.Exists(path)) return new UserSettings { MeetingVirtualKey = DictationShortcut.MeetingKey };
+            var settings = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(path));
             if (settings is not null)
             {
                 settings.UpgradeShortcuts();
@@ -201,25 +203,40 @@ public partial class MainWindow : Window
                 return settings;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        catch (JsonException)
+        {
+            try { File.Copy(path, path + ".corrupt.bak", overwrite: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         return new UserSettings { MeetingVirtualKey = DictationShortcut.MeetingKey };
     }
 
     private bool SaveSettings()
     {
         if(_layoutOnly) return true;
+        var path = Path.Combine(_data, "settings.json");
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             Directory.CreateDirectory(_data);
-            var path = Path.Combine(_data, "settings.json");
-            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(_settings));
-            File.Move(path + ".tmp", path, overwrite: true);
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, _settings);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             SettingsMessage.Text = "Settings could not be saved. " + ex.Message;
             return false;
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -235,8 +252,9 @@ public partial class MainWindow : Window
             cleanupMenu.DropDownItems.Add(new WinForms.ToolStripMenuItem((string)level.Content,null,(_,_)=>level.IsChecked=true));
         void RefreshItems()
         {
-            micMenu.Enabled=!_closing && !_deleting && _state is State.Ready or State.SetupError;
-            cleanupMenu.Enabled=!_closing && !_deleting;
+            bool modal = _answer != null;
+            micMenu.Enabled=!_closing && !_deleting && !modal && _state is State.Ready or State.SetupError;
+            cleanupMenu.Enabled=!_closing && !_deleting && !modal;
             for(int i=0;i<cleanupMenu.DropDownItems.Count;i++)
                 ((WinForms.ToolStripMenuItem)cleanupMenu.DropDownItems[i]).Checked=i==_settings.CleanupLevel;
             while(micMenu.DropDownItems.Count>0)
@@ -322,7 +340,7 @@ public partial class MainWindow : Window
 
     private void BeginCapture(bool held)
     {
-        if (_closing || _deleting || Tour.IsVisible || _state != State.Ready) return;
+        if (_closing || _deleting || _answer != null || Tour.Visibility == Visibility.Visible || _state != State.Ready) return;
 
         var foreground = held ? PasteTarget.ForegroundWindow : IntPtr.Zero;
         var target = foreground != IntPtr.Zero && foreground != _windowSource?.Handle
@@ -436,9 +454,27 @@ public partial class MainWindow : Window
             var speechClock=Stopwatch.StartNew();
             var transcript = await Task.Run(async () =>
             {
-                using var processor = _model!.CreateBuilder().WithLanguage("en").Build();
+                capture.Audio.Position = 0;
+                using var reader = new WaveFileReader(new IgnoreDisposeStream(capture.Audio));
+                var provider = Meeting.Mono(reader.ToSampleProvider(), reader.WaveFormat);
+                var raw = new float[Math.Max(1, (int)(reader.Length / Math.Max(1, reader.WaveFormat.BlockAlign)))];
+                int total = 0;
+                while (total < raw.Length)
+                {
+                    int n = provider.Read(raw, total, raw.Length - total);
+                    if (n == 0) break;
+                    total += n;
+                }
+                var (samples, _) = Meeting.TrimSilence(raw, total);
+                if (samples.Length < 1600) return "";
+                var builder = _model!.CreateBuilder().WithLanguage("en")
+                    .WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 2, 8));
+                if (samples.Length <= 16000 * 30) builder.WithNoContext();
+                if (samples.Length < 16000 * 20)
+                    builder.WithAudioContextSize(Math.Clamp((samples.Length / 320 + 127) / 64 * 64, 256, 1500));
+                using var processor = builder.Build();
                 var text = new StringBuilder();
-                await foreach (var segment in processor.ProcessAsync(capture.Audio, token)) text.Append(segment.Text);
+                await foreach (var segment in processor.ProcessAsync(samples, token)) text.Append(segment.Text);
                 return text.ToString().Trim();
             }, token);
             token.ThrowIfCancellationRequested();
@@ -525,14 +561,14 @@ public partial class MainWindow : Window
 
     private IntPtr WindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (message is 0x001A or 0x031A)
+        if (message is 0x001A or 0x0218 or 0x031A)
             Dispatcher.InvokeAsync(ApplyGlass, DispatcherPriority.Background);
         if (message != HotkeyMessage) return IntPtr.Zero;
         var id = wParam.ToInt32();
         var shortcut = id == _hotkeyId ? _registeredShortcut : id == _meetingHotkeyId ? _registeredMeeting : null;
         if (shortcut is not { } binding) return IntPtr.Zero;
         handled = true;
-        if (_closing || _answer!=null || (Tour.IsVisible && _listening != TourKeys)) return IntPtr.Zero;
+        if (_closing || _answer!=null || (Tour.Visibility == Visibility.Visible && _listening != TourKeys)) return IntPtr.Zero;
         if (_listening != null)
         {
             AssignShortcut(binding);
@@ -719,13 +755,21 @@ public partial class MainWindow : Window
         SettingsNavButton.IsChecked = settings;
     }
 
-    private void ShowPage(bool settings)
+    internal void BringToFront()
     {
         if (_closing) return;
-        SetActivePage(settings);
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
+    }
+
+    internal void RequestExternalQuit() => _ = QuitAsync();
+
+    private void ShowPage(bool settings)
+    {
+        if (_closing) return;
+        if (_answer == null) SetActivePage(settings);
+        BringToFront();
     }
 
     private void RefreshMicrophones_Click(object sender, RoutedEventArgs e) => RefreshMicrophones();
@@ -771,6 +815,7 @@ public partial class MainWindow : Window
 
     private void ClearHistory_Click(object sender, RoutedEventArgs e)
     {
+        if (_closing || _deleting || _saving.Count != 0) return;
         _history.Clear();
         Candidates.ItemsSource=null;
         Heard.Clear(); Spelling.Clear(); LearnStatus.Text="";
@@ -792,7 +837,7 @@ public partial class MainWindow : Window
     }
 
     private static Task<bool> TryCopyAsync(string text, CancellationToken token) =>
-        TranscriptClipboard.CopyAsync(text, System.Windows.Clipboard.SetText, System.Windows.Clipboard.GetText, token);
+        TranscriptClipboard.CopyAsync(text, TranscriptClipboard.SetTextDirect, System.Windows.Clipboard.GetText, token);
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
@@ -804,10 +849,27 @@ public partial class MainWindow : Window
         if (!_closing) Hide();
     }
 
+    internal void HandleSessionEnding()
+    {
+        if (_closing) return;
+        _closing = true;
+        _answer?.TrySetResult(false);
+        _animationClock.Stop();
+        _captureTimer.Stop();
+        _work?.Cancel();
+        _search?.Cancel();
+        _previewLoad?.Cancel();
+        _update?.Cancel();
+        _shutdown.Cancel();
+        try { _capture?.Dispose(); } catch (Exception) { }
+        try { _meeting?.PreserveAudio(); _meeting?.Dispose(); } catch (Exception) { }
+        try { _tray.Visible = false; } catch (Exception) { }
+    }
+
     private async Task QuitAsync()
     {
         if (_closing) return;
-        if (_meeting != null || _state == State.Processing && _meetingTask is { IsCompleted:false })
+        if (_meeting != null || (_transcribing && _meetingTask is { IsCompleted:false }))
         {
             ShowPage(false);
             MeetingStatus.Text = "Stop recording and let the transcript finish before quitting. You can skip the summary.";
@@ -815,40 +877,64 @@ public partial class MainWindow : Window
         }
         _answer?.TrySetResult(false);
         _closing = true;
-        CloseIndicator();
-        _animationClock.Stop();
-        CancelShortcutChange();
-        _work?.Cancel();
-        _search?.Cancel();
-        _captureTimer.Stop();
-        _overlay.HideRecording();
-        _shutdown.Cancel();
-        var capture = _capture;
-        _capture = null;
-        capture?.Dispose();
-        if (_processing is not null) await _processing;
-        if (_setupTask != null) await _setupTask;
-        await _cleanupTask;
-        if (_modelTask is not null) await _modelTask;
-        if (_meetingTask != null) await _meetingTask;
-        _model?.Dispose();
-        if (_windowSource is not null)
+        UpdateControls();
+        try
         {
-            if (_registeredShortcut != null) UnregisterHotKey(_windowSource.Handle, _hotkeyId);
-            if (_registeredMeeting != null) UnregisterHotKey(_windowSource.Handle, _meetingHotkeyId);
+            CloseIndicator();
+            _reader?.Close();
+            _animationClock.Stop();
+            CancelShortcutChange();
+            _work?.Cancel();
+            _search?.Cancel();
+            _previewLoad?.Cancel();
+            _update?.Cancel();
+            _captureTimer.Stop();
+            _overlay.HideRecording();
+            _shutdown.Cancel();
+            var capture = _capture;
+            _capture = null;
+            try { capture?.Dispose(); } catch (Exception) { }
+
+            static async Task AwaitSafe(Task? task)
+            {
+                if (task is null) return;
+                try { await task; }
+                catch (Exception) { }
+            }
+            await AwaitSafe(_processing);
+            await AwaitSafe(_setupTask);
+            await AwaitSafe(_cleanupTask);
+            await AwaitSafe(_modelTask);
+            await AwaitSafe(_meetingTask);
+            await AwaitSafe(_updateTask);
+            await AwaitSafe(_deleteTask);
+            await AwaitSafe(_labelTask);
+            await AwaitSafe(_readerEditTask);
+            foreach (var saveTask in _saveTasks.ToArray()) await AwaitSafe(saveTask);
         }
-        _tray.Visible = false;
-        _tray.Dispose();
-        _trayMenu.Dispose();
-        _trayIcon.Dispose();
-        _overlay.Close();
-        _shutdown.Dispose();
-        _allowClose = true;
-        Close();
+        finally
+        {
+            try { _model?.Dispose(); } catch (Exception) { }
+            if (_windowSource is not null)
+            {
+                if (_registeredShortcut != null) UnregisterHotKey(_windowSource.Handle, _hotkeyId);
+                if (_registeredMeeting != null) UnregisterHotKey(_windowSource.Handle, _meetingHotkeyId);
+            }
+            _tray.Visible = false;
+            _tray.Dispose();
+            _trayMenu.Dispose();
+            _trayIcon.Dispose();
+            _overlay.Close();
+            _shutdown.Dispose();
+            _allowClose = true;
+            Close();
+        }
     }
 
-    [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
-    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
     private enum State { Meeting, Preparing, SetupError, Ready, Recording, Processing }
 
@@ -870,7 +956,11 @@ public partial class MainWindow : Window
                 token.ThrowIfCancellationRequested();
                 File.Move(temp,path);
             }
-            finally { File.Delete(temp); }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
         }
     }
 

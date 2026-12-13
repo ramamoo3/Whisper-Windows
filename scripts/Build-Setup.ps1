@@ -35,9 +35,10 @@ New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
 Reset-GeneratedDirectory $publish
 Reset-GeneratedDirectory $setupOutput
 
-& dotnet publish $appProject -c Release -r win-x64 --self-contained true -o $publish -p:NuGetAudit=false
+& dotnet publish $appProject -c Release -r win-x64 --self-contained true -o $publish
 if ($LASTEXITCODE -ne 0) { throw 'The app did not compile.' }
 
+Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $publish -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\README.md') -Destination $publish -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\THIRD-PARTY-NOTICES.md') -Destination $publish -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\licenses') -Destination $publish -Recurse -Force
@@ -66,7 +67,8 @@ $files = @(Get-ChildItem -LiteralPath $publish -File -Recurse | ForEach-Object {
     if ($relative -match "['\r\n]") { throw "Invalid payload path: $relative" }
     $relative
 })
-$script = $template -replace '(?m)^__WHISPER_PACKAGE_FILES__\r?$', ($files -join [Environment]::NewLine)
+$fileList = $files -join [Environment]::NewLine
+$script = [regex]::Replace($template, '(?m)^__WHISPER_PACKAGE_FILES__\r?$', { param($m) $fileList })
 $uninstall = Join-Path $publish $uninstallName
 Set-Content -LiteralPath $uninstall -Value $script -Encoding UTF8
 Copy-Item -LiteralPath $uninstall -Destination (Join-Path $artifactRoot $uninstallName) -Force
@@ -77,7 +79,7 @@ if (!(Test-Path -LiteralPath $package)) { throw 'The app package was not created
 $digest = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash
 & dotnet publish $setupProject -p:PackageSha256=$digest -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:NuGetAudit=false `
+    -p:EnableCompressionInSingleFile=true -p:DebugType=None `
     -o $setupOutput
 if ($LASTEXITCODE -ne 0) { throw 'Setup did not compile.' }
 

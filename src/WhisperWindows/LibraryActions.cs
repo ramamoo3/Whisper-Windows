@@ -9,8 +9,10 @@ namespace WhisperWindows;
 public partial class MainWindow
 {
     private bool _deleting;
-
+    private Task? _deleteTask;
+    private Task? _readerEditTask;
     private ReadingWindow? _reader;
+    private string? _readerPath;
 
     private void ClearPreview()
     {
@@ -25,8 +27,9 @@ public partial class MainWindow
         if(_reader==null)
         {
             _reader=new ReadingWindow { Owner=this, Icon=Icon };
-            _reader.Closed+=(_,_)=>_reader=null;
+            _reader.Closed+=(_,_)=>{ _reader=null; _readerPath=null; };
         }
+        _readerPath=entry.Path;
         _reader.OpenNote(this,entry,markdown);
         if(!_reader.IsVisible) _reader.Show();
         if(_reader.WindowState==WindowState.Minimized) _reader.WindowState=WindowState.Normal;
@@ -66,18 +69,23 @@ public partial class MainWindow
                     paragraph.Inlines.Add(new Run(line.TrimStart('#',' ')));
                     transcript=line=="## Transcript";
                 }
-                else if(transcript && line.StartsWith('[') && line.IndexOf(": ",StringComparison.Ordinal) is int i && i>10)
+                else if(transcript && Notes.MatchTrackLine(line) is { Success: true } track)
                 {
-                    var speaker=new Run(line[..i]){FontSize=reading?14:12,FontWeight=FontWeights.SemiBold};
+                    int colon = line.IndexOf(':', 10);
+                    var speaker=new Run(colon > 0 ? line[..colon] : line){FontSize=reading?14:12,FontWeight=FontWeights.SemiBold};
                     speaker.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty,"TextFillColorSecondaryBrush");
                     paragraph.Margin=new Thickness(0,0,0,reading?16:8);
                     paragraph.Inlines.Add(speaker);
                     paragraph.Inlines.Add(new LineBreak());
-                    var words=new Run(line[(i+2)..]);
-                    if(turns!=null && next<turns.Count && turns[next].Display.Trim()==line)
+                    var words=new Run(track.Groups["speech"].Value);
+                    if(turns!=null)
                     {
-                        paragraph.Tag=turns[next++];
-                        words.Tag=paragraph.Tag;
+                        while(next<turns.Count && turns[next].Display.Trim()!=line) next++;
+                        if(next<turns.Count)
+                        {
+                            paragraph.Tag=turns[next++];
+                            words.Tag=paragraph.Tag;
+                        }
                     }
                     paragraph.Inlines.Add(words);
                 }
@@ -121,14 +129,17 @@ public partial class MainWindow
             throw new IOException("Finish the current task or reopen the note before editing.");
         var updated=heard==null ? Notes.Relabel(snapshot,row,value,all) : Notes.CorrectTurn(snapshot,row,offset,heard,value);
         string temp=entry.Path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        var token=_shutdown.Token;
+        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _readerEditTask=done.Task;
         _savingLabel=true;
         UpdateControls();
         try
         {
-            await File.WriteAllTextAsync(temp,updated,_shutdown.Token);
-            if(snapshot!=await File.ReadAllTextAsync(entry.Path,_shutdown.Token))
+            await File.WriteAllTextAsync(temp,updated,token);
+            if(snapshot!=await File.ReadAllTextAsync(entry.Path,token))
                 throw new IOException("This note changed on disk. Reopen it to see the latest copy.");
-            _shutdown.Token.ThrowIfCancellationRequested();
+            token.ThrowIfCancellationRequested();
             File.Move(temp,entry.Path,true);
             if(Files.SelectedItem is Entry visible && visible.Path==entry.Path)
             {
@@ -143,16 +154,23 @@ public partial class MainWindow
                 return (updated,"Text saved. Check available space or remove an entry in Dictionary to learn this spelling.");
             return (updated,"Text corrected and added to Dictionary. The summary is unchanged.");
         }
-        finally { _savingLabel=false; UpdateControls(); File.Delete(temp); }
+        finally
+        {
+            _savingLabel=false;
+            done.TrySetResult();
+            if(_readerEditTask==done.Task) _readerEditTask=null;
+            UpdateControls();
+            try { if(File.Exists(temp)) File.Delete(temp); }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     internal static bool CanRemove(string folder,Entry entry)
     {
         if(entry.Session!=null) return !entry.Session.Saved;
-        LocalSummary.CheckPath(entry.Path);
+        LocalSummary.CheckPath(entry.Path, allowCloud: true);
         var file=new FileInfo(entry.Path);
         return file.Exists && string.Equals(file.DirectoryName,Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)),StringComparison.OrdinalIgnoreCase)
-            && !file.Attributes.HasFlag(FileAttributes.ReparsePoint)
             && Regex.IsMatch(file.Name,@"\AWhisper (Meeting|Dictation) \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2} [a-fA-F0-9]{32}\.md\z");
     }
 
@@ -169,17 +187,20 @@ public partial class MainWindow
         if(saved!=chosen.Length) prompt+="\n\nSession-only dictations cannot be recovered.";
         if(!await ConfirmAsync(chosen.Length==1?"Delete this note?":$"Delete {chosen.Length} notes?",prompt,"Delete")) return;
         if(_closing || _work!=null || _savingLabel || _saving.Count!=0 || Folder!=folder) return;
+        if(_reader!=null && _readerPath!=null && chosen.Any(x=>string.Equals(x.Path,_readerPath,StringComparison.OrdinalIgnoreCase)))
+            _reader.Close();
         _deleting=true;
         _search?.Cancel();
         CloseReview();
         Files.IsEnabled=SaveSession.IsEnabled=false;
         UpdateControls();
         int failed=0;
+        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _deleteTask=done.Task;
         try
         {
             var removed=new List<Entry>();
             // Windows shell file operations require an STA. Keep the dispatcher responsive.
-            var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread=new Thread(()=>
             {
                 try
@@ -196,7 +217,7 @@ public partial class MainWindow
                         catch(Exception) { /* Report the unremoved count below. */ }
                     }
                 }
-                finally {done.SetResult();}
+                finally {done.TrySetResult();}
             }) {IsBackground=true};
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
@@ -209,6 +230,8 @@ public partial class MainWindow
         catch(Exception ex) { LibraryStatus.Text=ex.Message; }
         finally
         {
+            done.TrySetResult();
+            if(_deleteTask==done.Task) _deleteTask=null;
             _deleting=false;
             Files.IsEnabled=SaveSession.IsEnabled=true;
             UpdateControls();

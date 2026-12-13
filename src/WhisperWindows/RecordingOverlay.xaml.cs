@@ -211,9 +211,19 @@ public partial class RecordingOverlay : Window
         Announce(Time,silent ? "No microphone signal. Check your mic." : "Recording");
     }
 
+    protected override void OnClosed(EventArgs e)
+    {
+        _timer.Stop();
+        if (_hwnd != IntPtr.Zero) HwndSource.FromHwnd(_hwnd)?.RemoveHook(WindowProc);
+        base.OnClosed(e);
+    }
+
     private void AnchorToPrimary()
     {
-        var work=(System.Windows.Forms.Screen.PrimaryScreen ?? System.Windows.Forms.Screen.AllScreens[0]).WorkingArea;
+        var screens=System.Windows.Forms.Screen.AllScreens;
+        var screen=System.Windows.Forms.Screen.PrimaryScreen ?? (screens.Length>0 ? screens[0] : null);
+        if(screen==null) return;
+        var work=screen.WorkingArea;
         SetWindowPos(_hwnd,IntPtr.Zero,work.Left,work.Top,0,0,PositionFlags | 1);
         double scale=GetDpiForWindow(_hwnd)/96d;
         var width=(int)Math.Round(Scene.Width*scale);
@@ -259,10 +269,20 @@ public partial class RecordingOverlay : Window
         if (_hwnd == IntPtr.Zero || HwndSource.FromHwnd(_hwnd)?.CompositionTarget is not { } target) return;
         var lightTheme = TryFindResource("TextFillColorPrimaryBrush") is Media.SolidColorBrush ink && ink.Color.R < 128;
         var highContrast = SystemParameters.HighContrast;
-        Edge.BorderBrush = highContrast ? System.Windows.SystemColors.WindowTextBrush
-            : new Media.SolidColorBrush(Media.Color.FromArgb(56,150,160,180));
-        Edge.Background = highContrast ? System.Windows.SystemColors.WindowBrush :
-            new Media.SolidColorBrush(lightTheme ? Media.Color.FromArgb(228,248,250,255) : Media.Color.FromArgb(226,22,26,36));
+        if (highContrast)
+        {
+            Edge.BorderBrush = System.Windows.SystemColors.WindowTextBrush;
+            Edge.Background = System.Windows.SystemColors.WindowBrush;
+        }
+        else
+        {
+            var border = new Media.SolidColorBrush(Media.Color.FromArgb(56,150,160,180));
+            border.Freeze();
+            var bg = new Media.SolidColorBrush(lightTheme ? Media.Color.FromArgb(228,248,250,255) : Media.Color.FromArgb(226,22,26,36));
+            bg.Freeze();
+            Edge.BorderBrush = border;
+            Edge.Background = bg;
+        }
         Readouts.SetValue(System.Windows.Documents.TextElement.ForegroundProperty,
             highContrast ? System.Windows.SystemColors.WindowTextBrush : lightTheme ? Media.Brushes.MidnightBlue : Media.Brushes.White);
         if(!highContrast && Ribbon.Preset!=FeedbackTheme.Default)

@@ -1,5 +1,6 @@
 # Per-user removal. Build-Setup embeds the package file list below.
 # No administrator access, wildcard deletes, recursive deletes or external model library operations.
+param([switch]$Silent)
 $packageList = @'
 __WHISPER_PACKAGE_FILES__
 '@
@@ -140,6 +141,9 @@ function Get-WhisperDataPlan([string]$Data) {
                         if (!$file -or $file -is [array]) { throw 'Invalid file' }
                         $item = [IO.FileInfo]::new($file)
                         if ($item.Length -ne $asset.Size -or $item.LastWriteTimeUtc.Ticks -ne $asset.Modified) { throw 'Changed file' }
+                        if ($asset.PSObject.Properties['Sha256'] -and $asset.Sha256) {
+                            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $asset.Sha256) { throw 'Changed file' }
+                        }
                         $owned += $file
                         $dir = $item.DirectoryName
                         while ($dir -and $dir.StartsWith($folder+'\',[StringComparison]::OrdinalIgnoreCase)) {
@@ -264,13 +268,16 @@ function Confirm-WhisperRemoval($Plan) {
 # Dot sourcing loads the same planning and removal functions for isolated tests.
 if ($MyInvocation.InvocationName -eq '.') { return }
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms
-[Windows.Forms.Application]::EnableVisualStyles()
+if (!$Silent) {
+    Add-Type -AssemblyName System.Windows.Forms
+    [Windows.Forms.Application]::EnableVisualStyles()
+}
 $title = 'Whisper Windows'
 $mutex = [Threading.Mutex]::new($false,'Local\WhisperWindows.Setup')
 $locked = $false
+$exitCode = 0
 try {
-    $locked = $mutex.WaitOne(0)
+    try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (!$locked) { throw 'Setup is already running.' }
     $local = [Environment]::GetFolderPath('LocalApplicationData')
     $install = [IO.Path]::Combine($local,'Programs',$title)
@@ -279,18 +286,37 @@ try {
     $scriptFile = [IO.Path]::Combine($install,'Uninstall-WhisperWindows.ps1')
     $package = @(Get-WhisperPackagePaths $install $packageList)
     if (![IO.File]::Exists($exe) -and ![IO.File]::Exists($scriptFile)) { throw 'No Whisper Windows installation was found.' }
+    if ($Silent -and (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue)) {
+        $evt = $null
+        if ([Threading.EventWaitHandle]::TryOpenExisting('Local\WhisperWindows.Shutdown',[ref]$evt)) {
+            try { [void]$evt.Set() } finally { $evt.Dispose() }
+            for ($i=0; $i -lt 30 -and (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue); $i++) {
+                Start-Sleep -Milliseconds 200
+            }
+        }
+    }
     if (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue) { throw 'Quit Whisper Windows from the system tray first. Save any session dictations you want to keep.' }
     $plan = Get-WhisperDataPlan $data
-    $answer = Confirm-WhisperRemoval $plan
+    $answer = if ($Silent) { @{ Delete = @() } } else { Confirm-WhisperRemoval $plan }
     if (!$answer) { return }
     if (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue) { throw 'Quit Whisper Windows before uninstalling.' }
     Set-Location -LiteralPath $local
     [Environment]::CurrentDirectory = $local
     Remove-WhisperContent $plan $answer.Delete $package $install $data
-    $link = [IO.Path]::Combine([Environment]::GetFolderPath('Programs'),"$title.lnk")
-    if ([IO.File]::Exists($link)) {
-        $shell = New-Object -ComObject WScript.Shell
-        if ($shell.CreateShortcut($link).TargetPath -eq $exe) { Remove-WhisperFiles @($link) }
+    $shell = $null
+    foreach ($entry in @(
+        @{ Link = [IO.Path]::Combine([Environment]::GetFolderPath('Programs'),"$title.lnk"); Strict = $true },
+        @{ Link = [IO.Path]::Combine([Environment]::GetFolderPath('DesktopDirectory'),"$title.lnk"); Strict = $false }
+    )) {
+        try {
+            if ([IO.File]::Exists($entry.Link) -and !([IO.File]::GetAttributes($entry.Link) -band [IO.FileAttributes]::ReparsePoint)) {
+                if ($null -eq $shell) { $shell = New-Object -ComObject WScript.Shell }
+                if ($shell.CreateShortcut($entry.Link).TargetPath -ieq $exe) {
+                    if ($entry.Strict) { Remove-WhisperFiles @($entry.Link) }
+                    else { [IO.File]::Delete($entry.Link) }
+                }
+            }
+        } catch { if ($entry.Strict) { throw } }
     }
     $run = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run',$true)
     if ($run) {
@@ -303,14 +329,19 @@ try {
     }
     Remove-WhisperFiles @($scriptFile)
     Remove-WhisperEmptyDirectory $install
-    $message = 'Whisper Windows was removed. Unselected personal files and unrelated files were left in place.'
-    if ([IO.Directory]::Exists($install)) {
-        $message += "`n`nFiles or folders remain here. Review them before reinstalling.`n$install"
+    if (!$Silent) {
+        $message = 'Whisper Windows was removed. Unselected personal files and unrelated files were left in place.'
+        if ([IO.Directory]::Exists($install)) {
+            $message += "`n`nFiles or folders remain here. Review them before reinstalling.`n$install"
+        }
+        [void][Windows.Forms.MessageBox]::Show($message,$title)
     }
-    [void][Windows.Forms.MessageBox]::Show($message,$title)
 } catch {
-    [void][Windows.Forms.MessageBox]::Show("Uninstall did not finish.`n$($_.Exception.Message)",$title,'OK','Warning')
+    $exitCode = 1
+    if ($Silent) { [Console]::Error.WriteLine($_.Exception.Message) }
+    else { [void][Windows.Forms.MessageBox]::Show("Uninstall did not finish.`n$($_.Exception.Message)",$title,'OK','Warning') }
 } finally {
     if ($locked) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
 }
+if ($exitCode) { exit $exitCode }

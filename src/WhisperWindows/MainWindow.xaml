@@ -273,7 +273,7 @@
   </DockPanel>
   <Grid Grid.Column="1" Margin="22,0,18,0">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-   <TextBlock x:Name="PageTitle" Text="Dictation" FontSize="30" FontWeight="SemiBold" Margin="0,21,0,18"/>
+   <TextBlock x:Name="PageTitle" Text="Record" FontSize="30" FontWeight="SemiBold" Margin="0,21,0,18"/>
    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
     <StackPanel x:Name="Activity" Orientation="Horizontal" Visibility="Collapsed">
     <local:VoiceRibbon x:Name="ActivityArt" Width="78" Height="54" ClipToBounds="True"/>
@@ -637,7 +637,7 @@
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Select the misheard phrase in History and choose Teach spelling. Check both spellings, then choose Learn. Use Suggest from this session to find repeated names, or forget a correction in Dictionary. Rules apply to future dictations and meetings on this PC. Saved notes stay intact."/>
        </Expander>
        <Expander x:Name="FolderGuide" Header="Where do my files go?" Margin="0,2">
-        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Notes folder — Saved meetings and dictations are Markdown files. Changing this folder leaves existing notes where they are.&#xA;&#xA;Models — Speech and speaker files live here. LocalSummaries contains the active summary model and llama.cpp. Use Change under Storage to move them together.&#xA;&#xA;App data — Settings, shortcuts, bar position and local usage totals. Temp holds meeting audio during processing. Dictation audio stays in memory."/>
+        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Notes folder — Saved meetings and dictations are Markdown files. Changing this folder leaves existing notes where they are.&#xA;&#xA;Models — Speech and speaker files live here. LocalSummaries contains the active summary model and llama.cpp. Use Change under Storage to move them together.&#xA;&#xA;App data — Settings, shortcuts, learned spellings, bar position and local usage totals (in plain-text settings.json). Temp holds meeting audio during processing. Dictation audio stays in memory; dictated text is also placed on the Windows clipboard."/>
        </Expander>
        <Expander Header="How do I switch models?" Margin="0,2">
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Select a model and choose Download &amp; use. Keep enough free space for both copies during the switch. After verification and setup, the previous app-managed model is removed. Transcript only and Source excerpts need no summary model."/>
@@ -649,7 +649,7 @@
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="The microphone has been quiet. Check mute, Windows microphone access and the selected input. PC playback is monitored separately. A warning does not stop the recording."/>
        </Expander>
        <Expander Header="How do I uninstall Whisper Windows?" Margin="0,2">
-        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Save any session dictations you want to keep. Quit Whisper Windows from the system tray. In Windows Settings, open Apps → Installed apps → Whisper Windows → Uninstall. Leave personal file options unchecked to keep your notes and recordings. Setup removes the app, settings and verified model files."/>
+        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Save any session dictations you want to keep. Quit Whisper Windows from the system tray. In Windows Settings, open Apps → Installed apps → Whisper Windows → Uninstall. Leave personal file options unchecked to keep your notes and recordings. The uninstaller removes the app, settings and verified model files."/>
        </Expander>
       </StackPanel>
      </Border>

@@ -35,6 +35,7 @@ public partial class MainWindow
             if(AnimationChoice.SelectedIndex<0) return;
             _preset=(FeedbackTheme)AnimationChoice.SelectedIndex;
             ApplyAnimation();
+            if(_loadingPreferences) return;
             PreviewAnimation();
             if(layoutOnly) return;
             _settings.Animation=_preset.ToString();

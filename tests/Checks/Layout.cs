@@ -7,6 +7,7 @@ static class Layout
 {
     internal static void CheckScreens(string theme)
     {
+        Directory.CreateDirectory(".local-build");
         var app=new App();
         app.InitializeComponent();
 #pragma warning disable WPF0001
@@ -262,6 +263,7 @@ static class Layout
             }
         }
         using var process=System.Diagnostics.Process.GetCurrentProcess();
+        int? baselineHandles=null;
         for(int batch=0;batch<4;batch++)
         {
             for(int i=0;i<50;i++)
@@ -272,6 +274,9 @@ static class Layout
             GC.Collect();
             GC.WaitForPendingFinalizers();
             process.Refresh();
+            baselineHandles ??= process.HandleCount;
+            if (process.HandleCount - baselineHandles.Value > 200)
+                throw new Exception($"Handle leak detected during tour cycles: {baselineHandles.Value} -> {process.HandleCount}");
             Console.WriteLine($"{theme} {(batch+1)*50} tour cycles, managed heap {GC.GetTotalMemory(true)} bytes, {process.HandleCount} handles");
         }
         Console.WriteLine($"PASS {theme} layouts");

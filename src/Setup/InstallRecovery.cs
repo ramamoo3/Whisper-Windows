@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 
 namespace WhisperWindows.Setup;
@@ -14,14 +15,62 @@ internal static class InstallRecovery
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
+    private static bool IsLegacyAppFile(string relative)
+    {
+        var normalized = relative.Replace('/', '\\');
+        if (normalized.Equals("WhisperWindows.exe", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals("WhisperWindows.pdb", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals("README.md", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals("THIRD-PARTY-NOTICES.md", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals("LICENSE", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals(@"Assets\whisper-windows-neon.ico", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!normalized.Contains('\\'))
+            return normalized.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                   normalized.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+        if (normalized.StartsWith(@"runtimes\", StringComparison.OrdinalIgnoreCase))
+            return normalized.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+        if (normalized.StartsWith(@"licenses\", StringComparison.OrdinalIgnoreCase))
+            return normalized.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
+    private static bool IsLegacyRelease(string folder)
+    {
+        var exe = Path.Combine(folder, "WhisperWindows.exe");
+        if (!File.Exists(exe) || (File.GetAttributes(exe) & FileAttributes.ReparsePoint) != 0) return false;
+        var info = FileVersionInfo.GetVersionInfo(exe);
+        if (!string.Equals(info.ProductName, "Whisper Windows", StringComparison.Ordinal)) return false;
+        return info.FileMajorPart == 0 && info.FileMinorPart < 61;
+    }
+
     // Read the installed package list as data. Never run the previous script.
     // Walk the directory ourselves so a manifest cannot direct cleanup elsewhere.
     public static void CheckUpgrade(string folder)
     {
         const string script="Uninstall-WhisperWindows.ps1";
         var manifest=Path.Combine(folder,script);
-        if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0 ||
-           !File.Exists(manifest) || (File.GetAttributes(manifest)&FileAttributes.ReparsePoint)!=0)
+        if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)
+            throw new IOException("Cannot verify the previous installation. Move the app folder to a safe location first.");
+        if(!File.Exists(manifest))
+        {
+            if(!IsLegacyRelease(folder))
+                throw new IOException("Cannot verify the previous installation. Move the app folder to a safe location first.");
+            void WalkLegacy(string dir)
+            {
+                foreach(var item in new DirectoryInfo(dir).EnumerateFileSystemInfos())
+                {
+                    if((item.Attributes&FileAttributes.ReparsePoint)!=0)
+                        throw new IOException("Move linked files or folders out of the app directory before updating.");
+                    if(item is DirectoryInfo sub) WalkLegacy(sub.FullName);
+                    else if(!IsLegacyAppFile(Path.GetRelativePath(folder,item.FullName)))
+                        throw new IOException($"Move this extra file outside the app directory before updating:\n{item.FullName}");
+                }
+            }
+            WalkLegacy(folder);
+            return;
+        }
+        if((File.GetAttributes(manifest)&FileAttributes.ReparsePoint)!=0)
             throw new IOException("Cannot verify the previous installation. Move the app folder to a safe location first.");
         var paths=new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase){script};
         bool started=false,finished=false;

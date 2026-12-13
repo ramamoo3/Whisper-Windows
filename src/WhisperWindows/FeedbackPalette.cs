@@ -18,7 +18,12 @@ internal readonly record struct FeedbackPalette(int First,int Last,int Base)
         _=>new(0x86b7ff,0xcebafa,0x171921)
     };
     private static Color Tone(int c,byte a=255)=>Color.FromArgb(a,(byte)(c>>16),(byte)(c>>8),(byte)c);
-    internal static SolidColorBrush Paint(int c,byte a=255)=>new(Tone(c,a));
+    internal static SolidColorBrush Paint(int c,byte a=255)
+    {
+        var brush=new SolidColorBrush(Tone(c,a));
+        brush.Freeze();
+        return brush;
+    }
     internal static int Mix(int a,int b,double f)
     {
         int Channel(int shift)=>(int)(((a>>shift)&255)*(1-f)+((b>>shift)&255)*f);
@@ -27,7 +32,9 @@ internal readonly record struct FeedbackPalette(int First,int Last,int Base)
     internal Brush Panel(bool light)
     {
         int bg=light?0xffffff:Base;
-        return new LinearGradientBrush(Tone(Mix(bg,First,light?.06:.095)),Tone(Mix(bg,Last,.055)),28);
+        var brush=new LinearGradientBrush(Tone(Mix(bg,First,light?.06:.095)),Tone(Mix(bg,Last,.055)),28);
+        brush.Freeze();
+        return brush;
     }
 }
 
@@ -53,7 +60,6 @@ public partial class MainWindow
         {
             foreach(string key in ColorKeys) Resources.Remove(key);
             NavigationTint.Background=ContentSurface.Background=null;
-            RecordSurface.ClearValue(System.Windows.Controls.Control.BackgroundProperty);
             return false;
         }
 
@@ -65,12 +71,13 @@ public partial class MainWindow
         Resources[ColorKeys[2]]=FeedbackPalette.Paint(accent);
         Resources[ColorKeys[3]]=FeedbackPalette.Paint(accent,38);
         Resources[ColorKeys[4]]=FeedbackPalette.Paint(accent,19);
-        RecordSurface.Background=FeedbackPalette.Paint(accent);
-        NavigationTint.Background=new LinearGradientBrush(
+        var navBrush=new LinearGradientBrush(
             FeedbackPalette.Paint(FeedbackPalette.Mix(bg,c.First,.15),217).Color,
             FeedbackPalette.Paint(FeedbackPalette.Mix(bg,c.Last,.14),231).Color,81);
+        navBrush.Freeze();
+        NavigationTint.Background=navBrush;
         ContentSurface.Background=FeedbackPalette.Paint(FeedbackPalette.Mix(bg,light?0xeeeeff:0x010209,.48));
-        Stage.Background=new RadialGradientBrush
+        var stageBrush=new RadialGradientBrush
         {
             RadiusX=.64,RadiusY=.94,
             GradientStops={
@@ -78,6 +85,8 @@ public partial class MainWindow
                 new(FeedbackPalette.Paint(FeedbackPalette.Mix(0x030611,c.Last,.07)).Color,.58),
                 new(Color.FromRgb(4,6,16),1)}
         };
+        stageBrush.Freeze();
+        Stage.Background=stageBrush;
         return true;
     }
 }

@@ -8,11 +8,13 @@ internal enum PasteOutcome { NoTarget, Blocked, Sent }
 
 internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? ElementId)
 {
+    private static readonly bool CurrentElevated = CheckProcessElevated(GetCurrentProcess());
     public static IntPtr ForegroundWindow => GetForegroundWindow();
 
     public static Task<PasteTarget?> CaptureAsync(IntPtr window)
     {
-        var focus = GetFocusWindow(window, out _);
+        var (valid, focus, _) = GetFocusWindow(window);
+        if (!valid) return Task.FromResult<PasteTarget?>(null);
         return Task.Run(() => Read(window, focus));
     }
 
@@ -31,21 +33,20 @@ internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? Ele
             var current = await Task.Run(() => Read(target.Window, target.FocusWindow), token)
                 .WaitAsync(TimeSpan.FromMilliseconds(450), token);
             if (current is null || current.Window != ForegroundWindow) return PasteOutcome.NoTarget;
-            if (target.ElementId is not null &&
-                (current.ElementId is null || !target.ElementId.AsSpan().SequenceEqual(current.ElementId)))
+            if ((target.ElementId is not null || current.ElementId is not null) &&
+                (target.ElementId is null || current.ElementId is null || !target.ElementId.AsSpan().SequenceEqual(current.ElementId)))
                 return PasteOutcome.NoTarget;
-            if (GetFocusWindow(target.Window, out _) != target.FocusWindow) return PasteOutcome.NoTarget;
+            var (validFocus, liveFocus, _) = GetFocusWindow(target.Window);
+            if (!validFocus || liveFocus != target.FocusWindow) return PasteOutcome.NoTarget;
 
             // Never paste an unrelated clipboard item if another app replaced it while we waited.
-            try
-            {
-                if (!string.Equals(System.Windows.Clipboard.GetText(), transcript, StringComparison.Ordinal))
-                    return PasteOutcome.Blocked;
-            }
-            catch (COMException) { return PasteOutcome.Blocked; }
+            if (!await TranscriptClipboard.MatchesAsync(transcript, System.Windows.Clipboard.GetText, token))
+                return PasteOutcome.Blocked;
 
             token.ThrowIfCancellationRequested();
             if (ModifiersDown() || ForegroundWindow != target.Window) return PasteOutcome.Blocked;
+            // UIPI silently drops SendInput to elevated windows while still returning keys.Length.
+            if (!CurrentElevated && IsWindowElevated(target.Window)) return PasteOutcome.Blocked;
             Input[] keys = [Key(0xA2), Key(0x56), Key(0x56, true), Key(0xA2, true)];
             var sent = SendInput((uint)keys.Length, keys, Marshal.SizeOf<Input>());
             if (sent > 0 && sent < keys.Length)
@@ -61,11 +62,22 @@ internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? Ele
     private static PasteTarget? Read(IntPtr window, IntPtr expectedFocus)
     {
         if (window == IntPtr.Zero || window != ForegroundWindow) return null;
-        var focus = GetFocusWindow(window, out var hasCaret);
-        if (focus != expectedFocus) return null;
+        var (valid, focus, hasCaret) = GetFocusWindow(window);
+        if (!valid || focus != expectedFocus) return null;
         try
         {
             var focused = AutomationElement.FocusedElement;
+            if (focused is not null)
+            {
+                var focusedProps = focused.Current;
+                if (focusedProps.IsPassword || !focusedProps.IsEnabled) return null;
+                if (focusedProps.ControlType == ControlType.Button ||
+                    focusedProps.ControlType == ControlType.MenuItem ||
+                    focusedProps.ControlType == ControlType.Hyperlink ||
+                    focusedProps.ControlType == ControlType.CheckBox ||
+                    focusedProps.ControlType == ControlType.RadioButton)
+                    return null;
+            }
             var element = focused;
             for (var depth = 0; depth < 12 && element is not null; depth++, element = TreeWalker.RawViewWalker.GetParent(element))
             {
@@ -97,25 +109,50 @@ internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? Ele
 
             PasteTarget? Matched()
             {
-                if (window != ForegroundWindow || focus != GetFocusWindow(window, out _)) return null;
-                return new PasteTarget(window, focus, focused?.GetRuntimeId());
+                var (stillValid, currentFocus, _) = GetFocusWindow(window);
+                if (!stillValid || window != ForegroundWindow || focus != currentFocus) return null;
+                var runtimeId = focused?.GetRuntimeId();
+                if (!hasCaret && runtimeId is null) return null;
+                return new PasteTarget(window, focus, runtimeId);
             }
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException)
+        catch (Exception ex) when (ex is COMException or ElementNotAvailableException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
         {
             return null;
         }
     }
 
-    private static IntPtr GetFocusWindow(IntPtr window, out bool hasCaret)
+    private static (bool Valid, IntPtr Focus, bool HasCaret) GetFocusWindow(IntPtr window)
     {
-        hasCaret = false;
-        var thread = GetWindowThreadProcessId(window, IntPtr.Zero);
-        if (thread == 0) return IntPtr.Zero;
+        var thread = GetWindowThreadProcessId(window, out _);
+        if (thread == 0) return (false, IntPtr.Zero, false);
         var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
-        if (!GetGUIThreadInfo(thread, ref info) || (info.Flags & 0x001E) != 0) return IntPtr.Zero;
-        hasCaret = info.Focus != IntPtr.Zero && info.Focus == info.Caret;
-        return info.Focus;
+        if (!GetGUIThreadInfo(thread, ref info) || (info.Flags & 0x001E) != 0) return (false, IntPtr.Zero, false);
+        bool hasCaret = info.Focus != IntPtr.Zero && info.Focus == info.Caret;
+        return (true, info.Focus, hasCaret);
+    }
+
+    private static bool IsWindowElevated(IntPtr window)
+    {
+        _ = GetWindowThreadProcessId(window, out uint pid);
+        if (pid == 0) return false;
+        const uint ProcessQueryLimitedInformation = 0x1000;
+        var process = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+        if (process == IntPtr.Zero) return true; // Access denied typically indicates higher integrity / protected process.
+        try { return CheckProcessElevated(process); }
+        finally { CloseHandle(process); }
+    }
+
+    private static bool CheckProcessElevated(IntPtr process)
+    {
+        const uint TokenQuery = 0x0008;
+        const uint TokenElevationClass = 20;
+        if (!OpenProcessToken(process, TokenQuery, out var token)) return false;
+        try
+        {
+            return GetTokenInformation(token, TokenElevationClass, out uint elevated, sizeof(uint), out _) && elevated != 0;
+        }
+        finally { CloseHandle(token); }
     }
 
     public static bool IsDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -123,14 +160,40 @@ internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? Ele
 
     private static Input Key(ushort vk, bool up = false) => new()
     {
-        Type = 1, Data = new InputData { Keyboard = new KeyboardInput { VirtualKey = vk, Flags = up ? 2u : 0u } }
+        Type = 1,
+        Data = new InputData
+        {
+            Keyboard = new KeyboardInput
+            {
+                VirtualKey = vk,
+                ScanCode = (ushort)MapVirtualKeyW(vk, 0),
+                Flags = up ? 2u : 0u
+            }
+        }
     };
 
-    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr processId);
-    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
-    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
-    [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern IntPtr GetForegroundWindow();
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern short GetAsyncKeyState(int key);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern uint MapVirtualKeyW(uint code, uint mapType);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)] private static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)] private static extern IntPtr GetCurrentProcess();
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)] private static extern bool CloseHandle(IntPtr handle);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("advapi32.dll", ExactSpelling = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("advapi32.dll", ExactSpelling = true)] private static extern bool GetTokenInformation(IntPtr token, uint infoClass, out uint info, uint length, out uint returned);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct GuiThreadInfo

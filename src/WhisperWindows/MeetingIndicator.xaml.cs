@@ -49,10 +49,15 @@ public partial class MeetingIndicator : Window
     {
         try
         {
-            if(!System.IO.Directory.Exists(_savedFolder)) { Clock.Text="Folder unavailable"; return; }
-            using var process=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_savedFolder){UseShellExecute=true});
+            if(string.IsNullOrEmpty(_savedFolder)) { Clock.Text="Folder unavailable"; return; }
+            LocalSummary.CheckPath(_savedFolder, allowCloud: true);
+            var full = System.IO.Path.GetFullPath(_savedFolder);
+            if(!System.IO.Directory.Exists(full)) { Clock.Text="Folder unavailable"; return; }
+            var psi = new System.Diagnostics.ProcessStartInfo("explorer.exe"){UseShellExecute=false};
+            psi.ArgumentList.Add(full);
+            using var process=System.Diagnostics.Process.Start(psi);
         }
-        catch(System.ComponentModel.Win32Exception) { Clock.Text="Folder unavailable"; }
+        catch(Exception ex) when(ex is System.IO.IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { Clock.Text="Folder unavailable"; }
     }
 
     internal MeetingIndicator(Action stop)
@@ -86,9 +91,11 @@ public partial class MeetingIndicator : Window
 
     internal void Place(BarPlacement? saved=null)
     {
-        var screen=System.Windows.Forms.Screen.AllScreens.FirstOrDefault(s=>s.DeviceName==saved?.Monitor);
+        var screens=System.Windows.Forms.Screen.AllScreens;
+        var screen=screens.FirstOrDefault(s=>s.DeviceName==saved?.Monitor);
         if(screen==null) saved=null;
-        screen??=System.Windows.Forms.Screen.PrimaryScreen ?? System.Windows.Forms.Screen.AllScreens[0];
+        screen??=System.Windows.Forms.Screen.PrimaryScreen ?? (screens.Length>0 ? screens[0] : null);
+        if(screen==null) return;
         var work=screen.WorkingArea;
         var handle=new WindowInteropHelper(this).EnsureHandle();
         const uint flags=0x0015;

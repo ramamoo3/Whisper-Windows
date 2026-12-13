@@ -1,6 +1,6 @@
 # Recording and meeting notes
 
-**Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under Speech recognition and quit from the tray before reopening. To use AI summaries again, select a local model in Meeting summaries.
+**Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under Speech recognition and quit from the tray before reopening. To use AI summaries again, select a local model under **Settings → Meeting summaries** and choose **Download & use** (or **Apply** if already installed).
 
 ## Start a meeting
 
@@ -13,7 +13,7 @@
 
 ## Files and privacy
 
-The app detects its source tree and keeps settings, models, temporary audio and the default notes folder under `local-data`. Installed builds outside the repository use the per-user Whisper Windows folder. **Browse** changes where new notes are written and which folder Library searches. Existing notes stay in place. Files are unencrypted Markdown. Avoid shared or cloud-synced folders for confidential notes. Dictation saving and rule-based cleanup are opt-in. Library shows **Meeting** and **Quick dictation** entries with separate filters. History includes up to 50 recent session dictations. Unsaved entries say **Session only**. Choose **Save dictation** to keep one or enable **Auto-save new dictations** for future recordings. Clearing the session or quitting removes unsaved entries and leaves saved files intact.
+The app detects its source tree and keeps settings, models, temporary audio and the default notes folder under `local-data`. Installed builds outside the repository use the per-user Whisper Windows folder. **Browse** changes where new notes are written and which folder Library searches. Existing notes stay in place. Files are unencrypted Markdown. Avoid shared or cloud-synced folders for confidential notes. Dictation saving and rule-based cleanup are opt-in. Library shows **Meeting** and **Quick dictation** entries with separate filters. History includes up to 50 recent session dictations. Unsaved entries say **Session only**. Choose **Save** to keep one or enable **Auto-save new dictations** for future recordings. Clearing the session or quitting removes unsaved entries and leaves saved files intact.
 
 Temporary raw audio files are deleted when the recording session is disposed. At 48 kHz stereo float plus a mono microphone, allow around 1.5 GB per hour. A crash, a full disk, or an unavailable destination can lose audio. Keep the app open until transcription completes. Switching speech models removes only other known Whisper binaries with matching digests after loading the replacement.
 
@@ -35,7 +35,7 @@ The uninstaller removes the installed application, its Start menu and sign-in en
 
 ## Build and checks
 
-From the repository root with .NET 10 SDK on Windows x64, run `dotnet publish src/WhisperWindows -c Release -r win-x64 --self-contained true -o artifacts/Preview`. The source checkout excludes generated builds, private notes and model caches. Double-click **Start-Preview.cmd** in the project root after building. A fresh checkout uses Large v3 Turbo by default and includes llama.cpp for summaries.
+From the repository root with .NET 10 SDK on Windows x64, run `dotnet publish src/WhisperWindows -c Release -r win-x64 --self-contained true -o artifacts/Preview`. The source checkout excludes generated builds, private notes and model caches. Double-click **Start-Preview.cmd** in the project root after building. The build bundles `llama.cpp` automatically (cached in `.local-build/`); a fresh checkout uses Large v3 Turbo by default and downloads selected speech/summary weights on demand.
 
 Run `dotnet run --project tests/Checks` for the basic checks. For speaker benchmarks place the verified speaker models in `local-data/Models` and append `-- --voices <16k-mono.wav> 1800 0` to replay 30 minutes in Auto. Set duration to 0 to use the clip once. The final argument is the maximum voices per source (0 for Auto). For integration tests place `pyannote-segmentation-3.0.onnx` next to the voice model and append `-- <original-whisper-model-filename.bin> <wespeaker.onnx> <mono.wav>`. Use a short English sample starting immediately with a commitment due Friday. Use `--storage-live` for the optional model-download and replacement test (about 4.4 GB of network traffic).
 
@@ -49,13 +49,14 @@ The app checks download size and SHA-256, loads the replacement, saves the selec
 
 | Hardware tier | Optional downloads and estimated sizes |
 | --- | --- |
-| CPU | LFM3 1.7B · 1.10 GB |
 | Light | Qwen 3.5 2B · 1.28 GB |
+| Medium | [Qwen3 4B Instruct 2507](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) · 2.50 GB *(recommended with ≥8 GB free RAM + ≥4 GB GPU)* |
 | Medium | Qwen 3.5 4B · 2.74 GB |
-| Medium | [LokalBot v4 4B](https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF) · 2.74 GB |
+| Medium | [LokalBot v4 4B](https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF) · 2.74 GB *(community fine-tune)* |
 | Medium | [Gemma 4 E2B](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF) · 3.11 GB |
-| Heavy | [Granite 4.1 8B](https://huggingface.co/ibm-granite/granite-4.1-8b-GGUF) · 5.35 GB |
 | Heavy | Qwen 3.5 9B · 5.68 GB |
+
+*(Legacy installs using LiquidAI LFM3 1.7B or Granite 4.1 8B remain supported and cleanly removable, but are no longer offered as new downloads.)*
 
 
 ## Checking a summary
@@ -84,6 +85,6 @@ Summaries run in a private local process. The app stops it after writing a draft
 
 ## Reading and removing notes
 
-Choose **Library** and select a note. The list stays narrow so the reading area can grow. Select **Summarize meeting** to regenerate a draft from an existing transcript. To get prose, choose a local model under **Meeting summaries**.
+Choose **Library** and select a note. The list stays narrow so the reading area can grow. Select **Summarize** (or **Highlights** in Source excerpts mode) to regenerate a draft from an existing transcript. To switch between prose AI summaries and Source excerpts, select the desired option under **Settings → Meeting summaries**.
 
 Choose one note, Ctrl-click several, or Shift-click a range. Select **Delete** and review the confirmation. Saved Markdown files go to the Windows Recycle Bin where supported. Other drives may delete permanently. Removing a session-only dictation cannot be undone. Original imported audio files stay in place.

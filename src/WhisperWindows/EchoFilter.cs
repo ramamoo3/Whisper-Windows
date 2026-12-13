@@ -14,24 +14,33 @@ internal static partial class Notes
             var speech=m.Success ? m.Groups["speech"].Value : line;
             var stamp=m.Groups["time"].Value;
             TimeSpan.TryParseExact(stamp,@"hh\:mm\:ss",System.Globalization.CultureInfo.InvariantCulture,out var time);
-            var key=Regex.Replace(speech.ToLowerInvariant().Replace("’","'").Replace("gonna","going to")
-                .Replace("wanna","want to"),@"[^\p{L}\p{N}']+"," ").Trim();
+            var normalized = Regex.Replace(speech.ToLowerInvariant().Replace("’","'"),@"\bgonna\b","going to");
+            normalized = Regex.Replace(normalized,@"\bwanna\b","want to");
+            var key=Regex.Replace(normalized,@"[^\p{L}\p{N}']+"," ").Trim();
             return new Turn(line,m.Groups["speaker"].Value,m.Groups["source"].Value,(int)time.TotalSeconds,stamp,speech,key);
         }).ToArray();
         if(!rows.Any(r=>r.Source=="Mic") || !rows.Any(r=>r.Source=="PC")) return rows;
         // Anchor near-simultaneous word pairs across both tracks, independent
         // of speaker labels and Whisper's different segment boundaries.
-        var pc=rows.Where(r=>r.Source=="PC").SelectMany(r=>r.Key.Split(' ').Select(w=>(Word:w,r.Time))).ToArray();
+        var pc=rows.Where(r=>r.Source=="PC" && r.Key.Length>0).OrderBy(r=>r.Time)
+            .SelectMany(r=>r.Key.Split(' ',StringSplitOptions.RemoveEmptyEntries).Select(w=>(Word:w,r.Time))).ToArray();
         var mic=rows.Where(r=>r.Source=="Mic").ToArray();
-        var words=mic.SelectMany(r=>r.Key.Split(' ')).ToArray();
+        var micWords=mic.Select(r=>r.Key.Length==0 ? Array.Empty<string>() : r.Key.Split(' ',StringSplitOptions.RemoveEmptyEntries)).ToArray();
+        var words=micWords.SelectMany(w=>w).ToArray();
+        if(pc.Length==0 || words.Length==0) return rows;
         var matched=new bool[words.Length];
-        int offset=0,left=0,right=0;
-        var exact=new HashSet<Turn>();
-        foreach(var row in mic)
+        int offset=0,left=0,right=0,prevTime=int.MinValue;
+        var exactShort=new HashSet<Turn>(ReferenceEqualityComparer.Instance);
+        var exactLong=new HashSet<Turn>(ReferenceEqualityComparer.Instance);
+        for(int idx=0;idx<mic.Length;idx++)
         {
+            var row=mic[idx];
+            int length=micWords[idx].Length;
+            if(length==0) continue;
+            if(row.Time<prevTime) { left=0; right=0; }
+            prevTime=row.Time;
             while(left<pc.Length && pc[left].Time<row.Time-12) left++;
             while(right<pc.Length && pc[right].Time<=row.Time+9) right++;
-            int length=row.Key.Count(c=>c==' ')+1;
             for(int i=offset;i<offset+length;i++)
             {
                 for(int j=left;j<right;j++)
@@ -40,19 +49,26 @@ internal static partial class Notes
                     if(i>0 && j>0 && pc[j-1].Word==words[i-1] ||
                        i+1<words.Length && j+1<pc.Length && pc[j+1].Word==words[i+1]) matched[i]=true;
                     if(i==offset && length>=3 && j+length<=right &&
-                        Enumerable.Range(0,length).All(n=>words[i+n]==pc[j+n].Word)) exact.Add(row);
+                        Enumerable.Range(0,length).All(n=>words[i+n]==pc[j+n].Word))
+                    {
+                        exactShort.Add(row);
+                        if(length>=5 && pc[j].Time>=row.Time-4 && pc[j].Time<=row.Time+6) exactLong.Add(row);
+                    }
                 }
             }
             offset+=length;
         }
         offset=0;
         bool playbackDominates=words.Length>=120 && matched.Count(x=>x)>=words.Length*.88;
-        var suppress=new HashSet<Turn>(exact);
+        // Without acoustic dominance, require >=5 matched words within a tight window so short headphone replies survive.
+        var suppress=new HashSet<Turn>(playbackDominates ? exactShort : exactLong, ReferenceEqualityComparer.Instance);
         left=right=0;
+        prevTime=int.MinValue;
         for(int i=0;i<mic.Length;i++)
         {
             var row=mic[i];
-            int length=row.Key.Count(c=>c==' ')+1;
+            int length=micWords[i].Length;
+            if(length==0) continue;
             int end=offset+length;
             int count=matched.AsSpan(offset,length).Count(true);
             bool before=i>0 && row.Time-mic[i-1].Time<=8 && offset>=5 && matched.AsSpan(offset-5,5).Count(true)>=4;
@@ -63,6 +79,8 @@ internal static partial class Notes
                 suppress.Add(row);
             if(playbackDominates && !suppress.Contains(row))
             {
+                if(row.Time<prevTime) { left=0; right=0; }
+                prevTime=row.Time;
                 while(left<pc.Length && pc[left].Time<row.Time-8) left++;
                 while(right<pc.Length && pc[right].Time<=row.Time+6) right++;
                 var nearby=pc[left..right].Select(w=>w.Word).ToHashSet();
@@ -81,14 +99,18 @@ internal static partial class Notes
     internal static string ReadableTranscript(string text)
     {
         var groups=new List<Turn>();
+        int lastTime=0;
         foreach(var r in WithoutEcho(text))
         {
             if(groups.Count>0 && r.Source!="" && r.Speaker is not ("unknown" or "overlap") &&
                 groups[^1] is var last && last.Source==r.Source && last.Speaker==r.Speaker &&
                 r.Time-last.Time<22 && last.Speech.Length+r.Speech.Length<420 &&
-                (r.Time-last.Time<10 || !Regex.IsMatch(last.Speech,@"[.?!]$")))
+                (r.Time-lastTime<10 || !Regex.IsMatch(last.Speech,@"[.?!]$")))
+            {
                 groups[^1]=last with {Raw=last.Raw+" "+r.Speech,Speech=last.Speech+" "+r.Speech};
-            else groups.Add(r);
+                lastTime=r.Time;
+            }
+            else { groups.Add(r); lastTime=r.Time; }
         }
         return string.Join("\n\n",groups.Select(r=>r.Raw))+"\n";
     }
@@ -106,8 +128,16 @@ internal static partial class Notes
         try
         {
             await File.WriteAllTextAsync(temp,text,token);
-            if(snapshot==await File.ReadAllTextAsync(path,token)) File.Move(temp,path,true);
+            if(snapshot==await File.ReadAllTextAsync(path,token))
+            {
+                token.ThrowIfCancellationRequested();
+                File.Move(temp,path,true);
+            }
         }
-        finally {File.Delete(temp);}
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 }

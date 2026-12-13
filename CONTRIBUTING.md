@@ -8,7 +8,7 @@ Bug reports and focused improvements are welcome. Please do not include recordin
 2. Clone the repository and run `./scripts/Build-Setup.ps1` in PowerShell from the repository root.
 3. The installer is written to `artifacts/Whisper-Windows-Setup.exe`. Build outputs under `artifacts/` are generated locally and should not be committed.
 
-The first build restores the pinned NuGet packages. The build script packages the `win-x64` app and installer; it never downloads or embeds speech model weights. The model is downloaded by the app on first run.
+The first build restores the pinned NuGet packages, downloads the SHA-256-verified `llama.cpp` Windows x64 Vulkan binary archive (`llama-b13146.zip`, cached in `.local-build/`), and extracts only `llama-server.exe`, required runtime DLLs, and licenses into the `llama/` content folder alongside the app instead of embedding the full archive in `WhisperWindows.dll`, so internet access is required on a fresh checkout. The build script never downloads or embeds speech or LLM model weights — those are downloaded by the app on demand.
 
 ## Issue details
 

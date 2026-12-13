@@ -2,7 +2,7 @@
 
 Turn speech into text in the app you’re using, or record a meeting and come back to searchable notes. Whisper Windows runs English transcription, speaker detection and optional AI summaries on your PC. Once your models are downloaded, you can work offline.
 
-**[Download v0.63 for Windows 11 x64](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.63/Whisper-Windows-Setup.exe)** · [Release notes](https://github.com/ramamoo3/Whisper-Windows/releases/tag/v0.63) · [Getting started](#getting-started) · [Screenshots](#screenshots)
+**[Download v0.63.1 for Windows 11 x64](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe)** · [Release notes](https://github.com/ramamoo3/Whisper-Windows/releases/latest) · [Getting started](#getting-started) · [Update notes](#update-notes-v0631) · [Screenshots](#screenshots)
 
 [![Whisper Windows v0.63 with the Aurora theme, meeting recorder and dictation controls](docs/images/launch-063.png)](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.62/Whisper-Windows-Neon.mp4)
 
@@ -27,14 +27,22 @@ Turn speech into text in the app you’re using, or record a meeting and come ba
 
 ## Getting started
 
-1. **[Download the installer](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.63/Whisper-Windows-Setup.exe)** and run it on Windows 11 x64. Setup adds Whisper Windows to Start. If upgrading manually, save session-only dictations and quit from the tray first.
+1. **[Download the installer](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe)** and run it on Windows 11 x64. Setup adds Start menu and optional Desktop shortcuts, prompts to close any running Whisper Windows instance cleanly when updating, and checks for the Visual C++ runtime automatically (run `Whisper-Windows-Setup.exe /S` for silent install).
 2. **Choose a speech model** in the tour. Start with **Base English** (141 MiB) on a laptop or **Large v3 Turbo** (547 MiB) for more detail. Set your folders and shortcuts. Choose **Transcript only** to skip the optional summary download.
 3. **Try dictation** when you see **Ready to dictate**. Click a text field, hold **Win + Ctrl + .** (period), speak and release. If the app can’t confirm where to paste, use **Ctrl + V**.
 4. **Try a meeting** with everyone’s permission. Check the audio sources under **Notes**, then press **Win + Ctrl + ,** (comma) to start. Press again to stop. Open **Library** to read the result.
 
-The installer is about 192 MB and includes .NET and llama.cpp. Models download separately. The installer is unsigned, so Windows may display a warning. Use the official GitHub release. See the [installation and removal guide](docs/INSTALLATION.md) for requirements and update instructions.
+The installer includes .NET and llama.cpp as a single self-contained executable (models download separately) alongside release checksums in `SHA256SUMS.txt`. The installer is unsigned, so Windows may display a warning (**More info → Run anyway**). Use the official GitHub release. See the [installation and removal guide](docs/INSTALLATION.md) for requirements and update instructions.
 
 > Closing the main window leaves Whisper Windows in the tray. Recording continues until you stop it or reach your chosen auto-cutoff.
+
+## Update notes (v0.63.1)
+
+- **Faster local AI summaries & smaller runtime footprint:** Bundles only `llama-server.exe`, required DLLs, and licenses in `llama/` instead of embedding `llama.zip` in `WhisperWindows.dll`; enables Vulkan Flash Attention, Q8 KV cache, and 256 MiB prompt caching with standard-Vulkan and CPU fallbacks; uses single-pass grounded synthesis with selective repair only for unverified items.
+- **Faster Whisper dictation & smarter meeting chunking:** Multi-threaded Whisper inference, leading/trailing silence trimming, dynamic audio context sizing for clips under 20s, and 30-second rolling meeting buffers split at quiet pauses instead of fixed 28-second cuts.
+- **Faster diarization, Library search & overlays:** Scaled speaker-diarization threads with reused audio buffers, modified-time/size caching for Library note search, and faster glow-field rendering.
+- **Smoother Windows setup & updates:** Adds an optional Desktop shortcut, graceful close prompt when updating over a running app, automatic Visual C++ 2015–2022 Redistributable check, single-instance bring-to-front on relaunch, full **Settings → Apps** metadata, silent install/uninstall (`/S` and `-Silent`), `SHA256SUMS.txt` release digests, and WinGet manifest tooling.
+- **Reliability, upgrade & security fixes:** Fixes the in-app updater shutdown deadlock, restores v0.5.5 upgrade compatibility, strengthens crash-safe meeting audio preservation and multi-channel resampling, enforces strict local path/UNC/OneDrive reparse checks, verifies SHA-256 checksums on local summary receipts, upgrades `sherpa-onnx` to `2.0.3`, and gates CI releases on full test checks.
 
 ## Screenshots
 

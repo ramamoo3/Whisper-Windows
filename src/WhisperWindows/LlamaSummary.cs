@@ -37,7 +37,7 @@ internal static partial class LocalSummary
             1=>"Try for short, focused discussions (2–5 min). Check for missing topics in longer notes.",
             2=>"More detail in our 8-minute test, but inconsistent on shorter clips. Verify apparent agreement.",
             4=>"Fast drafts. Can miss topics or return excerpts for a short meeting.",
-            5=>"Meeting-tuned model. Review causal claims and disagreements.",
+            5=>"Community fine-tune (stevyhacker). Review causal claims and disagreements.",
             6=>"High memory use. May return excerpts instead of a full recap.",
             7=>"Try for meeting drafts. Check opinions, implied reasons and missing topics against the transcript.",
             _=>"CPU only. Try short clips. Longer replies may be incomplete."
@@ -90,8 +90,10 @@ internal static partial class LocalSummary
         }
         catch
         {
-            foreach(var file in written) File.Delete(file);
-            if(!Directory.EnumerateFileSystemEntries(to).Any()) Directory.Delete(to);
+            foreach(var file in written)
+                try { File.Delete(file); } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
+            try { if(Directory.Exists(to) && !Directory.EnumerateFileSystemEntries(to).Any()) Directory.Delete(to); }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
             throw;
         }
     }
@@ -106,16 +108,30 @@ internal static partial class LocalSummary
         Directory.CreateDirectory(path);
         try
         {
-            using(var zip=typeof(LocalSummary).Assembly.GetManifestResourceStream("llama.zip")
-                ?? throw new IOException("Reinstall Whisper Windows to restore llama.cpp."))
-            using(var archive=new ZipArchive(zip,ZipArchiveMode.Read))
-            foreach(var item in archive.Entries)
+            var bundled=Path.Combine(AppContext.BaseDirectory,"llama");
+            if(File.Exists(Path.Combine(bundled,"llama-server.exe")))
             {
-                token.ThrowIfCancellationRequested();
-                if(item.Name.EndsWith("-impl.dll") && item.Name!="llama-server-impl.dll") continue;
-                if(item.FullName!=item.Name || !(item.Name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)
-                    || item.Name=="llama-server.exe" || item.Name.StartsWith("LICENSE"))) continue;
-                item.ExtractToFile(Path.Combine(path,item.Name));
+                CheckPath(bundled);
+                foreach(var file in Directory.EnumerateFiles(bundled))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var name=Path.GetFileName(file);
+                    if(!IsLlamaRuntimeFile(name)) continue;
+                    CheckPath(file);
+                    File.Copy(file,Path.Combine(path,name));
+                }
+            }
+            else
+            {
+                using(var zip=typeof(LocalSummary).Assembly.GetManifestResourceStream("llama.zip")
+                    ?? throw new IOException("Reinstall Whisper Windows to restore llama.cpp."))
+                using(var archive=new ZipArchive(zip,ZipArchiveMode.Read))
+                foreach(var item in archive.Entries)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if(item.FullName!=item.Name || !IsLlamaRuntimeFile(item.Name)) continue;
+                    item.ExtractToFile(Path.Combine(path,item.Name));
+                }
             }
             if(!File.Exists(Path.Combine(path,"llama-server.exe"))) throw new IOException("Missing llama.cpp server.");
             await Weights[index].Ensure(path,progress,token);
@@ -128,11 +144,13 @@ internal static partial class LocalSummary
         }
         catch
         {
-            for(int attempt=Downloads.Single(x=>x.Name==tag).Tier=="CPU"?1:0;;attempt++)
+            for(int attempt=0;attempt<5;attempt++)
             {
                 try { Discard(path); break; }
-                catch(Exception ex) when(attempt<4 && ex is IOException or UnauthorizedAccessException)
-                { await Task.Delay(300); }
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+                {
+                    if(attempt<4) await Task.Delay(300);
+                }
             }
             throw;
         }
@@ -142,29 +160,45 @@ internal static partial class LocalSummary
     {
         try { if(!child.HasExited) child.Kill(entireProcessTree:true); }
         catch(InvalidOperationException) { }
-        catch(System.ComponentModel.Win32Exception) when(child.HasExited) { }
+        catch(System.ComponentModel.Win32Exception) { }
     }
+
+    private static bool IsLlamaRuntimeFile(string name) =>
+        !(name.EndsWith("-impl.dll",StringComparison.OrdinalIgnoreCase) && !name.Equals("llama-server-impl.dll",StringComparison.OrdinalIgnoreCase)) &&
+        (name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase) || name=="llama-server.exe" || name.StartsWith("LICENSE"));
 
     private static async Task RunLlama(string path,string tag,Func<Task> action,CancellationToken token)
     {
-        for(int attempt=Downloads.Single(x=>x.Name==tag).Tier=="CPU"?1:0;attempt<2;attempt++)
+        for(int attempt=Downloads.Single(x=>x.Name==tag).Tier=="CPU"?2:0;attempt<3;attempt++)
         {
             token.ThrowIfCancellationRequested();
             using var listener=new TcpListener(IPAddress.Loopback,0);
             listener.Start();
             var port=((IPEndPoint)listener.LocalEndpoint).Port;
             listener.Stop();
-            var key=Guid.NewGuid().ToString("N");
-            var alias=Guid.NewGuid().ToString("N");
+            var key=RandomNumberGenerator.GetHexString(32);
+            var alias=RandomNumberGenerator.GetHexString(32);
             var info=new ProcessStartInfo(Path.Combine(path,"llama-server.exe"))
                 {WorkingDirectory=path,UseShellExecute=false,CreateNoWindow=true};
-            foreach(var name in info.Environment.Keys.Where(x=>x.StartsWith("LLAMA_ARG_",StringComparison.OrdinalIgnoreCase)).ToArray())
+            foreach(var name in info.Environment.Keys.Where(x=>
+                x.StartsWith("LLAMA_",StringComparison.OrdinalIgnoreCase) ||
+                x.StartsWith("HF_",StringComparison.OrdinalIgnoreCase)).ToArray())
                 info.Environment.Remove(name);
+            info.Environment["LLAMA_API_KEY"]=key;
             foreach(var arg in new[]{"--model",Path.Combine(path,"summary.gguf"),"--host","127.0.0.1","--port",port.ToString(),
-                "--alias",alias,"--api-key",key,"--offline","--no-webui","--no-slots","--parallel","1",
-                "--ctx-size","8192","--cache-ram","0","--reasoning","off","--threads",Math.Clamp(Environment.ProcessorCount/2,1,8).ToString()})
+                "--alias",alias,"--offline","--no-webui","--no-slots","--parallel","1",
+                "--ctx-size","8192","--cache-ram","256","--reasoning","off","--threads",Math.Clamp(Environment.ProcessorCount/2,1,8).ToString()})
                 info.ArgumentList.Add(arg);
-            if(attempt==1) { info.ArgumentList.Add("--device"); info.ArgumentList.Add("none"); }
+            if(attempt==0)
+            {
+                foreach(var arg in new[]{"--flash-attn","on","--cache-type-k","q8_0","--cache-type-v","q8_0"})
+                    info.ArgumentList.Add(arg);
+            }
+            else if(attempt==2)
+            {
+                info.ArgumentList.Add("--device");
+                info.ArgumentList.Add("none");
+            }
             using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false})
                 {BaseAddress=new Uri($"http://127.0.0.1:{port}/v1/"),Timeout=TimeSpan.FromMinutes(6)};
             client.DefaultRequestHeaders.Authorization=new("Bearer",key);
@@ -176,21 +210,27 @@ internal static partial class LocalSummary
                 using var startup=CancellationTokenSource.CreateLinkedTokenSource(token);
                 startup.CancelAfter(TimeSpan.FromMinutes(2));
                 bool ready=false;
-                while(!child.HasExited)
+                try
                 {
-                    try
+                    while(!child.HasExited)
                     {
-                        using var response=await client.GetAsync("models",startup.Token);
-                        if(response.IsSuccessStatusCode)
+                        try
                         {
-                            using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(startup.Token));
-                            if(json.RootElement.GetProperty("data").EnumerateArray().Any(m=>m.GetProperty("id").GetString()==alias))
-                            { ready=true;break; }
+                            using var response=await client.GetAsync("models",startup.Token);
+                            if(response.IsSuccessStatusCode)
+                            {
+                                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(startup.Token));
+                                if(json.RootElement.TryGetProperty("data",out var data) && data.ValueKind==JsonValueKind.Array &&
+                                    data.EnumerateArray().Any(m=>m.TryGetProperty("id",out var idProp) && idProp.GetString()==alias))
+                                { ready=true;break; }
+                            }
                         }
+                        catch(HttpRequestException) {}
+                        catch(JsonException) {}
+                        await Task.Delay(250,startup.Token);
                     }
-                    catch(HttpRequestException ex) when(ex.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionRefused }) {}
-                    await Task.Delay(250,startup.Token);
                 }
+                catch(OperationCanceledException) when(!token.IsCancellationRequested) { }
                 if(!ready || child.HasExited) continue;
                 Notes.PrivateClient.Value=client;
                 await action();
@@ -201,7 +241,8 @@ internal static partial class LocalSummary
                 Notes.PrivateClient.Value=previous;
                 await cancel.DisposeAsync();
                 Stop(child);
-                await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); }
+                catch(TimeoutException) { }
             }
         }
         token.ThrowIfCancellationRequested();
