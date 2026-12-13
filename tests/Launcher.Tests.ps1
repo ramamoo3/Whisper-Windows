@@ -12,12 +12,13 @@ public class SetupProbe {
 foreach ($run in 1,2) {
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $first=Start-Process -FilePath $exe -PassThru
+    $returned=$timer.ElapsedMilliseconds
     do {
         $first.Refresh()
         if ($first.HasExited -or $timer.Elapsed.TotalSeconds -gt 20) {throw 'No splash'}
     } until ($first.MainWindowTitle -eq 'Preparing Whisper Windows Setup')
     $visible=$timer.ElapsedMilliseconds
-    "Startup window detected after $visible ms"
+    "Start-Process returned at $returned ms, startup window detected at $visible ms, process age $([int]([DateTime]::Now-$first.StartTime).TotalMilliseconds) ms"
     $duplicate=Start-Process -FilePath $exe -PassThru
     do {
         Start-Sleep -Milliseconds 15
