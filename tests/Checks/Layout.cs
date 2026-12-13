@@ -206,9 +206,10 @@ static class Layout
             window.SettingsPage.ScrollToVerticalOffset(window.SummaryCard.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset);
             Render("summary");
             if(window.Suggestions.SelectedItem==null || window.Suggestions.DisplayMemberPath!="Label" ||
-                window.Suggestions.Items.Count!=LocalSummary.Downloads.Length+2 || window.GetSummary.IsEnabled)
+                window.Suggestions.Items.Count!=LocalSummary.Offered(null).Count()+2 || window.GetSummary.IsEnabled)
                 throw new Exception("Invalid summary picker");
-            window.Suggestions.SelectedIndex=4;
+            window.Suggestions.SelectedItem=window.Suggestions.Items.Cast<object>()
+                .Single(x=>x.ToString()!.Contains("Instruct 2507"));
             if(!window.GetSummary.IsEnabled || !Equals(window.GetSummary.Content,"Download & use"))
                 throw new Exception("Pending summary change is unreachable");
             Render("summary-change");

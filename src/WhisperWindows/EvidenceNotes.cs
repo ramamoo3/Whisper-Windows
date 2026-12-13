@@ -179,13 +179,16 @@ internal static partial class Notes
         var fallback=new List<string>();
         bool partial=false;
         var accepted=new List<string>();
+        // Smaller groups improved topic coverage for Instruct. Leave other models
+        // and the excerpt-only path on their existing grouping.
+        int limit=!excerpts && model=="llama.cpp · "+LocalSummary.Instruct ? 2 : 6;
         var batches=new LinkedList<List<Passage>>();
         for(int at=0;at<sections.Count;)
         {
             token.ThrowIfCancellationRequested();
             var batch=new List<Passage>();
             int size=0;
-            while(at<sections.Count && (batch.Count==0 || batch.Count<6 && size+sections[at].Speech.Length<=7800))
+            while(at<sections.Count && (batch.Count==0 || batch.Count<limit && size+sections[at].Speech.Length<=7800))
             {
                 size+=sections[at].Speech.Length;
                 batch.Add(sections[at++]);
@@ -303,6 +306,11 @@ internal static partial class Notes
         }
         if(selected.Count==0) return null;
         var compact=string.Join(" ",selected.Order().Select(i=>snippets[i].Text));
+        // Co-occurrence alone cannot establish a motive, a classification or
+        // a supplier. A comparison in the source can become a literal example.
+        foreach(Match relation in Regex.Matches(claim,
+            @"(?i)\b(?:sub(?:set|type) of|in order to|to avoid|(?:like|such as) (?:those |ones )?from)\b"))
+            if(!compact.Contains(relation.Value,StringComparison.OrdinalIgnoreCase)) return null;
         // A task being discussed or attempted is not evidence of completion.
         if(Regex.IsMatch(claim,@"(?i)\b(solved|resolved|fixed|successfully|completed|eliminated|prevented)\b") &&
            !Regex.IsMatch(compact,@"(?i)\b(solved|resolved|fixed|successfully|completed|eliminated|prevented|works now|working now)\b")) return null;
@@ -412,6 +420,7 @@ internal static partial class Notes
             if(!VerifiedSentence(line,proof,evidence)) continue;
             // Quotes can cross a section break. Keep the claim on the assigned topic.
             if(topics.TryGetValue(key,out var assigned) && Terms(line).Intersect(Terms(assigned)).Count()<2) continue;
+            if(!".!?…".Contains(line[^1])) line+=".";
             if(points.Contains(line) || prose.Contains(line)) continue;
             if(focus.Contains("sponsor reads") && Regex.IsMatch(line,@"(?i)\b(?:sponsor(?:ed|ship)?|promo code|click the link|like and subscribe)\b")) continue;
             (key.StartsWith("point")?points:prose).Add(line);

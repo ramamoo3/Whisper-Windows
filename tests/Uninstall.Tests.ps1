@@ -38,7 +38,7 @@ try {
         if ($mask -band 2) {
             $parent=if($mask -band 4){$custom}else{Join-Path $data 'Models'}
             $private=Join-Path $parent ('LocalSummaries\'+[guid]::NewGuid().ToString('N'))
-            $tag="llama.cpp $([char]183) LFM3 1.7B"
+            $tag=if($mask -eq 7){"llama.cpp $([char]183) Qwen3 4B Instruct 2507"}else{"llama.cpp $([char]183) LFM3 1.7B"}
         }
         $unverified = Join-Path $custom 'ggml-base.en.bin'
         [void][IO.Directory]::CreateDirectory($custom)

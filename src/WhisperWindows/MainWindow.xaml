@@ -758,9 +758,9 @@
       <StackPanel>
        <TextBlock Text="Meeting summaries" FontWeight="SemiBold"/>
        <TextBlock x:Name="Advice" Style="{StaticResource Secondary}" Margin="0,5,0,0"/>
-         <WrapPanel Margin="0,6,0,0">
-          <ComboBox x:Name="Suggestions" DisplayMemberPath="Label" SelectionChanged="Suggestion_Changed" AutomationProperties.Name="Suggested llama.cpp models" MinWidth="220"/>
-          <Button x:Name="GetSummary" Content="Download &amp; use" Click="DownloadSummary_Click" Margin="6,0,0,0"/>
+         <WrapPanel>
+          <ComboBox x:Name="Suggestions" Margin="0,6,6,0" DisplayMemberPath="Label" SelectionChanged="Suggestion_Changed" AutomationProperties.Name="Suggested llama.cpp models" MinWidth="220"/>
+          <Button x:Name="GetSummary" Content="Download &amp; use" Click="DownloadSummary_Click" Margin="0,6,0,0"/>
          </WrapPanel>
          <TextBlock x:Name="SuggestionDetail" Style="{StaticResource Secondary}" Margin="0,8,0,0"/>
          <TextBlock x:Name="InstallHint" Style="{StaticResource Secondary}" AutomationProperties.LiveSetting="Polite"/>

@@ -11,6 +11,7 @@ namespace WhisperWindows;
 
 internal static partial class LocalSummary
 {
+    internal const string Instruct = "Qwen3 4B Instruct 2507";
     private static ModelFile Qwen(string size,long bytes,string hash,string revision) =>
         new($"Qwen 3.5 {size}B","summary.gguf",bytes,hash,
             $"https://huggingface.co/unsloth/Qwen3.5-{size}B-GGUF/resolve/{revision}/Qwen3.5-{size}B-Q4_K_M.gguf");
@@ -26,20 +27,26 @@ internal static partial class LocalSummary
         new("LokalBot v4 4B","summary.gguf",2741241952,"678f3d49c92ece8cd9425bad9e30cd626d35149b00f5dc2b661cb78ad9346ab0",
             "https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF/resolve/436552beb3961a08da84e76b82c7f2d9db1ff025/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf"),
         new("Granite 4.1 8B","summary.gguf",5347914400,"ed902ac9eb6adce5a90c6a08c8ea201b50e23fdc5976d1cd0362006afac5309e",
-            "https://huggingface.co/ibm-granite/granite-4.1-8b-GGUF/resolve/865b82c2e7970d82e3731278c88c57ae7138359c/granite-4.1-8b-Q4_K_M.gguf")
+            "https://huggingface.co/ibm-granite/granite-4.1-8b-GGUF/resolve/865b82c2e7970d82e3731278c88c57ae7138359c/granite-4.1-8b-Q4_K_M.gguf"),
+        new(Instruct,"summary.gguf",2497281120,"3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+            "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf")
     ];
     internal static readonly Notes.Choice[] Downloads=Weights.Select((w,i)=>new Notes.Choice(
         "llama.cpp · "+w.Label,w.Size,i switch {
             0=>"Small download. Can mix up topics in multi-part discussions. Verify claims.",
             1=>"Try for short, focused discussions (2–5 min). Check for missing topics in longer notes.",
             2=>"More detail in our 8-minute test, but inconsistent on shorter clips. Verify apparent agreement.",
-            4=>"Concise multi-topic recaps. Covered all four topics in our 8-minute test. Can omit nuance.",
+            4=>"Fast drafts. Can miss topics or return excerpts for a short meeting.",
             5=>"Meeting-tuned model. Review causal claims and disagreements.",
             6=>"High memory use. May return excerpts instead of a full recap.",
+            7=>"Try for meeting drafts. Check opinions, implied reasons and missing topics against the transcript.",
             _=>"CPU only. Try short clips. Longer replies may be incomplete."
         },Tier:i switch {0=>"Light",2 or 6=>"Heavy",3=>"CPU",_=>"Medium"})).ToArray();
+    // Keep existing installations usable and eligible for verified cleanup.
+    internal static IEnumerable<Notes.Choice> Offered(Notes.Choice? installed) =>
+        Downloads.Where((choice,i)=>i is not (3 or 6) || choice==installed);
     internal static Notes.Choice Recommended(double free,ulong gpu=0) =>
-        Downloads[free<5 ? 3 : free>=8 && gpu>=4_000_000_000 ? 4 : free>=7 ? 1 : 0];
+        Downloads[free>=8 && gpu>=4_000_000_000 ? 7 : free>=7 ? 1 : 0];
     internal static bool IsLlama(string? tag)=>Downloads.Any(x=>x.Name==tag);
 
     internal static async Task CopyLlama(string source,string target,string id,string tag,CancellationToken token)

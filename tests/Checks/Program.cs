@@ -345,7 +345,7 @@ foreach(string bad in new[]{backup.Replace("\"Version\": 1","\"Version\": 9"),ba
     try { MainWindow.Portable.Read(bad); } catch(Exception e) when(e is InvalidDataException or System.Text.Json.JsonException) { rejected=true; }
     Check(rejected,"reject malformed settings");
 }
-Check(LocalSummary.Downloads.Length==7 && LocalSummary.Downloads.Any(d=>d.Name.Contains("Gemma 4 E2B")),"tested model list");
+Check(LocalSummary.Offered(null).Count()==6 && LocalSummary.Downloads.Any(d=>d.Name.Contains("Gemma 4 E2B")),"tested model list");
 Check(MainWindow.CaptureSources(0)==(true,true) && MainWindow.CaptureSources(1)==(true,true)
     && MainWindow.CaptureSources(2)==(false,true) && Enumerable.Range(3,3).All(x=>MainWindow.CaptureSources(x)==(true,false))
     && MainWindow.CaptureSources(6)==(true,true),"automatic audio routing for all note styles");
@@ -360,6 +360,11 @@ try
     var unrelated=Path.Combine(sandbox,"Whisper Meeting personal.md");
     File.WriteAllText(unrelated,"unrelated");
     Check(!MainWindow.CanRemove(sandbox,selectedNote with {Path=unrelated}),"unrelated Markdown protected");
+    foreach(var old in LocalSummary.Downloads.Where(m=>m.Name.Contains("Granite") || m.Name.Contains("LFM3")))
+        Check(!LocalSummary.Offered(null).Contains(old) && LocalSummary.Offered(old).Contains(old) &&
+            Notes.Known(old.Name)==old,"preserve installed legacy model "+old.Name);
+    Check(LocalSummary.Recommended(12,8_000_000_000).Name.EndsWith("Instruct 2507") &&
+        LocalSummary.Offered(null).Contains(LocalSummary.Recommended(3)), "current download recommendations");
     string tag=LocalSummary.Downloads[0].Name;
     Check(LocalSummary.Recommended(6).Name.EndsWith("2B") && LocalSummary.Recommended(10).Name.EndsWith("4B") &&
         LocalSummary.Downloads.Any(m=>m.Name.EndsWith("9B")) && !LocalSummary.Recommended(3).Fits(3) &&
@@ -510,6 +515,16 @@ Check(Notes.LocalProof("The team reviewed the project schedule.","The team revie
 Check(Notes.LocalProof("The project cost 500 dollars.","The project cost 50 dollars.")=="","local evidence fallback rejects changed amounts");
 Check(Notes.VerifiedSentence("The team reviewed the project schedule.","reviewed the project schedule","The team reviewed the project schedule yesterday."),"accept grounded paraphrase with matching evidence");
 Check(!Notes.VerifiedSentence("The team reviewed the project schedule.","approved the project schedule","The team reviewed the project schedule yesterday."),"reject invented evidence");
+Check(Notes.EvidenceFor("The pilot is limited to avoid production failures.",
+    "The pilot is limited to twelve participants. Production failures came up later.")==null,
+    "related words do not establish motive");
+Check(Notes.EvidenceFor("Teams buy computers like those from repair shops.",
+    "Teams buy computers. They compare it to visiting repair shops.")==null,
+    "avoid turning comparisons into suppliers");
+Check(Notes.EvidenceFor("Tablets are a subset of computers.",
+    "Tablets and computers have different purposes.")==null,"avoid invented classification");
+Check(Notes.EvidenceFor("The pilot is limited to avoid production failures.",
+    "The pilot is limited to avoid production failures in the autumn.")!=null,"retain explicit reason");
 Check(Notes.EvidenceFor("The project budget was 900 dollars.","The project budget was 90 dollars.")==null,"evidence verifier blocks invented amounts");
 Check(Notes.EvidenceFor("The team agreed to ship on Tuesday.","The team discussed plans to ship on Tuesday.")==null,"evidence verifier blocks invented agreement");
 Check(Notes.EvidenceFor("The team reviewed the project schedule.","The team reviewed the project schedule yesterday.")!=null,"evidence verifier accepts supported claim");
@@ -523,6 +538,9 @@ Check(revised.Contains("budget approved") && revised.EndsWith(note[note.IndexOf(
     && !revised.Contains("First draft") && revised.Contains("New draft"),"regenerate without losing notes or duplicating unchanged draft");
 Check(Notes.WithDraft(draft.Replace("First draft","My corrections"),"Revision").Contains("My corrections"),
     "edited summary survives regeneration");
+var pilotTasks=Notes.FollowUps(Notes.Passages("I will send the test plan on Wednesday.\nCorrection, I will send the test plan on Thursday.\nCould Sam prepare a budget estimate? No one has taken that task yet.\nPriya will review the sync logs by Friday."),Notes.Template.Meeting);
+Check(pilotTasks.Contains("Thursday") && pilotTasks.Contains("Friday") && !pilotTasks.Contains("Sam") &&
+    !pilotTasks.Contains("Wednesday"),"retain corrected deadlines and omit unassigned suggestions");
 var many = Enumerable.Range(1,4000).Select(id=>new Notes.Passage("","",$"Original line {id}.")).ToList();
 var sequence=Notes.Sections(many);
 Check(sequence.Count>1 && sequence[^1].Speech.EndsWith("Original line 4000."),"keep late topics");

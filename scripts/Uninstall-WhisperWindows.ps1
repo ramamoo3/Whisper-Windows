@@ -132,7 +132,7 @@ function Get-WhisperDataPlan([string]$Data) {
                     if (![IO.File]::Exists($manifest)) { continue }
                     $receipt = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
                     if ($id -like 'runtime-*') { if ($receipt.Tag -ne $id) { continue } }
-                    elseif ($receipt.Tag -notin @("llama.cpp $([char]183) Gemma 4 E2B","llama.cpp $([char]183) LokalBot v4 4B","llama.cpp $([char]183) Granite 4.1 8B","llama.cpp $([char]183) LFM3 1.7B","llama.cpp $([char]183) Qwen 3.5 2B","llama.cpp $([char]183) Qwen 3.5 4B","llama.cpp $([char]183) Qwen 3.5 9B",'qwen3.5:4b','granite3.3:2b','lfm3:1.7b','granite4.1:3b','granite4.1:8b','qwen3.5:9b','qwen3.5:2b','granite4:3b','phi4-mini:3.8b','gemma4:e2b','gemma','qwen2.5:3b','gemma3:1b')) { continue }
+                    elseif ($receipt.Tag -notin @("llama.cpp $([char]183) Gemma 4 E2B","llama.cpp $([char]183) Qwen3 4B Instruct 2507","llama.cpp $([char]183) LokalBot v4 4B","llama.cpp $([char]183) Granite 4.1 8B","llama.cpp $([char]183) LFM3 1.7B","llama.cpp $([char]183) Qwen 3.5 2B","llama.cpp $([char]183) Qwen 3.5 4B","llama.cpp $([char]183) Qwen 3.5 9B",'qwen3.5:4b','granite3.3:2b','lfm3:1.7b','granite4.1:3b','granite4.1:8b','qwen3.5:9b','qwen3.5:2b','granite4:3b','phi4-mini:3.8b','gemma4:e2b','gemma','qwen2.5:3b','gemma3:1b')) { continue }
                     $owned = @()
                     $parents = @($folder)
                     foreach ($asset in $receipt.Files) {

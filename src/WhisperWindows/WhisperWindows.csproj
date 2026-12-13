@@ -11,7 +11,7 @@
     <RootNamespace>WhisperWindows</RootNamespace>
     <AssemblyTitle>Whisper Windows</AssemblyTitle>
     <Product>Whisper Windows</Product>
-    <Version>0.63.0-preview.6</Version>
+    <Version>0.63.0-preview.7</Version>
     <ApplicationIcon>Assets\whisper-windows-neon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

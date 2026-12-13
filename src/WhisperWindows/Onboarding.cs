@@ -56,7 +56,7 @@ public partial class MainWindow
     [
         new("Transcript only"),
         new("Source excerpts · no AI download",null,true),
-        ..LocalSummary.Downloads.OrderBy(m=>m.Tier switch {"CPU"=>0,"Light"=>1,"Medium"=>2,_=>3})
+        ..LocalSummary.Offered(_installed).OrderBy(m=>m.Tier switch {"CPU"=>0,"Light"=>1,"Medium"=>2,_=>3})
             .Select(m=>new SummaryOption(m.CatalogLabel+(m==_installed?" · installed":""),m))
     ];
 

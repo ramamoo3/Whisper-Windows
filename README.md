@@ -99,7 +99,15 @@ The installer includes llama.cpp for local summaries. For notes without an AI mo
 
 In **Settings → Meeting summaries**, choose **Download & use**. The app estimates fit from available memory and detected graphics hardware. These are starting points. Check a familiar recording before relying on any model.
 
-Start with **Gemma 4 E2B** for a discussion with several topics on a capable GPU. Try **Qwen 3.5 4B** for a short, focused meeting. On limited hardware, **Source excerpts** avoids the cost of generating a draft.
+For **Preview 7**, try **Qwen3 4B Instruct 2507** (2.50 GB) for multi-topic drafts. The app suggests it with at least 8 GB available memory and a detected GPU with at least 4 GB dedicated memory. These are estimates. We tested on a 16 GB GPU. Existing model selections stay in place until you change them.
+
+**Gemma 4 E2B** is a faster alternative. Try **Qwen 3.5 4B** for short, focused meetings. **Source excerpts** works without a summary model. Check opinions, decisions and deadlines against the timestamped transcript. A draft can miss topics even when it contains no warning.
+
+On our Windows test PC, Qwen3 4B Instruct took 12.76 seconds for an 8-minute discussion and 19.57 seconds for an 18-minute discussion, including local server startup and excluding transcription. It missed the cooling discussion and presented some advice too confidently. The smaller transcript batches used for this model trade some speed for broader coverage.
+
+### Earlier short-recording tests
+
+These numbers predate Preview 7. LFM3 and Granite remain available to people who already have them installed. They are no longer offered as new downloads.
 
 | Model | Download | 2 min | 5 min | 8 min 24 s | Peak MiB | What we saw |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
