@@ -31,6 +31,15 @@ if(args is ["serve"])
     return;
 }
 
+if(args is ["--animations"])
+{
+    var thread=new Thread(AnimationChecks.Run);
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.Start();
+    thread.Join();
+    return;
+}
+
 if(args is ["--layout",var theme])
 {
     var thread=new Thread(()=>Layout.CheckScreens(theme));

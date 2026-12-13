@@ -1,5 +1,6 @@
 <Window x:Class="WhisperWindows.MeetingIndicator"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:local="clr-namespace:WhisperWindows"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="Recording meeting" Width="310" Height="72" Topmost="True"
  ShowInTaskbar="True" ShowActivated="False" WindowStyle="None" ResizeMode="NoResize"
@@ -45,9 +46,10 @@
                ToolTip="Drag to move. Use Win+Tab to move to another desktop.">
     <Path VerticalAlignment="Center" Width="15" Stroke="#BFC4D4" StrokeThickness="2.5"
           StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M3,2 v.1 M9,2 v.1 M3,8 v.1 M9,8 v.1 M3,14 v.1 M9,14 v.1"/>
-    <Grid Width="28">
-     <Ellipse Width="21" Height="21" Fill="#30FA3D58"/>
-     <Ellipse Width="10" Height="10" Fill="#ED3549"/>
+    <Grid x:Name="LightHost" Width="28">
+     <local:VoiceRibbon x:Name="MeetingArt" Visibility="Collapsed" Width="42" Height="38" ClipToBounds="True"/>
+     <Ellipse x:Name="Halo" Width="21" Height="21" Fill="#30FA3D58"/>
+     <Ellipse x:Name="RedDot" Width="10" Height="10" Fill="#ED3549"/>
     </Grid>
     <StackPanel VerticalAlignment="Center" Margin="4,0,0,0">
      <TextBlock Text="Recording meeting" FontSize="12" FontWeight="SemiBold"/>

@@ -5,7 +5,7 @@ namespace WhisperWindows;
 
 internal enum RibbonPhase { Listening, Processing, Complete }
 
-public sealed class VoiceRibbon : FrameworkElement
+public sealed partial class VoiceRibbon : FrameworkElement
 {
     private const int Count = 11;
     private readonly double[] _levels = new double[Count];
@@ -38,6 +38,14 @@ public sealed class VoiceRibbon : FrameworkElement
 
     internal void Update(RibbonPhase phase, double seconds, double level, bool motion)
     {
+        if (Preset!=FeedbackTheme.Default && (_phase!=phase || seconds<_seconds)) Reset();
+        // Fast attack and softer decay keep the art from jittering on syllables.
+        if (Preset != FeedbackTheme.Default)
+        {
+            double target=Math.Clamp(level,0,1);
+            _energy = !motion ? .35 : _phase!=phase || seconds<=_seconds ? target :
+                _energy+(target-_energy)*(1-Math.Exp((target>_energy?28:9)*(_seconds-seconds)));
+        }
         _phase = phase;
         _seconds = seconds;
         _motion = motion;
@@ -53,6 +61,11 @@ public sealed class VoiceRibbon : FrameworkElement
 
     protected override void OnRender(Media.DrawingContext drawing)
     {
+        if (Preset != FeedbackTheme.Default && !SystemParameters.HighContrast)
+        {
+            DrawTheme(drawing);
+            return;
+        }
         var palette = LightTheme ? Light : Dark;
         var step = ActualWidth / Count;
         var width = Math.Min(3.2,step*.74);

@@ -72,14 +72,15 @@ public partial class MainWindow
 
     private void ApplyGlass()
     {
+        var dark = TryFindResource("TextFillColorPrimaryBrush") is Media.SolidColorBrush ink && ink.Color.R > 128;
+        bool themed=ApplyPalette(!dark);
         if (_windowSource?.CompositionTarget is not { } target) return;
-        var dark = Foreground is Media.SolidColorBrush ink && ink.Color.R > 128;
         var glass = OverlayBackdrop.ApplyWindow(_windowSource.Handle,dark);
         if (SystemParameters.HighContrast)
         {
             NavigationTint.Background = ContentSurface.Background = System.Windows.SystemColors.WindowBrush;
         }
-        else
+        else if(!themed)
         {
             NavigationTint.Background = new Media.SolidColorBrush(dark
                 ? Media.Color.FromArgb(100, 26, 34, 48) : Media.Color.FromArgb(124, 249, 251, 255));

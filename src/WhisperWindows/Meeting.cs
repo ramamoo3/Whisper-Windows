@@ -12,6 +12,41 @@ internal sealed class Meeting : IDisposable
     private readonly List<Track> tracks = [];
     private readonly WaveStream? imported;
     public TimeSpan Elapsed => imported?.TotalTime ?? clock.Elapsed;
+    // Meter just the existing input buffers. A silent loopback may stop delivering callbacks.
+    internal bool MeterEnabled
+    {
+        get=>tracks.Count>0 && tracks[0].MeterEnabled;
+        set { foreach(var track in tracks) track.MeterEnabled=value; }
+    }
+    internal float Level
+    {
+        get
+        {
+            float level=0;
+            foreach(var track in tracks) level=Math.Max(level,track.Level);
+            return level;
+        }
+    }
+
+    internal static float Peak(ReadOnlySpan<byte> buffer,WaveFormat format)
+    {
+        bool pcm=format.Encoding==WaveFormatEncoding.Pcm && format.BitsPerSample==16;
+        if(!pcm && (format.BitsPerSample!=32 || format.Encoding!=WaveFormatEncoding.IeeeFloat &&
+            !(format is WaveFormatExtensible ext && ext.SubFormat==NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT))) return 0;
+        int size=pcm?2:4;
+        if(format.BlockAlign<size*format.Channels || format.BlockAlign<=0) return 0;
+        int frames=buffer.Length/format.BlockAlign;
+        float peak=0;
+        for(int frame=0;frame<frames;frame+=Math.Max(1,frames/96))
+        for(int ch=0;ch<Math.Min((int)format.Channels,2);ch++)
+        {
+            var sample=buffer[(frame*format.BlockAlign+ch*size)..];
+            float v=pcm?BitConverter.ToInt16(sample)/32768f:BitConverter.ToSingle(sample);
+            if(float.IsFinite(v)) peak=Math.Max(peak,Math.Abs(v));
+        }
+        return Math.Min(1,MathF.Sqrt(peak*2));
+    }
+
     public Meeting(string file)
     {
         if (!Path.IsPathFullyQualified(file) || new Uri(file).IsUnc || !File.Exists(file))
@@ -199,6 +234,10 @@ internal sealed class Meeting : IDisposable
         private readonly Stopwatch clock;
         private readonly FileStream file;
         private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal volatile bool MeterEnabled;
+        private volatile float level;
+        private long sampleTime;
+        internal float Level=>Environment.TickCount64-Interlocked.Read(ref sampleTime)<230 ? level : 0;
         private volatile bool stopping;
         private volatile string? error;
         public string? Error => error;
@@ -229,6 +268,11 @@ internal sealed class Meeting : IDisposable
                 long offset = (long)(clock.Elapsed.TotalSeconds * format.SampleRate) * format.BlockAlign - args.BytesRecorded;
                 if (offset - file.Position > format.AverageBytesPerSecond / 4) file.Position = offset;
                 file.Write(args.Buffer,0,args.BytesRecorded);
+                if(MeterEnabled)
+                {
+                    level=Peak(args.Buffer.AsSpan(0,args.BytesRecorded),format);
+                    Interlocked.Exchange(ref sampleTime,Environment.TickCount64);
+                }
             }
             catch (Exception ex) { error = ex.Message; }
         }

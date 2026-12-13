@@ -100,6 +100,7 @@ public partial class MainWindow : Window
         }
         else UpdateSources();
         _changingSources=false;
+        InitAnimations(layoutOnly);
         if(layoutOnly)
         {
             _tray=null!;
@@ -224,6 +225,7 @@ public partial class MainWindow : Window
     private void SetStatus(State state, string title, string detail)
     {
         _state = state;
+        RefreshAnimationState();
         UpdateControls();
         StateBadge.Text = state switch
         {
@@ -719,6 +721,7 @@ public partial class MainWindow : Window
             return;
         }
         _closing = true;
+        _animationClock.Stop();
         CancelShortcutChange();
         _work?.Cancel();
         _search?.Cancel();
@@ -810,6 +813,7 @@ public partial class MainWindow : Window
         public string? Speech { get; set; }
         public string Device { get; set; } = "auto";
         public string? Summary { get; set; }
+        public string Animation { get; set; } = "Default";
         public string Appearance { get; set; } = "System";
         public bool Clean { get; set; }
         public bool MeetingMic { get; set; } = true;

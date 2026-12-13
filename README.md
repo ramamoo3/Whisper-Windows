@@ -37,6 +37,12 @@ The installer is about 154 MB and includes .NET. It is unsigned, so Windows may 
 
 To change a shortcut, click its field in **Settings → Keyboard shortcuts** and press the new combination. The app warns you if Windows cannot register it. **Record here** copies a dictation without pasting it.
 
+## Choose a visual theme
+
+Visual themes are available in builds from `main`. The v0.61 installer includes the original appearance only.
+
+Choose **Settings → General → Visual theme** to try Snow Globe, Aurora, Cyberpunk, Psychedelic or Point Cloud. **Preview** simulates dictation and transcription without using the microphone. Each theme changes the app palette, recorder and floating indicators. The animation responds to captured audio, then switches to a rotating ring while processing. Select **Default** to restore the original controls and waveform. Appearance still follows your light, dark or system preference.
+
 ## Record a conversation
 
 Ask everyone for permission before recording. Check the input label below the record button. PC audio includes notifications and other sounds from the default playback device.

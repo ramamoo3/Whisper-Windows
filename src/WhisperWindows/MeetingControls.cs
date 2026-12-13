@@ -205,6 +205,7 @@ public partial class MainWindow
             _floating = new MeetingIndicator(StopMeeting) { Icon = Icon };
             _floating.Place();
             _floating.Show();
+            DrawFeedback();
             _timer.Tick += TickMeeting;
             _timer.Start();
             MeetingStatus.Text = "Recording · Stop to save and transcribe.";
@@ -288,6 +289,7 @@ public partial class MainWindow
             {
                 CancelWork.Content = "Skip summary";
                 CancelWork.Visibility = Visibility.Visible;
+                ActivityLabel.Text="Writing notes";
                 MeetingStatus.Text = "Transcript saved · Writing local summary…";
                 await WriteNotes(path,_summaryModel,_meetingTemplate,pending.Token);
                 message += "Meeting notes saved in Library.";
@@ -315,6 +317,7 @@ public partial class MainWindow
         _work = pending;
         ShowPage(false);
         SetStatus(State.Processing,"Writing local summary","Your transcript is already saved.");
+        ActivityLabel.Text="Writing notes";
         CancelWork.Content = "Cancel summary";
         CancelWork.Visibility = Visibility.Visible;
         var message = "Summary saved in Library.";

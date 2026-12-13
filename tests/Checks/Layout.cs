@@ -22,6 +22,17 @@ static class Layout
             window.Tour.Visibility=Visibility.Collapsed;
             window.Shell.Visibility=Visibility.Visible;
             Render("home");
+            if(size.Width==968)
+            {
+                foreach(var preset in Enum.GetValues<FeedbackTheme>().Skip(1))
+                {
+                    window.AnimationChoice.SelectedIndex=(int)preset;
+                    Render("theme-"+preset);
+                }
+                window.AnimationChoice.SelectedIndex=0;
+                if(window.Stage.Visibility==Visibility.Visible || window.LeftWave.Visibility!=Visibility.Visible)
+                    throw new Exception("Default recorder not restored");
+            }
             if(window.MeetingOptions.ActualHeight>77) throw new Exception("Meeting options unexpectedly wrapped");
             window.HomePage.Visibility=Visibility.Collapsed;
             window.LibraryPage.Visibility=Visibility.Visible;
@@ -49,7 +60,12 @@ static class Layout
             window.Suggestions.ItemsSource=Notes.Catalog;
             window.Suggestions.SelectedIndex=0;
             window.MoreModels.IsExpanded=true;
+            window.SettingsPage.ScrollToTop();
+            window.AnimationChoice.SelectedIndex=1;
             Render("settings");
+            if(window.SampleArt.Preset!=FeedbackTheme.SnowGlobe || window.SampleArt.ActualHeight<38 ||
+                window.AnimationChoice.ActualWidth<130) throw new Exception("Theme preview missing");
+            window.AnimationChoice.SelectedIndex=0;
             window.SettingsPage.ScrollToVerticalOffset(window.SummaryCard.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset);
             Render("summary");
             window.HomePage.Visibility=Visibility.Visible;

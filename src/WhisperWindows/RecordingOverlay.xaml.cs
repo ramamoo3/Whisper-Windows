@@ -251,6 +251,11 @@ public partial class RecordingOverlay : Window
         return IntPtr.Zero;
     }
 
+    internal void RefreshStyle()
+    {
+        if(_hwnd!=IntPtr.Zero) ApplyBackdrop();
+    }
+
     private void ApplyBackdrop()
     {
         if (_hwnd == IntPtr.Zero || HwndSource.FromHwnd(_hwnd)?.CompositionTarget is not { } target) return;
@@ -262,6 +267,14 @@ public partial class RecordingOverlay : Window
             new Media.SolidColorBrush(lightTheme ? Media.Color.FromArgb(228,248,250,255) : Media.Color.FromArgb(226,22,26,36));
         Readouts.SetValue(System.Windows.Documents.TextElement.ForegroundProperty,
             highContrast ? System.Windows.SystemColors.WindowTextBrush : lightTheme ? Media.Brushes.MidnightBlue : Media.Brushes.White);
+        if(!highContrast && Ribbon.Preset!=FeedbackTheme.Default)
+        {
+            var colors=FeedbackPalette.For(Ribbon.Preset);
+            Edge.Background=colors.Panel(false);
+            Edge.BorderBrush=FeedbackPalette.Paint(colors.First);
+            Readouts.SetValue(System.Windows.Documents.TextElement.ForegroundProperty,Media.Brushes.White);
+            lightTheme=false;
+        }
         Ribbon.LightTheme = lightTheme;
         Ribbon.InvalidateVisual();
         if (OverlayBackdrop.Apply(_hwnd, lightTheme))
