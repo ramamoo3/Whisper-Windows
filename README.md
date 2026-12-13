@@ -84,4 +84,8 @@ You can use an existing local Ollama model. If the app needs a runtime, it downl
 
 Please leave private recordings, transcripts and settings out of public issue reports.
 
+## Contributors
+
+[Vigneshwer Ramamoorthi](https://github.com/ramamoo3) and [Ayush Chinmay](https://github.com/ayushchinmay)
+
 Whisper Windows is licensed under [Apache 2.0](LICENSE). See the [third-party notices](src/WhisperWindows/THIRD-PARTY-NOTICES.md).
