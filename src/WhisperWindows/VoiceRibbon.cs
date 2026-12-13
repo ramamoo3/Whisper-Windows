@@ -41,7 +41,9 @@ public sealed partial class VoiceRibbon : FrameworkElement
 
     internal void Update(RibbonPhase phase, double seconds, double level, bool motion, double completion=0)
     {
-        if (Preset!=FeedbackTheme.Default && (_phase!=phase || seconds<_seconds)) Reset();
+        if (Preset!=FeedbackTheme.Default ? (_phase!=phase || seconds<_seconds) :
+            (phase==RibbonPhase.Listening && (_phase!=RibbonPhase.Listening || seconds<_seconds)))
+            Reset();
         // Fast attack and softer decay keep the art from jittering on syllables.
         if (Preset == FeedbackTheme.TheOG)
             (_original ??= new OriginalRibbon()).Update(phase,seconds,completion,motion ? level : .33,motion);

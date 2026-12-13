@@ -229,8 +229,9 @@ static class Layout
             {
                 var bar=window.NoteToolbar;
                 double right=0;
-                if(window.LibraryPersist.ActualWidth<(bar.ActualWidth<860 ? 89 : 178))
-                    throw new Exception("Auto-save label was truncated");
+                if(window.LibraryPersist.ActualWidth+0.5<window.LibraryPersist.DesiredSize.Width ||
+                    window.LibraryPersist.ActualWidth<(bar.ActualWidth<860 ? 85 : 172))
+                    throw new Exception($"Auto-save label was truncated (actual={window.LibraryPersist.ActualWidth}, desired={window.LibraryPersist.DesiredSize.Width})");
                 foreach(FrameworkElement action in bar.Children)
                 {
                     if(action.Visibility!=Visibility.Visible) continue;

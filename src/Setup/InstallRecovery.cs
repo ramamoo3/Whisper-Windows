@@ -15,11 +15,12 @@ internal static class InstallRecovery
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
-    private static bool IsLegacyAppFile(string relative)
+    internal static bool IsLegacyAppFile(string relative)
     {
         var normalized = relative.Replace('/', '\\');
         if (normalized.Equals("WhisperWindows.exe", StringComparison.OrdinalIgnoreCase) ||
             normalized.Equals("WhisperWindows.pdb", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals("createdump.exe", StringComparison.OrdinalIgnoreCase) ||
             normalized.Equals("README.md", StringComparison.OrdinalIgnoreCase) ||
             normalized.Equals("THIRD-PARTY-NOTICES.md", StringComparison.OrdinalIgnoreCase) ||
             normalized.Equals("LICENSE", StringComparison.OrdinalIgnoreCase) ||
@@ -32,7 +33,13 @@ internal static class InstallRecovery
             return normalized.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
         if (normalized.StartsWith(@"licenses\", StringComparison.OrdinalIgnoreCase))
             return normalized.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
-        return false;
+        int slash = normalized.IndexOf('\\');
+        if (slash is < 2 or > 16 || normalized.IndexOf('\\', slash + 1) >= 0 ||
+            !normalized.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase))
+            return false;
+        for (int i = 0; i < slash; i++)
+            if (!char.IsAsciiLetter(normalized[i]) && normalized[i] != '-') return false;
+        return true;
     }
 
     private static bool IsLegacyRelease(string folder)
