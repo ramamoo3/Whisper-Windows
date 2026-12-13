@@ -74,7 +74,8 @@ Copy-Item -LiteralPath $uninstall -Destination (Join-Path $artifactRoot $uninsta
 Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $package -CompressionLevel Optimal -Force
 if (!(Test-Path -LiteralPath $package)) { throw 'The app package was not created.' }
 
-& dotnet publish $setupProject -c Release -r win-x64 --self-contained true `
+$digest = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash
+& dotnet publish $setupProject -p:PackageSha256=$digest -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
     -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:NuGetAudit=false `
     -o $setupOutput
@@ -82,6 +83,6 @@ if ($LASTEXITCODE -ne 0) { throw 'Setup did not compile.' }
 
 $builtSetup = Join-Path $setupOutput 'WhisperWindowsSetup.exe'
 if (!(Test-Path -LiteralPath $builtSetup)) { throw 'The setup executable was not created.' }
-Copy-Item -LiteralPath $builtSetup -Destination $installer -Force
+& (Join-Path $PSScriptRoot 'Build-Launcher.ps1') -Output $setupOutput -Package $package -Installer $installer
 
 Write-Host "Created $installer"

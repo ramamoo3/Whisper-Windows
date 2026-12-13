@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Text.Json;
 using Microsoft.Win32;
 
@@ -14,6 +13,8 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is not (["--package", _] or ["--package", _, "--update"]) ||
+            !Path.IsPathFullyQualified(args[1])) { Environment.ExitCode=1; return; }
         ApplicationConfiguration.Initialize();
         using var mutex = new Mutex(true, @"Local\WhisperWindows.Setup", out var acquired);
         if (!acquired)
@@ -56,7 +57,7 @@ internal static class Program
             dialog.CancelButton=cancel;
             dialog.Controls.Add(label);
             dialog.Controls.Add(progress);
-            bool updating=args is ["--update"];
+            bool updating=args.Length==3;
             async Task RunSetup()
             {
                 try
@@ -81,7 +82,7 @@ internal static class Program
                             await Task.Delay(200);
                         }
                     }
-                    var executable=await Task.Run(()=>Install(stages));
+                    var executable=await Task.Run(()=>Install(stages,args[1]));
                     label.Text="Opening Whisper Windows…";
                     dialog.Update();
                     Process.Start(new ProcessStartInfo(executable)
@@ -100,7 +101,7 @@ internal static class Program
         finally { mutex.ReleaseMutex(); }
     }
 
-    private static string Install(IProgress<string> progress)
+    private static string Install(IProgress<string> progress, string package)
     {
         progress.Report("Checking the installation folder…");
         EnsureClosed();
@@ -116,8 +117,7 @@ internal static class Program
         try
         {
             progress.Report("Unpacking Whisper Windows…");
-            using var payload = Payload.Open();
-            ZipFile.ExtractToDirectory(payload, staging);
+            Payload.Extract(package, staging);
             foreach (var file in new[] { Executable, "Uninstall-WhisperWindows.ps1", @"Assets\whisper-windows-neon.ico", @"runtimes\win-x64\whisper.dll", @"runtimes\vulkan\win-x64\whisper.dll" })
                 if (!File.Exists(Path.Combine(staging, file)))
                     throw new InvalidDataException("The setup payload is incomplete. Download setup again.");

@@ -287,6 +287,14 @@ foreach(var (w,h,scale) in new[]{(1920,1080,1d),(1920,1080,1.5),(1920,1080,2d),(
 Check(SpokenText.Apply("• 1. Milk 2. Egg 3. Bacon 4. Bread",true,true,false)=="1. Milk\r\n2. Egg\r\n3. Bacon\r\n4. Bread","numbered list with stray bullet");
 Check(SpokenText.Apply("Start a list. 1. Milk 2. Egg 3. Bacon 4. Bread. End list.",true,true,false).StartsWith("1. Milk\r\n2. Egg\r\n"),"numbered list after spoken list start");
 Check(SpokenText.Apply("I paid 1.25 and 2.50",true,false,false)=="I paid 1.25 and 2.50","decimal safety");
+const string grocery="Create a list: 1 Milk, 2 Eggs, 3 Bread, 4 Buns, 6 Bacon.";
+Check(SpokenText.Apply(grocery,true,true,false)=="1. Milk\r\n2. Eggs\r\n3. Bread\r\n4. Buns\r\n6. Bacon.","explicit list preserves skipped number");
+Check(SpokenText.Apply(grocery,false,false,false)==grocery &&
+    SpokenText.Apply("Buy 1 milk, 2 eggs.",true,false,false)=="Buy 1 milk, 2 eggs.","ordinary quantities and disabled lists");
+Check(SpokenText.Apply("Make a list, one milk, two eggs, three bread, end list.",true,false,false)=="1. milk\r\n2. eggs\r\n3. bread","spoken numeric list");
+Check(SpokenText.Apply("Create a list: 2 apples, 4 bananas.",true,false,false)=="• 2 apples, 4 bananas.","keep grocery quantities");
+Check(SpokenText.Apply("Create a list: first milk, second eggs.",true,false,false)=="1. milk\r\n2. eggs.","explicit ordinal list");
+Check(SpokenText.Apply("Create a list of possible dates.",true,false,false)=="Create a list of possible dates.","preserve literal instruction");
 var sampleTurn="# Meeting\n\n## Transcript\n\n[00:00:00] PC · Speaker 1: Aye ush called Aye ush.\n";
 var selectedTurn=Notes.Review(sampleTurn).Single();
 Check(Notes.CorrectTurn(sampleTurn,selectedTurn,15,"Aye ush","Ayush").EndsWith("Aye ush called Ayush.\n"),"reader changes exact highlighted occurrence");
@@ -332,6 +340,15 @@ const string rawWords="Um, I, I booked Tuesday, I mean Wednesday.";
 Check(TextRules.Cleanup(rawWords,0)==rawWords && TextRules.Cleanup(rawWords,1)=="I, I booked Tuesday, I mean Wednesday." &&
     TextRules.Cleanup(rawWords,2)=="I, I booked Wednesday." && TextRules.Cleanup(rawWords,3)=="I booked Wednesday.","shared cleanup levels");
 Check(TextRules.Cleanup("No, no. 10 10. Very very.",3)=="No, no. 10 10. Very very.","preserve numbers, emphasis and negation");
+const string calendar="I have a meeting on Wednesday, sorry no, Friday, Friday, Friday, Friday at 4 PM.";
+foreach(int level in new[]{0,1,2,3})
+    Check(TextRules.Cleanup(calendar,level)==(level<2 ? calendar : "I have a meeting on Friday at 4 PM."),
+        "calendar correction at level "+level);
+Check(Notes.Clean("Tuesday — sorry, no, THURSDAY, Thursday at noon.")=="THURSDAY at noon." &&
+    Notes.Clean("Meet in July sorry August August.")=="Meet in August.","calendar correction punctuation");
+foreach(string keep in new[]{"Friday, sorry, no tickets left.","Wednesday, Friday, Friday.","Friday, no, June.",
+    "Friday, sorry no, 4 PM.","Friday, sorry no,\nMonday.","Sorry, no, no. Very, very busy."})
+    Check(Notes.Clean(keep)==keep,"preserve unrelated words and boundaries "+keep);
 var initial=new MainWindow.UserSettings {Folder="secret",ManagedId="owner",CleanupLevel=2,AutoCutoffMinutes=45,SmartEdit=true,Spellings=new(){{"aye ush","Ayush"}},ActivityDays=[usage]};
 var backup=MainWindow.Portable.From(initial).Export();
 var restored=new MainWindow.UserSettings {Folder="existing"};

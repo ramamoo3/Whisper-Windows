@@ -4,7 +4,7 @@ Bug reports and focused improvements are welcome. Please do not include recordin
 
 ## Build the installer
 
-1. Use Windows 11 x64 and install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+1. Use Windows 11 x64 and install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and the Visual Studio Desktop development with C++ workload (MSVC x64 and Windows SDK).
 2. Clone the repository and run `./scripts/Build-Setup.ps1` in PowerShell from the repository root.
 3. The installer is written to `artifacts/Whisper-Windows-Setup.exe`. Build outputs under `artifacts/` are generated locally and should not be committed.
 

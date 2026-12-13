@@ -22,6 +22,18 @@ internal static partial class Notes
     public static string Clean(string input)
     {
         var text=RemoveFillers(input);
+        // A bare apology or "no" may be a separate thought. Only infer a
+        // calendar correction when both sides are the same kind of date.
+        const string weekday=@"(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day";
+        const string month=@"(?:January|February|March|April|May|June|July|August|September|October|November|December)";
+        const string pause=@"(?:[ \t]*[,—–-][ \t]*|[ \t]+)";
+        const string cue=@"(?:sorry(?:"+pause+@"(?:no|I mean|make that))?|no(?:"+pause+@"(?:sorry|I mean|make that))?|I mean|make that)";
+        foreach(var date in new[]{weekday,month})
+        {
+            // Collapse only a repeated replacement, never ordinary emphasis.
+            text=Regex.Replace(text,@"\b"+date+pause+cue+pause+@"(?<replacement>"+date+@")\b(?:"+pause+@"\k<replacement>\b)*",
+                "${replacement}",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+        }
         // Limit replacements to explicit, short corrections with a clear boundary.
         text = Regex.Replace(text,@"(?i)\b[\w'-]+,\s*(?:no,?\s+I mean|I mean|sorry,?\s+make that|no,?\s+make that),?\s+(?=\w)", "");
         text = Regex.Replace(text,@"\s+([.,?!])","$1");

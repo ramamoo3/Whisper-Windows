@@ -13,7 +13,7 @@ internal static class MicSignal
 internal static class SpokenText
 {
     private static readonly Regex Commands=new(
-        @"(?i)\b(?<cmd>new paragraph|new line|question mark|exclamation (?:point|mark)|comma|full stop|scratch that|strike that|delete last word|start (?:a |the )?(?:numbered |bullet )?list|next item|end (?:the )?list)\b");
+        @"(?i)\b(?<cmd>new paragraph|new line|question mark|exclamation (?:point|mark)|comma|full stop|scratch that|strike that|delete last word|(?:start|^(?:create|make)) (?:a |the )?(?:numbered |bullet )?list(?!\s+of\b)|next item|end (?:the )?list)\b");
     private static readonly Regex Ordinals=new(
         @"(?i)(?:^|(?<=[.!?:;,\n]))\s*(?:number\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|one|two|three|four|five|six|seven|eight|nine|ten)[,:.)]?\s+");
 
@@ -24,17 +24,19 @@ internal static class SpokenText
             input=Regex.Replace(input,@"(?i)(?<![\w.])\d+(?:\.\d+)?,?\s+(?:actually|make that),?\s+(?=\d+\b)","");
         string result="";
         int start=0,number=0;
-        bool inList=false;
+        bool inList=false,explicitList=false,numberedStart=false;
         foreach(Match match in Commands.Matches(input))
         {
             var cmd=match.Value.ToLowerInvariant();
             var left=input[start..match.Index];
             var right=match.Index+match.Length;
             string? insert=null;
-            if(lists && cmd.StartsWith("start ") && !inList)
+            if(lists && cmd.EndsWith(" list") && !cmd.StartsWith("end ") && !inList)
             {
+                explicitList=result.Length==0 && string.IsNullOrWhiteSpace(left);
                 inList=true;
-                number=cmd.Contains("numbered") ? 1 : 0;
+                numberedStart=cmd.Contains("numbered");
+                number=numberedStart ? 1 : 0;
                 insert=number==0 ? "\n• " : "\n1. ";
             }
             else if(inList && cmd=="next item") insert=number==0 ? "\n• " : $"\n{++number}. ";
@@ -67,7 +69,7 @@ internal static class SpokenText
             start=right;
         }
         result=(result+input[start..]).Trim();
-        if(lists) result=DigitList(result)??(!inList && !result.Contains('\n') ? Numbered(result) : result);
+        if(lists) result=(explicitList ? CommandNumbers(result,numberedStart) : null)??DigitList(result)??(!inList && !result.Contains('\n') ? Numbered(result) : result);
         if(format)
         {
             result=Regex.Replace(result,@"[ \t]+([,.;:!?])","$1");
@@ -80,6 +82,39 @@ internal static class SpokenText
                 m=>m.Value[..^1]+char.ToUpperInvariant(m.Value[^1]));
         }
         return result.ReplaceLineEndings(Environment.NewLine);
+    }
+
+    // Bare numbers are ambiguous outside an explicit list command. Require
+    // boundaries and an initial 1, 2 sequence, then preserve skipped labels.
+    private static string? CommandNumbers(string text,bool numberedStart)
+    {
+        if(text.Contains('\n')) return null;
+        var body=text.TrimStart('•',' ');
+        if(numberedStart && body.StartsWith("1. ",StringComparison.Ordinal)) body=body[3..];
+        var markers=Regex.Matches(body,@"(?i)(?:^|(?<=[,;:.]))[ \t]*(?:number )?([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten)[,.:)]?[ \t]+");
+        if(markers.Count<2 || markers[0].Index!=0)
+        {
+            if(!body.StartsWith("first",StringComparison.OrdinalIgnoreCase)) return null;
+            var numbered=Numbered(body);
+            return numbered==body ? null : numbered;
+        }
+        string[] words=["one","two","three","four","five","six","seven","eight","nine","ten"];
+        var lines=new List<string>();
+        int previous=0;
+        for(int i=0;i<markers.Count;i++)
+        {
+            var marker=markers[i];
+            var label=marker.Groups[1].Value;
+            if(!int.TryParse(label,out var n)) n=Array.IndexOf(words,label.ToLowerInvariant())+1;
+            if(n<=previous || (i<2 && n!=i+1)) return null;
+            var end=i+1<markers.Count ? markers[i+1].Index-1 : body.Length;
+            if(end<=marker.Index+marker.Length) return null;
+            var item=body[(marker.Index+marker.Length)..end].Trim();
+            if(item.Length==0) return null;
+            lines.Add($"{n}. {item}");
+            previous=n;
+        }
+        return string.Join("\n",lines);
     }
 
     private static string? DigitList(string text)

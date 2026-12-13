@@ -2,17 +2,18 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>WhisperWindowsSetup</AssemblyName>
     <AssemblyTitle>Whisper Windows Setup</AssemblyTitle>
     <Product>Whisper Windows</Product>
-    <Version>0.63.0-preview.7</Version>
+    <Version>0.63.0-preview.8</Version>
     <ApplicationManifest>..\WhisperWindows\app.manifest</ApplicationManifest>
     <ApplicationIcon>..\WhisperWindows\Assets\whisper-windows-neon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\SetupPayload\SetupPayload.csproj"/>
+    <AssemblyMetadata Include="PackageSha256" Value="$(PackageSha256)"/>
   </ItemGroup>
 </Project>

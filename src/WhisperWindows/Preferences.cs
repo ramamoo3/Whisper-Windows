@@ -102,7 +102,7 @@ public partial class MainWindow
         CleanupHint.Text="Dictation and meetings · "+(level switch
         {
             1=>"Remove fillers such as “um” and “uh”.",
-            2=>"Remove fillers and short corrections like “Tuesday, I mean Wednesday”.",
+            2=>"Remove fillers and short corrections like “Tuesday, sorry, no, Friday”.",
             3=>"Also collapse repeated starts like “I, I”. Review wording before sharing.",
             _=>"Keep fillers, corrections and repeated words."
         });
