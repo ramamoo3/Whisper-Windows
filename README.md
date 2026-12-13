@@ -48,16 +48,16 @@ The installer is about 192 MB and includes .NET and llama.cpp. Models download s
 
 **Settings → General → Visual theme** lets you preview all seven styles without turning on the microphone.
 
-[![Default, Snow Globe, Aurora, Cyberpunk, Psychedelic, Point Cloud and The OG](docs/images/themes.png)](docs/images/home-themes.png)
-
-<details>
-<summary>Appearance and microphone settings · All seven themes</summary>
-
-![Settings with Snow Globe selected, launch at sign-in and microphone controls](docs/images/settings.png)
+[![Animated previews of Default, Snow Globe, Aurora, Cyberpunk, Psychedelic, Point Cloud and The OG](docs/images/themes.gif)](docs/images/themes.gif)
 
 **All seven themes on the Record page** · [Open the full-size comparison](docs/images/home-themes.png)
 
 [![Whisper Windows v0.63 Record page in Default, Snow Globe, Aurora, Cyberpunk, Psychedelic, Point Cloud and The OG](docs/images/home-themes.png)](docs/images/home-themes.png)
+
+<details>
+<summary>Appearance and microphone settings</summary>
+
+![Settings with Snow Globe selected, launch at sign-in and microphone controls](docs/images/settings.png)
 
 </details>
 
