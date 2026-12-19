@@ -26,10 +26,10 @@ namespace WhisperWindows;
 public partial class MainWindow : Window
 {
     private const int HotkeyMessage = 0x0312;
-    private static readonly TimeSpan RecordingLimit = TimeSpan.FromMinutes(3);
+    internal static readonly TimeSpan RecordingLimit = TimeSpan.FromMinutes(3);
 
     private readonly string _data = ResolveDataFolder();
-    private readonly ObservableCollection<Dictation> _history = [];
+    private readonly List<Dictation> _history = [];
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Stopwatch _elapsed = new();
     private readonly DispatcherTimer _captureTimer = new() { Interval = TimeSpan.FromMilliseconds(25) };
@@ -39,6 +39,13 @@ public partial class MainWindow : Window
     private readonly WinForms.ContextMenuStrip _trayMenu;
     private readonly WinForms.ToolStripMenuItem _trayCopy;
     private readonly System.Drawing.Icon _trayIcon;
+    private readonly System.Drawing.Icon _trayRecordingIcon;
+    private readonly object _saveGate = new();
+    private readonly DispatcherTimer _saveDebounce = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    private Task _bgSaveTask = Task.CompletedTask;
+    private bool _savePending;
+    private bool _firstLoadDone;
+    private string? _settingsNotice;
 
     private HwndSource? _windowSource;
     private DictationShortcut? _registeredShortcut;
@@ -63,9 +70,11 @@ public partial class MainWindow : Window
 
     private static string ResolveDataFolder()
     {
+#if DEBUG
         for (var root = new DirectoryInfo(AppContext.BaseDirectory); root != null; root = root.Parent)
             if (File.Exists(Path.Combine(root.FullName,"src","WhisperWindows","WhisperWindows.csproj")))
                 return Path.Combine(root.FullName,"local-data");
+#endif
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Whisper Windows");
     }
 
@@ -90,7 +99,9 @@ public partial class MainWindow : Window
             Width=size.Width;
             Height=size.Height;
         }
-        _settings = layoutOnly ? new UserSettings() : LoadSettings();
+        if(!layoutOnly) AppLog.Configure(_data);
+        _settings = layoutOnly ? new UserSettings() : LoadSettingsFrom(_data, out _settingsNotice);
+        _saveDebounce.Tick += (_, _) => FlushSaveBackground();
         if(!layoutOnly && Environment.GetCommandLineArgs().Contains("--cpu-excerpts"))
         {
             _settings.Device=SpeechDevice.Cpu.Id;
@@ -125,8 +136,10 @@ public partial class MainWindow : Window
             InitTextOptions();
             _tray=null!;
             _trayIcon=null!;
+            _trayRecordingIcon=null!;
             _trayCopy=null!;
             _trayMenu=null!;
+            DirectTypeCheckbox.IsChecked=_settings.DirectType;
             SpeechPicker.ItemsSource=ModelFile.Speech;
             SpeechPicker.SelectedIndex=0;
             InitSummaries();
@@ -141,13 +154,18 @@ public partial class MainWindow : Window
         _shortcutTimer.Tick += CheckReservedShortcut;
         _captureTimer.Tick += (_, _) => UpdateCapture();
         RefreshMicrophones();
+        _updatingSettings = true;
         StartupCheckbox.IsChecked = _settings.StartAtLogin;
+        DirectTypeCheckbox.IsChecked = _settings.DirectType;
+        _updatingSettings = false;
+        if (_settingsNotice != null) SettingsMessage.Text = _settingsNotice;
         UpdateShortcutLabel();
         SetActivePage(false);
 
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "whisper-windows-neon.ico");
         Icon = BitmapFrame.Create(new Uri(iconPath), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
         _trayIcon = new System.Drawing.Icon(iconPath);
+        _trayRecordingIcon = CreateRecordingTrayIcon(_trayIcon);
         _trayMenu = new WinForms.ContextMenuStrip();
         _trayMenu.Items.Add("Open dictation", null, (_, _) => ShowPage(false));
         _trayCopy = (WinForms.ToolStripMenuItem)_trayMenu.Items.Add("Copy latest dictation", null, async (_, _) =>
@@ -177,66 +195,286 @@ public partial class MainWindow : Window
         Loaded += FirstLoad;
     }
 
+    internal bool CanStartHidden => _settings.TourSeen;
+
+    internal void StartInBackground()
+    {
+        if (_firstLoadDone) return;
+        _firstLoadDone = true;
+        _ = AppRelease.RemoveOldInstallers(Path.Combine(_data, "Temp"));
+        _modelTask = LoadModelAsync();
+    }
+
     private void FirstLoad(object sender, RoutedEventArgs e)
     {
         Loaded -= FirstLoad;
+        if (_firstLoadDone)
+        {
+            ApplyGlass();
+            return;
+        }
+        _firstLoadDone = true;
         _=AppRelease.RemoveOldInstallers(Path.Combine(_data,"Temp"));
         ApplyGlass();
         if (!_settings.TourSeen) OpenTour();
-        else _modelTask = LoadModelAsync();
+        else _modelTask = LoadModelAndCheckRecoveryAsync();
     }
 
-    private UserSettings LoadSettings()
+    private async Task LoadModelAndCheckRecoveryAsync()
     {
-        var path = Path.Combine(_data, "settings.json");
-        try
+        await LoadModelAsync();
+        if (!_closing && _model != null && IsVisible)
+            await CheckRecoverableMeetingsAsync();
+    }
+
+    private async Task CheckRecoverableMeetingsAsync()
+    {
+        var temp = Path.Combine(_data, "Temp");
+        Meeting.RecoverySession[] sessions;
+        try { sessions = await Task.Run(() => Meeting.FindRecoverableSessions(temp)); }
+        catch (Exception) { return; }
+        if (sessions.Length == 0 || _closing || _meeting != null || _work != null || _answer != null || _model == null) return;
+        var session = sessions[0];
+        var when = session.StartedUtc.ToLocalTime().ToString("g");
+        var dur = session.EstimatedDuration.ToString(@"hh\:mm\:ss");
+        var tracks = string.Join(" + ", session.Tracks.Select(t => t.Label));
+        if (await ConfirmAsync("Recover unfinished meeting?",
+            $"Found saved audio from an interrupted meeting:\n\nStarted   {when}\nLength   ~{dur}\nTracks   {tracks}\n\nRecover and transcribe it now?",
+            "Recover"))
         {
-            if (!File.Exists(path)) return new UserSettings { MeetingVirtualKey = DictationShortcut.MeetingKey };
-            var settings = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(path));
-            if (settings is not null)
-            {
-                settings.UpgradeShortcuts();
-                if(settings.Clean) { settings.CleanupLevel=2; settings.Clean=false; }
-                if(!Cutoffs.Contains(settings.AutoCutoffMinutes)) settings.AutoCutoffMinutes=0;
-                settings.CleanupLevel=Math.Clamp(settings.CleanupLevel,0,3);
-                if(!TextRules.Valid(settings.Spellings)) settings.Spellings=[];
-                return settings;
-            }
+            if (!_closing && _model != null && _meeting == null && _work == null)
+                _meetingTask = RecoverMeetingAsync(session);
         }
-        catch (JsonException)
+        else if (!_closing && await ConfirmAsync("Delete recovery audio?",
+            "Keep these temporary audio files in Temp for later, or delete them now?",
+            "Delete"))
         {
-            try { File.Copy(path, path + ".corrupt.bak", overwrite: true); }
+            await Task.Run(() => Meeting.DiscardRecovery(session));
+        }
+    }
+
+    internal static string BuildDiagnosticsReport(
+        string version, string speechModel, string deviceLabel, string summaryModel,
+        string overlayStyle, string overlayPosition, string indicatorTheme, string processingTheme,
+        bool directType, string? logPath)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Whisper Windows: {version}");
+        sb.AppendLine($"OS: {Environment.OSVersion.VersionString} ({RuntimeInformation.OSArchitecture})");
+        sb.AppendLine($".NET: {RuntimeInformation.FrameworkDescription}");
+        sb.AppendLine($"CPU Threads: {Environment.ProcessorCount} · Free RAM: {Notes.FreeGB():0.0} GB");
+        sb.AppendLine($"Speech model: {speechModel} · Device: {deviceLabel}");
+        sb.AppendLine($"Summary model: {summaryModel}");
+        sb.AppendLine($"Indicator: {overlayStyle} · {overlayPosition} · Theme: {indicatorTheme} · Transcribing: {processingTheme}");
+        sb.AppendLine($"DirectType: {directType}");
+        if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath))
+        {
+            try
+            {
+                var lines = File.ReadAllLines(logPath);
+                var tail = lines.Length > 30 ? lines[^30..] : lines;
+                if (tail.Length > 0)
+                {
+                    sb.AppendLine("--- Recent log (redacted) ---");
+                    foreach (var line in tail) sb.AppendLine(AppLog.Redact(line));
+                }
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return sb.ToString().TrimEnd();
+    }
+
+    private void CopyDiagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        var version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "unknown";
+        var speech = _settings.Speech ?? ModelFile.Speech[0].Name;
+        var summary = _settings.Excerpts ? "Source excerpts" : (_settings.Summary ?? "None");
+        var report = BuildDiagnosticsReport(version, speech, _backendLabel, summary,
+            _settings.OverlayStyle, _settings.OverlayPosition, _settings.IndicatorTheme, _settings.ProcessingTheme,
+            _settings.DirectType, AppLog.LogPath);
+        try
+        {
+            TranscriptClipboard.SetText(report, excludeFromHistory: true);
+            DiagnosticsStatus.Text = "Diagnostics copied to clipboard. No transcripts or audio included.";
+        }
+        catch (Exception ex)
+        {
+            DiagnosticsStatus.Text = "Could not copy diagnostics: " + ex.Message;
+        }
+    }
+
+    internal static UserSettings LoadSettingsFrom(string dataDirectory, out string? notice)
+    {
+        notice = null;
+        var path = Path.Combine(dataDirectory, "settings.json");
+        var lastGood = Path.Combine(dataDirectory, "settings.lastgood.json");
+
+        static UserSettings? TryRead(string file)
+        {
+            if (!File.Exists(file)) return null;
+            var settings = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(file));
+            if (settings is null) return null;
+            settings.UpgradeShortcuts();
+            if (settings.Clean) { settings.CleanupLevel = 2; settings.Clean = false; }
+            if (!Cutoffs.Contains(settings.AutoCutoffMinutes)) settings.AutoCutoffMinutes = 0;
+            settings.CleanupLevel = Math.Clamp(settings.CleanupLevel, 0, 3);
+            if (!TextRules.Valid(settings.Spellings)) settings.Spellings = [];
+            return settings;
+        }
+
+        try
+        {
+            if (!File.Exists(path))
+            {
+                var recovered = TryRead(lastGood);
+                if (recovered is not null)
+                {
+                    notice = "Settings file was missing; restored your last working settings.";
+                    return recovered;
+                }
+                return new UserSettings { MeetingVirtualKey = DictationShortcut.MeetingKey };
+            }
+            var loaded = TryRead(path);
+            if (loaded is not null) return loaded;
+        }
+        catch (JsonException ex)
+        {
+            AppLog.Write("Settings", ex, "Corrupt settings.json; backing up.");
+            try { File.Copy(path, path + ".corrupt.bak", overwrite: true); }
+            catch (Exception copyEx) when (copyEx is IOException or UnauthorizedAccessException) { }
+            try
+            {
+                var recovered = TryRead(lastGood);
+                if (recovered is not null)
+                {
+                    notice = "Settings file was corrupted. Restored your last working settings.";
+                    return recovered;
+                }
+            }
+            catch (Exception recEx) when (recEx is JsonException or IOException or UnauthorizedAccessException) { }
+            notice = "Settings file was corrupted. Defaults were loaded; a backup was saved as settings.json.corrupt.bak.";
+            return new UserSettings { MeetingVirtualKey = DictationShortcut.MeetingKey };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write("Settings", ex, "Could not read settings.json.");
+        }
         return new UserSettings { MeetingVirtualKey = DictationShortcut.MeetingKey };
+    }
+
+    internal static bool WriteSettingsBytes(string dataDirectory, byte[] jsonBytes, bool writeLastGood = true)
+    {
+        var path = Path.Combine(dataDirectory, "settings.json");
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var lastGood = Path.Combine(dataDirectory, "settings.lastgood.json");
+        var goodTemp = lastGood + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(dataDirectory);
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(jsonBytes);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+            if (writeLastGood)
+            {
+                using (var good = new FileStream(goodTemp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    good.Write(jsonBytes);
+                    good.Flush(flushToDisk: true);
+                }
+                File.Move(goodTemp, lastGood, overwrite: true);
+            }
+            return true;
+        }
+        finally
+        {
+            foreach (var f in new[] { temp, goodTemp })
+            {
+                try { if (File.Exists(f)) File.Delete(f); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     private bool SaveSettings()
     {
-        if(_layoutOnly) return true;
-        var path = Path.Combine(_data, "settings.json");
-        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        if (_layoutOnly) return true;
+        _saveDebounce.Stop();
+        _savePending = false;
         try
         {
-            Directory.CreateDirectory(_data);
-            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(stream, _settings);
-                stream.Flush(flushToDisk: true);
-            }
-            File.Move(temp, path, overwrite: true);
-            return true;
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(_settings);
+            lock (_saveGate)
+                return WriteSettingsBytes(_data, bytes, writeLastGood: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            AppLog.Write("Settings", ex, "Could not save settings.json.");
             SettingsMessage.Text = "Settings could not be saved. " + ex.Message;
             return false;
         }
-        finally
+    }
+
+    private void SaveSettingsBackground()
+    {
+        if (_layoutOnly) return;
+        _savePending = true;
+        _saveDebounce.Stop();
+        _saveDebounce.Start();
+    }
+
+    private void FlushSaveBackground()
+    {
+        _saveDebounce.Stop();
+        if (_layoutOnly || !_savePending) return;
+        _savePending = false;
+        byte[] bytes;
+        try { bytes = JsonSerializer.SerializeToUtf8Bytes(_settings); }
+        catch (Exception ex) { AppLog.Write("Settings", ex, "Could not serialize background settings save."); return; }
+        var data = _data;
+        var prev = _bgSaveTask;
+        _bgSaveTask = Task.Run(async () =>
         {
-            try { if (File.Exists(temp)) File.Delete(temp); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            try { await prev; } catch (Exception) { }
+            try
+            {
+                lock (_saveGate)
+                    WriteSettingsBytes(data, bytes, writeLastGood: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("Settings", ex, "Background settings save failed.");
+            }
+        });
+    }
+
+    private static System.Drawing.Icon CreateRecordingTrayIcon(System.Drawing.Icon baseIcon)
+    {
+        try
+        {
+            using var bmp = new System.Drawing.Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = System.Drawing.Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.DrawIcon(baseIcon, new System.Drawing.Rectangle(0, 0, 32, 32));
+                using var border = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(240, 14, 15, 20));
+                using var dot = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 224, 72, 78));
+                g.FillEllipse(border, 17, 17, 14, 14);
+                g.FillEllipse(dot, 19, 19, 10, 10);
+            }
+            IntPtr hIcon = bmp.GetHicon();
+            try
+            {
+                using var temp = System.Drawing.Icon.FromHandle(hIcon);
+                return (System.Drawing.Icon)temp.Clone();
+            }
+            finally { DestroyIcon(hIcon); }
+        }
+        catch (Exception)
+        {
+            return (System.Drawing.Icon)baseIcon.Clone();
         }
     }
 
@@ -328,6 +566,11 @@ public partial class MainWindow : Window
         };
         RecordButtonDetail.Text = state is State.Ready ? "Use the button to copy a transcript without pasting." : "";
         _tray?.Text = "Whisper Windows · " + StateBadge.Text;
+        if (_tray != null)
+        {
+            var desired = state is State.Recording or State.Meeting ? _trayRecordingIcon : _trayIcon;
+            if (_tray.Icon != desired) _tray.Icon = desired;
+        }
     }
 
     private void RecordSurface_Click(object sender, RoutedEventArgs e)
@@ -367,7 +610,8 @@ public partial class MainWindow : Window
         _elapsed.Restart();
         _lastVisualUpdate = -1000;
         SetStatus(State.Recording, "Listening · 00:00", held ? "Release the shortcut to transcribe." : "Select Stop recording when you’re done.");
-        if (held) _overlay.ShowRecording();
+        if (held) _overlay.ShowRecording(foreground, target);
+        else _overlay.HidePreviewIfActive();
         _captureTimer.Start();
     }
 
@@ -451,24 +695,42 @@ public partial class MainWindow : Window
             }
 
             var token = _shutdown.Token;
+            var prompt = TextRules.BuildWhisperPrompt(_settings.Spellings);
             var speechClock=Stopwatch.StartNew();
             var transcript = await Task.Run(async () =>
             {
                 capture.Audio.Position = 0;
                 using var reader = new WaveFileReader(new IgnoreDisposeStream(capture.Audio));
-                var provider = Meeting.Mono(reader.ToSampleProvider(), reader.WaveFormat);
-                var raw = new float[Math.Max(1, (int)(reader.Length / Math.Max(1, reader.WaveFormat.BlockAlign)))];
+                var sampleCount = Math.Max(1, (int)(reader.Length / Math.Max(1, reader.WaveFormat.BlockAlign)));
+                var raw = new float[sampleCount];
                 int total = 0;
-                while (total < raw.Length)
+                if (reader.WaveFormat.Encoding == WaveFormatEncoding.Pcm && reader.WaveFormat.BitsPerSample == 16 && reader.WaveFormat.Channels == 1)
                 {
-                    int n = provider.Read(raw, total, raw.Length - total);
-                    if (n == 0) break;
-                    total += n;
+                    var pcmBytes = new byte[Math.Min(reader.Length, 32768)];
+                    int readBytes;
+                    while (total < raw.Length && (readBytes = reader.Read(pcmBytes, 0, Math.Min(pcmBytes.Length, (raw.Length - total) * 2))) > 1)
+                    {
+                        int chunk = readBytes / 2;
+                        for (int i = 0; i < chunk; i++)
+                            raw[total + i] = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(pcmBytes.AsSpan(i * 2, 2)) / 32768f;
+                        total += chunk;
+                    }
+                }
+                else
+                {
+                    var provider = Meeting.Mono(reader.ToSampleProvider(), reader.WaveFormat);
+                    while (total < raw.Length)
+                    {
+                        int n = provider.Read(raw, total, raw.Length - total);
+                        if (n == 0) break;
+                        total += n;
+                    }
                 }
                 var (samples, _) = Meeting.TrimSilence(raw, total);
                 if (samples.Length < 1600) return "";
                 var builder = _model!.CreateBuilder().WithLanguage("en")
                     .WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 2, 8));
+                if (!string.IsNullOrEmpty(prompt)) builder.WithPrompt(prompt);
                 if (samples.Length <= 16000 * 30) builder.WithNoContext();
                 if (samples.Length < 16000 * 20)
                     builder.WithAudioContextSize(Math.Clamp((samples.Length / 320 + 127) / 64 * 64, 256, 1500));
@@ -513,15 +775,43 @@ public partial class MainWindow : Window
             while (_history.Count > 50) _history.RemoveAt(_history.Count - 1);
             UpdateHistory();
             TrackUsage(transcript,_elapsed.Elapsed);
-            var copied = await TryCopyAsync(transcript, token);
+            if (_settings.DirectType && target != null)
+            {
+                var typed = await PasteTarget.TryTypeDirectAsync(target, token, transcript);
+                token.ThrowIfCancellationRequested();
+                if (typed == PasteOutcome.Sent)
+                {
+                    SetStatus(State.Ready, "Typed directly",
+                        saveError == null ? "Your clipboard was left untouched." : "Could not save dictation. " + saveError);
+                    _overlay.ShowResult(OverlayResult.PasteSent);
+                    showResult = true;
+                    return;
+                }
+            }
+            var snapshot = target != null ? TranscriptClipboard.CaptureSnapshot() : null;
+            uint writeSeq = 0;
+            var copied = await TranscriptClipboard.CopyAsync(transcript, s =>
+            {
+                TranscriptClipboard.SetTextDirect(s);
+                writeSeq = TranscriptClipboard.SequenceNumber;
+            }, System.Windows.Clipboard.GetText, token);
             var result = copied ? await PasteTarget.TryPasteAsync(target, token, transcript) : PasteOutcome.NoTarget;
             token.ThrowIfCancellationRequested();
             // Finding and checking the paste target can take over a second.
             if (copied && target != null)
                 copied = await TranscriptClipboard.MatchesAsync(transcript, System.Windows.Clipboard.GetText, token);
+            bool restored = false;
+            if (copied && result == PasteOutcome.Sent && snapshot is { CanRestore: true } && writeSeq != 0)
+            {
+                await Task.Delay(220, token);
+                restored = TranscriptClipboard.RestoreSnapshot(snapshot, writeSeq);
+            }
             var title = !copied ? "Clipboard copy unconfirmed" : result == PasteOutcome.Sent ? "Paste sent" : "Copied to clipboard";
             var detail = !copied ? "Go to Record → Recent dictations and select Copy."
-                : result == PasteOutcome.Sent ? "The transcript is also on the clipboard."
+                : result == PasteOutcome.Sent
+                    ? (restored ? "Previous clipboard restored."
+                        : snapshot is { HadUnsupported: true } ? "Pasted. Non-text clipboard contents could not be restored automatically."
+                        : "The transcript is also on the clipboard.")
                 : result == PasteOutcome.Blocked ? "The paste shortcut could not be sent."
                 : "No matching text field was available for automatic paste.";
             SetStatus(State.Ready, title, saveError == null ? detail : detail + " Could not save dictation. " + saveError);
@@ -790,7 +1080,7 @@ public partial class MainWindow : Window
         try
         {
             using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-            if (enabled) key.SetValue("Whisper Windows", $"\"{Environment.ProcessPath}\"");
+            if (enabled) key.SetValue("Whisper Windows", $"\"{Environment.ProcessPath}\" --background");
             else key.DeleteValue("Whisper Windows", throwOnMissingValue: false);
             _settings.StartAtLogin = enabled;
             SaveSettings();
@@ -802,6 +1092,15 @@ public partial class MainWindow : Window
             _updatingSettings = false;
             SettingsMessage.Text = ex.Message;
         }
+    }
+
+    private void DirectTypeCheckbox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_updatingSettings || _settings is null) return;
+        bool enabled = DirectTypeCheckbox.IsChecked == true;
+        if (_settings.DirectType == enabled) return;
+        _settings.DirectType = enabled;
+        SaveSettings();
     }
 
     private void UpdateHistory()
@@ -845,6 +1144,7 @@ public partial class MainWindow : Window
         if(_answer!=null) { e.Cancel=true; _answer.TrySetResult(false); return; }
         e.Cancel = true;
         if (_state == State.Recording && !_held) StopCapture();
+        _overlay.HidePreviewIfActive();
         _reader?.Close();
         if (!_closing) Hide();
     }
@@ -856,6 +1156,7 @@ public partial class MainWindow : Window
         _answer?.TrySetResult(false);
         _animationClock.Stop();
         _captureTimer.Stop();
+        _overlay.HideRecording();
         _work?.Cancel();
         _search?.Cancel();
         _previewLoad?.Cancel();
@@ -863,6 +1164,7 @@ public partial class MainWindow : Window
         _shutdown.Cancel();
         try { _capture?.Dispose(); } catch (Exception) { }
         try { _meeting?.PreserveAudio(); _meeting?.Dispose(); } catch (Exception) { }
+        if (_savePending) { try { SaveSettings(); } catch (Exception) { } }
         try { _tray.Visible = false; } catch (Exception) { }
     }
 
@@ -895,22 +1197,30 @@ public partial class MainWindow : Window
             _capture = null;
             try { capture?.Dispose(); } catch (Exception) { }
 
+            _saveDebounce.Stop();
+            if (_savePending) SaveSettings();
             static async Task AwaitSafe(Task? task)
             {
                 if (task is null) return;
                 try { await task; }
                 catch (Exception) { }
             }
-            await AwaitSafe(_processing);
-            await AwaitSafe(_setupTask);
-            await AwaitSafe(_cleanupTask);
-            await AwaitSafe(_modelTask);
-            await AwaitSafe(_meetingTask);
-            await AwaitSafe(_updateTask);
-            await AwaitSafe(_deleteTask);
-            await AwaitSafe(_labelTask);
-            await AwaitSafe(_readerEditTask);
-            foreach (var saveTask in _saveTasks.ToArray()) await AwaitSafe(saveTask);
+            var pending = new List<Task>
+            {
+                AwaitSafe(_processing),
+                AwaitSafe(_setupTask),
+                AwaitSafe(_cleanupTask),
+                AwaitSafe(_modelTask),
+                AwaitSafe(_meetingTask),
+                AwaitSafe(_updateTask),
+                AwaitSafe(_deleteTask),
+                AwaitSafe(_labelTask),
+                AwaitSafe(_readerEditTask),
+                AwaitSafe(_bgSaveTask)
+            };
+            foreach (var saveTask in _saveTasks.ToArray()) pending.Add(AwaitSafe(saveTask));
+            try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(8)); }
+            catch (TimeoutException) { AppLog.Write("Quit", null, "Background shutdown tasks exceeded 8s timeout."); }
         }
         finally
         {
@@ -923,6 +1233,7 @@ public partial class MainWindow : Window
             _tray.Visible = false;
             _tray.Dispose();
             _trayMenu.Dispose();
+            _trayRecordingIcon.Dispose();
             _trayIcon.Dispose();
             _overlay.Close();
             _shutdown.Dispose();
@@ -930,6 +1241,9 @@ public partial class MainWindow : Window
             Close();
         }
     }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern bool DestroyIcon(IntPtr hIcon);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("user32.dll", ExactSpelling = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
@@ -1001,6 +1315,10 @@ public partial class MainWindow : Window
         public string? Summary { get; set; }
         public string Animation { get; set; } = "Default";
         public string Appearance { get; set; } = "System";
+        public string OverlayStyle { get; set; } = "Studio";
+        public string OverlayPosition { get; set; } = "Caret";
+        public string IndicatorTheme { get; set; } = "Default";
+        public string ProcessingTheme { get; set; } = "TheOG";
         public BarPlacement? MeetingPosition { get; set; }
         public bool CountUsage { get; set; } = true;
         public List<UsageDay> ActivityDays { get; set; } = [];
@@ -1021,6 +1339,7 @@ public partial class MainWindow : Window
         public bool MeetingPC { get; set; } = true;
         public bool Persist { get; set; }
         public bool StartAtLogin { get; set; }
+        public bool DirectType { get; set; }
     }
 
     private sealed class Capture : IDisposable
@@ -1034,7 +1353,7 @@ public partial class MainWindow : Window
         private bool _complete;
         private Exception? _error;
         public WaveInEvent Input { get; }
-        public MemoryStream Audio { get; } = new();
+        public MemoryStream Audio { get; } = new(160_000);
         public float Level => Volatile.Read(ref _level);
         public bool HasSignal => Volatile.Read(ref _hasSignal);
         public Exception? Error => Volatile.Read(ref _error);

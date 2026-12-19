@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
@@ -10,10 +12,27 @@ namespace WhisperWindows;
 
 internal sealed class Meeting : IDisposable
 {
+    internal static readonly WaveFormat StorageFormat = new(16000, 16, 1);
+
+    internal sealed record TrackMeta(string SessionId, string Label, int SampleRate, int Channels, int BitsPerSample, DateTime StartedUtc, int Template, int VoiceMode);
+
+    internal sealed record RecoveryTrack(string Label, string PcmPath, string MetaPath, int SampleRate, int Channels, int BitsPerSample);
+
+    internal sealed record RecoverySession(string SessionId, DateTime StartedUtc, int Template, int VoiceMode, RecoveryTrack[] Tracks)
+    {
+        internal TimeSpan EstimatedDuration => Tracks.Length == 0 ? TimeSpan.Zero : Tracks.Max(t =>
+        {
+            long bytes = File.Exists(t.PcmPath) ? new FileInfo(t.PcmPath).Length : 0;
+            double bps = t.SampleRate * (double)t.Channels * (t.BitsPerSample / 8.0);
+            return bps > 0 ? TimeSpan.FromSeconds(bytes / bps) : TimeSpan.Zero;
+        });
+    }
+
     private readonly Stopwatch clock = new();
     private readonly List<Track> tracks = [];
     private readonly WaveStream? imported;
-    public TimeSpan Elapsed => imported?.TotalTime ?? clock.Elapsed;
+    private readonly TimeSpan? recoveredDuration;
+    public TimeSpan Elapsed => imported?.TotalTime ?? recoveredDuration ?? clock.Elapsed;
     internal bool SilentMic => tracks.Count>0 && tracks[0].Label=="Mic" && tracks[0].Silent;
     internal IOException? CloseError { get; private set; }
 
@@ -164,21 +183,74 @@ internal sealed class Meeting : IDisposable
     }
     public string? Error => tracks.Select(t => t.Error).FirstOrDefault(e => e != null);
 
-    public Meeting(string folder,int? device,bool playback) : this(folder,
+    public Meeting(string folder,int? device,bool playback,int template=0,int voiceMode=0) : this(folder,
         device is int index ? new WaveInEvent { DeviceNumber = index, WaveFormat = new WaveFormat(16000,16,1), BufferMilliseconds = 100 } : null,
-        playback ? () => new WasapiLoopbackCapture() : null) { }
+        playback ? () => new WasapiLoopbackCapture() : null, template, voiceMode) { }
 
-    internal Meeting(string folder,IWaveIn? mic,Func<IWaveIn>? playback)
+    internal Meeting(string folder,IWaveIn? mic,Func<IWaveIn>? playback,int template=0,int voiceMode=0)
     {
         try
         {
             if (mic == null && playback == null) throw new ArgumentException("Choose a meeting audio source.");
-            if (mic != null) tracks.Add(new Track(folder, "Mic", mic, clock));
-            if (playback != null) tracks.Add(new Track(folder,"PC",playback(),clock));
+            string sessionId = Guid.NewGuid().ToString("N");
+            DateTime startedUtc = DateTime.UtcNow;
+            if (mic != null) tracks.Add(new Track(folder, "Mic", mic, clock, sessionId, startedUtc, template, voiceMode));
+            if (playback != null) tracks.Add(new Track(folder, "PC", playback(), clock, sessionId, startedUtc, template, voiceMode));
             clock.Start();
             foreach (var track in tracks) track.Start();
         }
         catch { Dispose(); throw; }
+    }
+
+    internal Meeting(RecoverySession session)
+    {
+        try
+        {
+            recoveredDuration = session.EstimatedDuration;
+            foreach (var rt in session.Tracks)
+                tracks.Add(Track.FromRecovery(rt, clock));
+        }
+        catch { Dispose(); throw; }
+    }
+
+    internal static RecoverySession[] FindRecoverableSessions(string tempFolder)
+    {
+        if (!Directory.Exists(tempFolder)) return [];
+        var grouped = new Dictionary<string, (DateTime StartedUtc, int Template, int VoiceMode, List<RecoveryTrack> Tracks)>(StringComparer.Ordinal);
+        foreach (var metaPath in Directory.EnumerateFiles(tempFolder, "*.pcm.meta.json"))
+        {
+            try
+            {
+                LocalSummary.CheckPath(metaPath);
+                var meta = JsonSerializer.Deserialize<TrackMeta>(File.ReadAllText(metaPath));
+                if (meta is null || string.IsNullOrWhiteSpace(meta.SessionId) || string.IsNullOrWhiteSpace(meta.Label) ||
+                    meta.SampleRate is < 8000 or > 192000 || meta.Channels is < 1 or > 8 || meta.BitsPerSample is not (16 or 32))
+                    continue;
+                var pcmPath = metaPath[..^".meta.json".Length];
+                LocalSummary.CheckPath(pcmPath);
+                var info = new FileInfo(pcmPath);
+                if (!info.Exists || info.Length == 0) continue;
+                if (!grouped.TryGetValue(meta.SessionId, out var entry))
+                    grouped[meta.SessionId] = entry = (meta.StartedUtc, meta.Template, meta.VoiceMode, []);
+                entry.Tracks.Add(new RecoveryTrack(meta.Label, pcmPath, metaPath, meta.SampleRate, meta.Channels, meta.BitsPerSample));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        }
+        return grouped
+            .Where(kv => kv.Value.Tracks.Count > 0)
+            .OrderBy(kv => kv.Value.StartedUtc)
+            .Select(kv => new RecoverySession(kv.Key, kv.Value.StartedUtc, kv.Value.Template, kv.Value.VoiceMode,
+                kv.Value.Tracks.OrderBy(t => t.Label == "Mic" ? 0 : 1).ToArray()))
+            .ToArray();
+    }
+
+    internal static void DiscardRecovery(RecoverySession session)
+    {
+        foreach (var rt in session.Tracks)
+        {
+            try { if (File.Exists(rt.PcmPath)) File.Delete(rt.PcmPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            try { if (File.Exists(rt.MetaPath)) File.Delete(rt.MetaPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     public async Task Stop()
@@ -188,7 +260,7 @@ internal sealed class Meeting : IDisposable
     }
 
     public async Task<bool> Transcribe(WhisperFactory model, string? voicePath, string path,
-        IProgress<string> progress, CancellationToken token,int limit=0,CancellationToken skip=default,bool detailed=false,TextRules? rules=null,int cleanup=0)
+        IProgress<string> progress, CancellationToken token,int limit=0,CancellationToken skip=default,bool detailed=false,TextRules? rules=null,int cleanup=0,string? prompt=null)
     {
         var names=imported==null ? tracks.Select(t=>t.Label).ToArray() : new[]{"File"};
         var turns=new List<SpeakerAnalysis.Turn>?[names.Length];
@@ -220,6 +292,7 @@ internal sealed class Meeting : IDisposable
         progress.Report("Transcribing…");
         var builder=model.CreateBuilder().WithLanguage("en")
             .WithThreads(Math.Clamp(Environment.ProcessorCount/2,2,8));
+        if (!string.IsNullOrEmpty(prompt)) builder.WithPrompt(prompt);
         if (turns.Any(t=>t!=null)) builder.WithTokenTimestamps();
         using var processor=builder.Build();
         await using var output = new StreamWriter(path,append:true);
@@ -346,20 +419,26 @@ internal sealed class Meeting : IDisposable
     private static extern bool DeviceIoControl(SafeFileHandle device, uint controlCode,
         IntPtr inBuffer, uint inSize, IntPtr outBuffer, uint outSize, out uint returned, IntPtr overlapped);
 
-    // Each endpoint writes to its own temporary file. Loopback can omit silent
-    // intervals entirely, so align resumed packets to a common monotonic clock.
+    // Each endpoint writes to its own temporary file as 16 kHz mono int16 (~115 MB/hr, 12x smaller
+    // than 48 kHz stereo float32) plus a small .meta.json sidecar for crash recovery.
     private sealed class Track : IDisposable
     {
         private const uint FsctlSetSparse = 0x000900C4;
         private readonly object gate = new();
-        private readonly IWaveIn input;
+        private readonly IWaveIn? input;
         private readonly string label;
         public string Label => label;
         private readonly Stopwatch clock;
         private readonly string filePath;
+        private readonly string metaPath;
         private readonly FileStream file;
+        private readonly WaveFormat storedFormat;
         private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal WaveFormat Format=>input.WaveFormat;
+        private byte[] pcmOut = [];
+        private double resampleAcc;
+        private double resampleWeight;
+        private double resamplePos;
+        internal WaveFormat Format => storedFormat;
         internal volatile CaptionAudio? Live;
         internal volatile bool MeterEnabled;
         internal volatile bool KeepAudio;
@@ -375,12 +454,15 @@ internal sealed class Meeting : IDisposable
         private volatile string? error;
         public string? Error => error;
 
-        public Track(string folder,string label,IWaveIn input,Stopwatch clock)
+        public Track(string folder, string label, IWaveIn input, Stopwatch clock,
+            string sessionId, DateTime startedUtc, int template, int voiceMode)
         {
             this.input = input;
             this.label = label;
             this.clock = clock;
+            storedFormat = StorageFormat;
             filePath = Path.Combine(folder, Guid.NewGuid() + ".pcm");
+            metaPath = filePath + ".meta.json";
             try
             {
                 Directory.CreateDirectory(folder);
@@ -389,6 +471,7 @@ internal sealed class Meeting : IDisposable
                 // Best-effort sparse allocation prevents multi-GB zero-fills across silent loopback gaps.
                 try { DeviceIoControl(file.SafeFileHandle, FsctlSetSparse, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero); }
                 catch (Exception) { }
+                WriteSidecar(metaPath, new TrackMeta(sessionId, label, storedFormat.SampleRate, storedFormat.Channels, storedFormat.BitsPerSample, startedUtc, template, voiceMode));
                 input.DataAvailable += Write;
                 input.RecordingStopped += End;
             }
@@ -396,11 +479,109 @@ internal sealed class Meeting : IDisposable
             {
                 file?.Dispose();
                 try { if (File.Exists(filePath)) File.Delete(filePath); } catch (Exception) { }
+                try { if (File.Exists(metaPath)) File.Delete(metaPath); } catch (Exception) { }
                 input.Dispose();
                 throw;
             }
         }
-        public void Start() => input.StartRecording();
+
+        private Track(RecoveryTrack rt, Stopwatch clock)
+        {
+            input = null;
+            label = rt.Label;
+            this.clock = clock;
+            filePath = rt.PcmPath;
+            metaPath = rt.MetaPath;
+            storedFormat = rt.BitsPerSample == 16
+                ? new WaveFormat(rt.SampleRate, 16, rt.Channels)
+                : WaveFormat.CreateIeeeFloatWaveFormat(rt.SampleRate, rt.Channels);
+            file = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.None);
+            accepting = false;
+            stopping = true;
+            stopped.TrySetResult();
+        }
+
+        internal static Track FromRecovery(RecoveryTrack rt, Stopwatch clock) => new(rt, clock);
+
+        private static void WriteSidecar(string path, TrackMeta meta)
+        {
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(meta);
+                using (var s = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    s.Write(bytes);
+                    s.Flush(flushToDisk: true);
+                }
+                File.Move(temp, path, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception) { }
+            }
+        }
+
+        public void Start() => input?.StartRecording();
+
+        private int ConvertToPcm16Mono(ReadOnlySpan<byte> raw, WaveFormat fmt, out byte[] target)
+        {
+            if (fmt.Encoding == WaveFormatEncoding.Pcm && fmt.BitsPerSample == 16 && fmt.Channels == 1 && fmt.SampleRate == 16000)
+            {
+                target = [];
+                return -1; // Signal caller to use raw buffer directly with zero copy.
+            }
+            bool isPcm16 = fmt.Encoding == WaveFormatEncoding.Pcm && fmt.BitsPerSample == 16;
+            bool isFloat = fmt.BitsPerSample == 32 && (fmt.Encoding == WaveFormatEncoding.IeeeFloat ||
+                fmt is WaveFormatExtensible ext && ext.SubFormat == NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT);
+            if ((!isPcm16 && !isFloat) || fmt.BlockAlign <= 0 || fmt.Channels <= 0 || fmt.SampleRate <= 0)
+            {
+                target = [];
+                return 0;
+            }
+            int sampleBytes = isPcm16 ? 2 : 4;
+            int frames = raw.Length / fmt.BlockAlign;
+            double step = fmt.SampleRate / 16000.0;
+            int maxOutSamples = (int)Math.Ceiling(frames / step) + 2;
+            int neededBytes = maxOutSamples * 2;
+            if (pcmOut.Length < neededBytes) pcmOut = new byte[Math.Max(neededBytes, 4096)];
+            target = pcmOut;
+            int outPos = 0;
+            float invCh = 1f / fmt.Channels;
+
+            for (int f = 0; f < frames; f++)
+            {
+                int frameBase = f * fmt.BlockAlign;
+                float sum = 0;
+                for (int c = 0; c < fmt.Channels; c++)
+                {
+                    var span = raw[(frameBase + c * sampleBytes)..];
+                    float v = isPcm16 ? BinaryPrimitives.ReadInt16LittleEndian(span) / 32768f : BinaryPrimitives.ReadSingleLittleEndian(span);
+                    if (float.IsFinite(v)) sum += v;
+                }
+                float mono = Math.Clamp(sum * invCh, -1f, 1f);
+                double rem = 1.0;
+                while (rem > 0)
+                {
+                    double take = Math.Min(rem, step - resamplePos);
+                    resampleAcc += mono * take;
+                    resampleWeight += take;
+                    resamplePos += take;
+                    rem -= take;
+                    if (resamplePos >= step - 1e-9)
+                    {
+                        double avg = resampleWeight > 0 ? resampleAcc / resampleWeight : 0;
+                        short pcm = (short)Math.Clamp(Math.Round(avg * 32767.0), short.MinValue, short.MaxValue);
+                        BinaryPrimitives.WriteInt16LittleEndian(target.AsSpan(outPos, 2), pcm);
+                        outPos += 2;
+                        resampleAcc = 0;
+                        resampleWeight = 0;
+                        resamplePos = 0;
+                    }
+                }
+            }
+            return outPos;
+        }
 
         private void Write(object? sender,WaveInEventArgs args)
         {
@@ -410,18 +591,24 @@ internal sealed class Meeting : IDisposable
                 if (!accepting || disposed || error != null) return;
                 try
                 {
-                    var format = input.WaveFormat;
-                    long nowMs = clock.ElapsedMilliseconds;
-                    bool hadGap = lastPacketMs > 0 && nowMs - lastPacketMs > 250;
-                    long offset = (long)(clock.Elapsed.TotalSeconds * format.SampleRate) * format.BlockAlign - args.BytesRecorded;
-                    if (hadGap && offset - file.Position > format.AverageBytesPerSecond / 4) file.Position = offset;
-                    file.Write(args.Buffer,0,args.BytesRecorded);
-                    lastPacketMs = Math.Max(1, nowMs);
-                    Live?.Push(args.Buffer,args.BytesRecorded);
+                    var srcFormat = input!.WaveFormat;
+                    int converted = ConvertToPcm16Mono(args.Buffer.AsSpan(0, args.BytesRecorded), srcFormat, out var outBuf);
+                    byte[] writeBuf = converted < 0 ? args.Buffer : outBuf;
+                    int writeLen = converted < 0 ? args.BytesRecorded : converted;
+                    if (writeLen > 0)
+                    {
+                        long nowMs = clock.ElapsedMilliseconds;
+                        bool hadGap = lastPacketMs > 0 && nowMs - lastPacketMs > 250;
+                        long offset = (long)(clock.Elapsed.TotalSeconds * storedFormat.SampleRate) * storedFormat.BlockAlign - writeLen;
+                        if (hadGap && offset - file.Position > storedFormat.AverageBytesPerSecond / 4) file.Position = offset;
+                        file.Write(writeBuf, 0, writeLen);
+                        lastPacketMs = Math.Max(1, nowMs);
+                        Live?.Push(writeBuf, writeLen);
+                    }
                     if(MeterEnabled || label=="Mic")
                     {
-                        level=Peak(args.Buffer.AsSpan(0,args.BytesRecorded),format);
-                        if(label=="Mic" && level>=.045f) Interlocked.Exchange(ref lastSignal,Math.Max(1,nowMs));
+                        level=Peak(args.Buffer.AsSpan(0,args.BytesRecorded),srcFormat);
+                        if(label=="Mic" && level>=.045f) Interlocked.Exchange(ref lastSignal,Math.Max(1,clock.ElapsedMilliseconds));
                         Interlocked.Exchange(ref sampleTime,Environment.TickCount64);
                     }
                 }
@@ -438,6 +625,7 @@ internal sealed class Meeting : IDisposable
         public async Task Stop()
         {
             stopping = true;
+            if (input is null) return;
             try
             {
                 if (!stopped.Task.IsCompleted) input.StopRecording();
@@ -466,35 +654,36 @@ internal sealed class Meeting : IDisposable
             lock (gate)
             {
                 file.Position = 0;
-                var format = input.WaveFormat;
-                return Mono(new RawSourceWaveStream(file,format).ToSampleProvider(),format);
+                return Mono(new RawSourceWaveStream(file, storedFormat).ToSampleProvider(), storedFormat);
             }
         }
 
         public void Dispose()
         {
             stopping = true;
-            input.DataAvailable -= Write;
-            input.RecordingStopped -= End;
             Exception? inputError = null;
-            try { input.Dispose(); }
-            catch (Exception ex) { inputError = ex; }
-            finally
+            if (input != null)
             {
-                lock (gate)
+                input.DataAvailable -= Write;
+                input.RecordingStopped -= End;
+                try { input.Dispose(); }
+                catch (Exception ex) { inputError = ex; }
+            }
+            lock (gate)
+            {
+                accepting = false;
+                if (!disposed)
                 {
-                    accepting = false;
-                    if (!disposed)
-                    {
-                        disposed = true;
-                        file.Dispose();
-                    }
+                    disposed = true;
+                    file.Dispose();
                 }
-                if (!KeepAudio)
-                {
-                    try { if (File.Exists(filePath)) File.Delete(filePath); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                }
+            }
+            if (!KeepAudio)
+            {
+                try { if (File.Exists(filePath)) File.Delete(filePath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                try { if (File.Exists(metaPath)) File.Delete(metaPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
             if (inputError != null) throw inputError;
         }

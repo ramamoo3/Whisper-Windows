@@ -145,11 +145,14 @@ internal static partial class LocalSummary
 
     internal static async Task<bool> RemoveAsync(string root,string id,string tag)
     {
+        if(!await Task.Run(()=>Owned(root,id,tag,true))) return false;
         // Windows may retain the runtime DLLs briefly after the child exits.
         for(int i=0;i<5;i++)
         {
-            if(await Task.Run(()=>Remove(root,id,tag))) return true;
-            if(!Owned(root,id,tag,true)) return false;
+            try { Discard(Store(root,id)); return true; }
+            catch(IOException) { }
+            catch(UnauthorizedAccessException) { }
+            if(!await Task.Run(()=>Owned(root,id,tag,false))) return false;
             await Task.Delay(300);
         }
         return false;

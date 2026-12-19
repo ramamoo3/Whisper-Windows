@@ -4,8 +4,10 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 
 namespace WhisperWindows;
 
@@ -16,37 +18,53 @@ internal static partial class LocalSummary
         new($"Qwen 3.5 {size}B","summary.gguf",bytes,hash,
             $"https://huggingface.co/unsloth/Qwen3.5-{size}B-GGUF/resolve/{revision}/Qwen3.5-{size}B-Q4_K_M.gguf");
 
-    private static readonly ModelFile[] Weights=[
-        Qwen("2",1280835840,"aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223","f6d5376be1edb4d416d56da11e5397a961aca8ae"),
-        Qwen("4",2740937888,"00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4","e87f176479d0855a907a41277aca2f8ee7a09523"),
-        Qwen("9",5680522464,"03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8","3885219b6810b007914f3a7950a8d1b469d598a5"),
-        new("LFM3 1.7B","summary.gguf",1099627808,"3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4",
+    private sealed record CatalogEntry(
+        ModelFile File,
+        string Description,
+        string Tier,
+        bool Offered,
+        RecommendationKind Recommendation = RecommendationKind.None)
+    {
+        internal Notes.Choice Choice => new("llama.cpp · " + File.Label, File.Size, Description, Tier: Tier);
+    }
+
+    private enum RecommendationKind { None, Light, Mid, HeavyGpu }
+
+    private static readonly CatalogEntry[] Catalog = [
+        new(Qwen("2",1280835840,"aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223","f6d5376be1edb4d416d56da11e5397a961aca8ae"),
+            "Small download. Can mix up topics in multi-part discussions. Verify claims.", "Light", Offered: true, RecommendationKind.Light),
+        new(Qwen("4",2740937888,"00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4","e87f176479d0855a907a41277aca2f8ee7a09523"),
+            "Try for short, focused discussions (2–5 min). Check for missing topics in longer notes.", "Medium", Offered: true, RecommendationKind.Mid),
+        new(Qwen("9",5680522464,"03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8","3885219b6810b007914f3a7950a8d1b469d598a5"),
+            "More detail in our 8-minute test, but inconsistent on shorter clips. Verify apparent agreement.", "Heavy", Offered: true),
+        new(new("LFM3 1.7B","summary.gguf",1099627808,"3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4",
             "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LFM3-1.7B-Q4_K_M.gguf"),
-        new("Gemma 4 E2B","summary.gguf",3106738272,"740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8",
+            "CPU only. Try short clips. Longer replies may be incomplete.", "CPU", Offered: false),
+        new(new("Gemma 4 E2B","summary.gguf",3106738272,"740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8",
             "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/gemma-4-E2B-it-Q4_K_M.gguf"),
-        new("LokalBot v4 4B","summary.gguf",2741241952,"678f3d49c92ece8cd9425bad9e30cd626d35149b00f5dc2b661cb78ad9346ab0",
+            "Fast drafts. Can miss topics or return excerpts for a short meeting.", "Medium", Offered: true),
+        new(new("LokalBot v4 4B","summary.gguf",2741241952,"678f3d49c92ece8cd9425bad9e30cd626d35149b00f5dc2b661cb78ad9346ab0",
             "https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF/resolve/436552beb3961a08da84e76b82c7f2d9db1ff025/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf"),
-        new("Granite 4.1 8B","summary.gguf",5347914400,"ed902ac9eb6adce5a90c6a08c8ea201b50e23fdc5976d1cd0362006afac5309e",
+            "Community fine-tune (stevyhacker). Review causal claims and disagreements.", "Medium", Offered: true),
+        new(new("Granite 4.1 8B","summary.gguf",5347914400,"ed902ac9eb6adce5a90c6a08c8ea201b50e23fdc5976d1cd0362006afac5309e",
             "https://huggingface.co/ibm-granite/granite-4.1-8b-GGUF/resolve/865b82c2e7970d82e3731278c88c57ae7138359c/granite-4.1-8b-Q4_K_M.gguf"),
-        new(Instruct,"summary.gguf",2497281120,"3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
-            "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf")
+            "High memory use. May return excerpts instead of a full recap.", "Heavy", Offered: false),
+        new(new(Instruct,"summary.gguf",2497281120,"3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+            "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
+            "Try for meeting drafts. Check opinions, implied reasons and missing topics against the transcript.", "Medium", Offered: true, RecommendationKind.HeavyGpu)
     ];
-    internal static readonly Notes.Choice[] Downloads=Weights.Select((w,i)=>new Notes.Choice(
-        "llama.cpp · "+w.Label,w.Size,i switch {
-            0=>"Small download. Can mix up topics in multi-part discussions. Verify claims.",
-            1=>"Try for short, focused discussions (2–5 min). Check for missing topics in longer notes.",
-            2=>"More detail in our 8-minute test, but inconsistent on shorter clips. Verify apparent agreement.",
-            4=>"Fast drafts. Can miss topics or return excerpts for a short meeting.",
-            5=>"Community fine-tune (stevyhacker). Review causal claims and disagreements.",
-            6=>"High memory use. May return excerpts instead of a full recap.",
-            7=>"Try for meeting drafts. Check opinions, implied reasons and missing topics against the transcript.",
-            _=>"CPU only. Try short clips. Longer replies may be incomplete."
-        },Tier:i switch {0=>"Light",2 or 6=>"Heavy",3=>"CPU",_=>"Medium"})).ToArray();
+
+    private static readonly ModelFile[] Weights = Catalog.Select(e => e.File).ToArray();
+    internal static readonly Notes.Choice[] Downloads = Catalog.Select(e => e.Choice).ToArray();
     // Keep existing installations usable and eligible for verified cleanup.
     internal static IEnumerable<Notes.Choice> Offered(Notes.Choice? installed) =>
-        Downloads.Where((choice,i)=>i is not (3 or 6) || choice==installed);
-    internal static Notes.Choice Recommended(double free,ulong gpu=0) =>
-        Downloads[free>=8 && gpu>=4_000_000_000 ? 7 : free>=7 ? 1 : 0];
+        Catalog.Where(e => e.Offered || e.Choice == installed).Select(e => e.Choice);
+    internal static Notes.Choice Recommended(double free, ulong gpu = 0)
+    {
+        var kind = free >= 8 && gpu >= 4_000_000_000 ? RecommendationKind.HeavyGpu
+            : free >= 7 ? RecommendationKind.Mid : RecommendationKind.Light;
+        return Catalog.First(e => e.Recommendation == kind).Choice;
+    }
     internal static bool IsLlama(string? tag)=>Downloads.Any(x=>x.Name==tag);
 
     internal static async Task CopyLlama(string source,string target,string id,string tag,CancellationToken token)
@@ -109,29 +127,16 @@ internal static partial class LocalSummary
         try
         {
             var bundled=Path.Combine(AppContext.BaseDirectory,"llama");
-            if(File.Exists(Path.Combine(bundled,"llama-server.exe")))
+            if(!File.Exists(Path.Combine(bundled,"llama-server.exe")))
+                throw new IOException("Reinstall Whisper Windows to restore llama.cpp.");
+            CheckPath(bundled);
+            foreach(var file in Directory.EnumerateFiles(bundled))
             {
-                CheckPath(bundled);
-                foreach(var file in Directory.EnumerateFiles(bundled))
-                {
-                    token.ThrowIfCancellationRequested();
-                    var name=Path.GetFileName(file);
-                    if(!IsLlamaRuntimeFile(name)) continue;
-                    CheckPath(file);
-                    File.Copy(file,Path.Combine(path,name));
-                }
-            }
-            else
-            {
-                using(var zip=typeof(LocalSummary).Assembly.GetManifestResourceStream("llama.zip")
-                    ?? throw new IOException("Reinstall Whisper Windows to restore llama.cpp."))
-                using(var archive=new ZipArchive(zip,ZipArchiveMode.Read))
-                foreach(var item in archive.Entries)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if(item.FullName!=item.Name || !IsLlamaRuntimeFile(item.Name)) continue;
-                    item.ExtractToFile(Path.Combine(path,item.Name));
-                }
+                token.ThrowIfCancellationRequested();
+                var name=Path.GetFileName(file);
+                if(!IsLlamaRuntimeFile(name)) continue;
+                CheckPath(file);
+                File.Copy(file,Path.Combine(path,name));
             }
             if(!File.Exists(Path.Combine(path,"llama-server.exe"))) throw new IOException("Missing llama.cpp server.");
             await Weights[index].Ensure(path,progress,token);
@@ -162,6 +167,81 @@ internal static partial class LocalSummary
         catch(InvalidOperationException) { }
         catch(System.ComponentModel.Win32Exception) { }
     }
+
+    internal sealed class KillOnCloseJob : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public KillOnCloseJob() : base(true) { }
+        protected override bool ReleaseHandle() => CloseHandle(handle);
+
+        internal static KillOnCloseJob? TryAttach(Process child)
+        {
+            KillOnCloseJob? job = null;
+            try
+            {
+                job = CreateJobObjectW(IntPtr.Zero, null);
+                if (job.IsInvalid) { job.Dispose(); return null; }
+                var info = new JobObjectExtendedLimitInformation
+                {
+                    BasicLimitInformation = new JobObjectBasicLimitInformation { LimitFlags = 0x00002000 } // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                };
+                int length = Marshal.SizeOf<JobObjectExtendedLimitInformation>();
+                if (!SetInformationJobObject(job, 9, ref info, (uint)length) ||
+                    !AssignProcessToJobObject(job, child.Handle))
+                {
+                    job.Dispose();
+                    return null;
+                }
+                return job;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                job?.Dispose();
+                return null;
+            }
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectBasicLimitInformation
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public nuint MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public nuint Affinity;
+        public uint PriorityClass, SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+        public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectExtendedLimitInformation
+    {
+        public JobObjectBasicLimitInformation BasicLimitInformation;
+        public IoCounters IoInfo;
+        public nuint ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern KillOnCloseJob CreateJobObjectW(IntPtr attributes, string? name);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetInformationJobObject(KillOnCloseJob job, int infoClass, ref JobObjectExtendedLimitInformation info, uint length);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(KillOnCloseJob job, IntPtr process);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern bool CloseHandle(IntPtr handle);
 
     private static bool IsLlamaRuntimeFile(string name) =>
         !(name.EndsWith("-impl.dll",StringComparison.OrdinalIgnoreCase) && !name.Equals("llama-server-impl.dll",StringComparison.OrdinalIgnoreCase)) &&
@@ -203,6 +283,7 @@ internal static partial class LocalSummary
                 {BaseAddress=new Uri($"http://127.0.0.1:{port}/v1/"),Timeout=TimeSpan.FromMinutes(6)};
             client.DefaultRequestHeaders.Authorization=new("Bearer",key);
             using var child=Process.Start(info) ?? throw new IOException("Could not start llama.cpp.");
+            using var job=KillOnCloseJob.TryAttach(child);
             using var cancel=token.Register(()=>Stop(child));
             var previous=Notes.PrivateClient.Value;
             try

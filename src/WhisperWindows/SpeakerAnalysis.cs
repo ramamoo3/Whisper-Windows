@@ -209,14 +209,19 @@ internal sealed class SpeakerAnalysis : IDisposable
                 var label="unknown";
                 if (s.Vector!=null && references.Count>0)
                 {
-                    var ranked=references.Select(g=>(Group:g,Score:TensorDot(s.Vector,g.Center)))
-                        .OrderByDescending(x=>x.Score).ToArray();
-                    var first=ranked[0];
-                    if (first.Score>=.32f && (ranked.Length==1 || first.Score-ranked[1].Score>=.07f)
-                        && assigned.Add(first.Group))
+                    Group? bestGroup=null;
+                    float bestScore=float.NegativeInfinity, secondScore=float.NegativeInfinity;
+                    foreach(var g in references)
                     {
-                        if (!labels.TryGetValue(first.Group,out var name))
-                            labels[first.Group]=name="Speaker "+(labels.Count+1);
+                        float score=TensorDot(s.Vector,g.Center);
+                        if(score>bestScore) { secondScore=bestScore; bestScore=score; bestGroup=g; }
+                        else if(score>secondScore) { secondScore=score; }
+                    }
+                    if (bestGroup!=null && bestScore>=.32f && (references.Count==1 || bestScore-secondScore>=.07f)
+                        && assigned.Add(bestGroup))
+                    {
+                        if (!labels.TryGetValue(bestGroup,out var name))
+                            labels[bestGroup]=name="Speaker "+(labels.Count+1);
                         label=name;
                     }
                 }
@@ -252,7 +257,6 @@ internal sealed class SpeakerAnalysis : IDisposable
         string bestLabel="unknown";
         double bestGap=1.65;
         double competingGap=double.PositiveInfinity;
-        var candidates=new List<(string Label,double Gap)>();
         for(int i=FirstCandidate(turns,time-1.65);i<turns.Count && turns[i].Start<Math.Min(end,time+1.65);i++)
         {
             var t=turns[i];
@@ -260,13 +264,18 @@ internal sealed class SpeakerAnalysis : IDisposable
             double gap=Math.Max(0,Math.Max(t.Start-time,time-t.End));
             if (gap==0) return Match(turns,time-.02,time+.02);
             if (gap>=1.65) continue;
-            candidates.Add((t.Label,gap));
-            if (gap<bestGap) { bestGap=gap; bestLabel=t.Label; }
+            if (gap<bestGap)
+            {
+                if (bestLabel!="unknown" && t.Label!=bestLabel) competingGap=bestGap;
+                bestGap=gap;
+                bestLabel=t.Label;
+            }
+            else if (t.Label!=bestLabel && gap<competingGap)
+            {
+                competingGap=gap;
+            }
         }
-        if (bestLabel=="unknown") return "unknown";
-        foreach (var c in candidates)
-            if (c.Label!=bestLabel && c.Gap<competingGap) competingGap=c.Gap;
-        return competingGap-bestGap<.25 ? "unknown" : bestLabel;
+        return bestLabel=="unknown" || competingGap-bestGap<.25 ? "unknown" : bestLabel;
     }
 
     internal static string Match(List<Turn> turns,double start,double end)

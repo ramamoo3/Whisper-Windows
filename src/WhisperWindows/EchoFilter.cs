@@ -48,11 +48,16 @@ internal static partial class Notes
                     if(pc[j].Word!=words[i]) continue;
                     if(i>0 && j>0 && pc[j-1].Word==words[i-1] ||
                        i+1<words.Length && j+1<pc.Length && pc[j+1].Word==words[i+1]) matched[i]=true;
-                    if(i==offset && length>=3 && j+length<=right &&
-                        Enumerable.Range(0,length).All(n=>words[i+n]==pc[j+n].Word))
+                    if(i==offset && length>=3 && j+length<=right)
                     {
-                        exactShort.Add(row);
-                        if(length>=5 && pc[j].Time>=row.Time-4 && pc[j].Time<=row.Time+6) exactLong.Add(row);
+                        bool exactMatch=true;
+                        for(int n=0;n<length;n++)
+                            if(words[i+n]!=pc[j+n].Word) { exactMatch=false; break; }
+                        if(exactMatch)
+                        {
+                            exactShort.Add(row);
+                            if(length>=5 && pc[j].Time>=row.Time-4 && pc[j].Time<=row.Time+6) exactLong.Add(row);
+                        }
                     }
                 }
             }

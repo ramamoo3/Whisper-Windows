@@ -109,7 +109,7 @@ public partial class MainWindow
     {
         var dark = TryFindResource("TextFillColorPrimaryBrush") is Media.SolidColorBrush ink && ink.Color.R > 128;
         bool themed=ApplyPalette(!dark);
-        if (!_layoutOnly) _overlay.RefreshStyle();
+        ApplyOverlaySettings();
         if (_windowSource?.CompositionTarget is not { } target) return;
         var glass = OverlayBackdrop.ApplyWindow(_windowSource.Handle,dark);
         if (SystemParameters.HighContrast)
@@ -119,10 +119,10 @@ public partial class MainWindow
         else if(!themed)
         {
             var nav = new Media.SolidColorBrush(dark
-                ? Media.Color.FromArgb(100, 26, 34, 48) : Media.Color.FromArgb(124, 249, 251, 255));
+                ? Media.Color.FromArgb(148, 22, 26, 36) : Media.Color.FromArgb(164, 248, 250, 254));
             nav.Freeze();
             var contentBg = new Media.SolidColorBrush(dark
-                ? Media.Color.FromRgb(23, 25, 31) : Media.Color.FromRgb(235, 238, 243));
+                ? Media.Color.FromArgb(208, 21, 23, 29) : Media.Color.FromArgb(216, 244, 246, 250));
             contentBg.Freeze();
             NavigationTint.Background = nav;
             ContentSurface.Background = contentBg;
@@ -149,9 +149,24 @@ public partial class MainWindow
 
     private void InitSummaries()
     {
-        _installed=LocalSummary.Owned(ActiveRoot,_settings.ManagedId,_settings.Summary,true) ? Notes.Known(_settings.Summary) : null;
+        var root=ActiveRoot;
+        var id=_settings.ManagedId;
+        var tag=_settings.Summary;
+        // Fast receipt check on UI thread; verify ~89 MiB llama runtime hashes asynchronously.
+        _installed=LocalSummary.Owned(root,id,tag,false) ? Notes.Known(tag) : null;
         Suggestions.ItemsSource=SummaryOptions();
         SelectActiveOption();
+        if(_installed!=null && !_layoutOnly)
+        {
+            _ = Task.Run(()=>LocalSummary.Owned(root,id,tag,true)).ContinueWith(t=>{
+                if(_closing || t.IsFaulted || t.Result || _settings.ManagedId!=id || _settings.Summary!=tag) return;
+                Dispatcher.InvokeAsync(()=>{
+                    if(_closing || _settings.ManagedId!=id || _settings.Summary!=tag) return;
+                    _installed=null;
+                    SelectActiveOption();
+                });
+            },TaskScheduler.Default);
+        }
     }
 
     private Notes.Choice? ActiveSummaryChoice => _settings.Excerpts ? null : _installed;

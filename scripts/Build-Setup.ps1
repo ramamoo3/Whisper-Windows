@@ -38,10 +38,7 @@ Reset-GeneratedDirectory $setupOutput
 & dotnet publish $appProject -c Release -r win-x64 --self-contained true -o $publish
 if ($LASTEXITCODE -ne 0) { throw 'The app did not compile.' }
 
-Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $publish -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\README.md') -Destination $publish -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\THIRD-PARTY-NOTICES.md') -Destination $publish -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\licenses') -Destination $publish -Recurse -Force
 
 $runtimes = (Resolve-Path -LiteralPath (Join-Path $publish 'runtimes')).Path
 foreach ($relative in @('win-arm64', 'win-x86', 'vulkan\linux-x64')) {
@@ -73,7 +70,9 @@ $uninstall = Join-Path $publish $uninstallName
 Set-Content -LiteralPath $uninstall -Value $script -Encoding UTF8
 Copy-Item -LiteralPath $uninstall -Destination (Join-Path $artifactRoot $uninstallName) -Force
 
-Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $package -CompressionLevel Optimal -Force
+if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Force }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($publish, $package, [IO.Compression.CompressionLevel]::SmallestSize, $false)
 if (!(Test-Path -LiteralPath $package)) { throw 'The app package was not created.' }
 
 $digest = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash

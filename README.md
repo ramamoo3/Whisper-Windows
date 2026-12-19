@@ -2,7 +2,7 @@
 
 Turn speech into text in the app you’re using, or record a meeting and come back to searchable notes. Whisper Windows runs English transcription, speaker detection and optional AI summaries on your PC. Once your models are downloaded, you can work offline.
 
-**[Download v0.63.3 for Windows 11 x64](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe)** · [Release notes](https://github.com/ramamoo3/Whisper-Windows/releases/latest) · [Getting started](#getting-started) · [Update notes](#update-notes-v0633) · [Screenshots](#screenshots)
+**[Download v0.64.0 for Windows 11 x64](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe)** · [Release notes](https://github.com/ramamoo3/Whisper-Windows/releases/latest) · [Getting started](#getting-started) · [Update notes](#update-notes-v0640) · [Screenshots](#screenshots)
 
 [![Whisper Windows v0.63 with the Aurora theme, meeting recorder and dictation controls](docs/images/launch-063.png)](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.62/Whisper-Windows-Neon.mp4)
 
@@ -22,7 +22,8 @@ Turn speech into text in the app you’re using, or record a meeting and come ba
 | **History and Library** | Search saved Markdown notes and recent dictations. Copy, save, auto-save or delete selected items. Regenerate a summary from a saved transcript. |
 | **Reading mode** | Open a distraction-free view, rename speakers and correct selected words. **Replace & learn** adds the correction to your Dictionary. |
 | **Models and performance** | Use a supported Vulkan GPU or CPU, see suggestions for your PC and switch models. Choose where to store notes and models. |
-| **Personalization** | Pick light, dark or system appearance and seven visual themes. Customize shortcuts with conflict warnings. Change the mic or cleanup level from the tray. |
+| **Personalization** | Pick light, dark or system appearance, seven independent app themes, seven compact recording indicators (**Studio** default, **Frosted**, **Halo**, **Island**, **Classic**, plus muted text-free **Helix** and **Stream**), custom transcribing animations (**The OG** default), and three multi-monitor anchor modes (**Near text box**, **Follow cursor**, **Bottom center**). |
+| **Privacy & resilience** | Dictation clipboard writes exclude Win+V history and cloud sync with sequence-guarded restore; optional **Type text directly** skips the clipboard entirely. Crash logging, last-good settings backup, Job-Object `llama-server` cleanup, resumable pinned model downloads, `--background` sign-in launch, and unfinished-meeting recovery. |
 | **App controls** | Review 30 days of optional local activity counts, back up and restore preferences, launch at sign-in, revisit the tour or check for updates in Settings. |
 
 ## Getting started
@@ -36,13 +37,25 @@ The installer includes .NET and llama.cpp as a single self-contained executable 
 
 > Closing the main window leaves Whisper Windows in the tray. Recording continues until you stop it or reach your chosen auto-cutoff.
 
-## Update notes (v0.63.3)
+## Update notes (v0.64.0)
+
+- **New default & 7 compact recording indicators:** **Studio** (muted dark obsidian waveform bar) with **The OG** transcribing animation is now the default setup, anchored near your active text box across mixed-DPI multi-monitor displays. Choose from **Studio**, **Frosted**, **Halo**, **Island**, **Classic**, and two new muted, timer-free, text-free animations: **Helix** (double-helix dot filaments) and **Stream** (horizontal flaring point-cloud narrowing into 4 parallel ribbons).
+- **Decoupled themes & softer matte UI:** **App theme**, **Recording indicator** theme, and **Transcribing animation** are now three independent settings with softer hairline borders, reduced sheen, and full High Contrast and Light Mode legibility across all styles.
+- **Privacy, typing & clipboard safety:** Auto-paste marks dictation clipboard writes to skip Win+V history and cloud sync, safely restores previous clipboard contents when unchanged, and adds **Type text directly** (`SendInput` Unicode typing) to bypass the clipboard completely.
+- **Smaller temp audio & crash recovery:** Meeting capture resamples incoming audio to 16 kHz mono int16 (~115 MB/hr, ~12× smaller than 48 kHz stereo float32), writes `.meta.json` sidecars, and prompts to recover unfinished meetings on launch.
+- **Resumable pinned downloads & Whisper prompting:** Model downloads resume deterministic `.part` files via HTTP `Range` requests with full SHA-256 verification; Whisper and segmentation URLs are pinned to verified Hugging Face commit SHAs; learned **Dictionary** terms feed into Whisper's initial prompt for dictation, meetings, and live captions.
+- **Resilience, diagnostics & footprint:** Adds global unhandled-exception logging (`app.log`), Win32 Job Object (`KILL_ON_JOB_CLOSE`) for `llama-server.exe`, 8-second `QuitAsync` timeout, `--background` sign-in launch, red-dot recording tray icon, rolling `settings.lastgood.json` backup with corrupt-file notice, debounced background usage saves, silent setup `--log` reporting, **Copy diagnostics** button, and trims ~79 MB of unused native runtimes, PDBs, `ggml-rpc.dll`, and non-English satellite DLLs (`326 MB` / `306 files`).
+
+<details>
+<summary>Previous update notes (v0.63.3)</summary>
 
 - **Faster local AI summaries & smaller runtime footprint:** Bundles only `llama-server.exe`, required DLLs, and licenses in `llama/` instead of embedding `llama.zip` in `WhisperWindows.dll`; enables Vulkan Flash Attention, Q8 KV cache, and 256 MiB prompt caching with standard-Vulkan and CPU fallbacks; uses single-pass grounded synthesis with selective repair only for unverified items.
 - **Faster Whisper dictation & smarter meeting chunking:** Multi-threaded Whisper inference, leading/trailing silence trimming, dynamic audio context sizing for clips under 20s, and 30-second rolling meeting buffers split at quiet pauses instead of fixed 28-second cuts.
 - **Faster diarization, Library search & overlays:** Scaled speaker-diarization threads with reused audio buffers, modified-time/size caching for Library note search, and faster glow-field rendering.
 - **Smoother Windows setup & updates:** Adds an optional Desktop shortcut, graceful close prompt when updating over a running app, automatic Visual C++ 2015–2022 Redistributable check, single-instance bring-to-front on relaunch, full **Settings → Apps** metadata, silent install/uninstall (`/S` and `-Silent`), `SHA256SUMS.txt` release digests, and WinGet manifest tooling.
 - **Reliability, upgrade & security fixes:** Fixes the in-app updater shutdown deadlock, restores v0.5.5 upgrade compatibility, strengthens crash-safe meeting audio preservation and multi-channel resampling, enforces strict local path/UNC/OneDrive reparse checks, verifies SHA-256 checksums on local summary receipts, upgrades `sherpa-onnx` to `2.0.3`, and gates CI releases on full test checks.
+
+</details>
 
 ## Screenshots
 
@@ -54,7 +67,19 @@ The installer includes .NET and llama.cpp as a single self-contained executable 
 
 [![Library showing a sample meeting with takeaways, summary, action items and speaker turns](docs/images/library.png)](docs/images/library.png)
 
-**Settings → General → Visual theme** lets you preview all seven styles without turning on the microphone.
+**Recording indicators (v0.64.0)** — **Studio** + **The OG** transcribing animation is the new default, alongside six other compact styles and independent theme/transcribing controls.
+
+[![All seven compact recording indicators showing Listening, Transcribing, and Done](docs/images/indicator-styles.png)](docs/images/indicator-styles.png)
+
+| Muted text-free styles (**Helix** & **Stream**) | Custom transcribing animations across all 7 styles |
+| --- | --- |
+| [![Zoomed preview of Helix and Stream muted text-free indicators across Listening, Silent mic, Transcribing and Done](docs/images/indicator-muted.png)](docs/images/indicator-muted.png) | [![Custom transcribing ring and ribbon animations across Studio, Halo, Island, Frosted, Classic, Helix and Stream](docs/images/indicator-transcribing.png)](docs/images/indicator-transcribing.png) |
+
+**Independent App theme, Recording indicator, and Transcribing animation** in Settings:
+
+[![Settings showing independent App theme, Recording indicator default Studio, and The OG transcribing animation](docs/images/settings-indicators.png)](docs/images/settings-indicators.png)
+
+**Settings → General → App theme** lets you preview all seven styles without turning on the microphone.
 
 [![Animated previews of Default, Snow Globe, Aurora, Cyberpunk, Psychedelic, Point Cloud and The OG](docs/images/themes.gif)](docs/images/themes.gif)
 
@@ -85,7 +110,7 @@ PC audio can include notification sounds. Headphones help prevent microphone ech
 
 ## Storage and privacy
 
-- **Audio** stays on your PC. Quick dictation uses memory. Meeting audio uses temporary disk space, roughly 1.5 GB per hour for two tracks, and is removed after processing. A crash can leave temporary files. Imported originals stay in place.
+- **Audio** stays on your PC. Quick dictation uses memory. Meeting audio is captured as 16 kHz mono int16 (~115 MB per hour for one track, ~230 MB for two), removed after processing, and accompanied by a small sidecar so interrupted meetings can be recovered at launch. Imported originals stay in place.
 - **Dictations** stay in History for the current session, up to 50 entries. Save important text before quitting or enable auto-save. **Meeting notes** are plain Markdown files. Choose a private folder and check whether it syncs to a cloud service.
 - **Settings → Storage** shows your folders. Changing the notes folder affects future saves. Model switches need space for both models until the replacement is verified. The summary process exits after use.
 - **Settings → Check for Updates** contacts GitHub when you ask. Save any session-only dictations before restarting. Keep exported settings backups private because they include your Dictionary.

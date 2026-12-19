@@ -153,7 +153,7 @@ public partial class MainWindow
             _floating.PlaceCaptions(panel);
             _captions=panel;
             panel.Show();
-            _captionWorker=RunCaptions(session,_model,panel,cancel);
+            _captionWorker=RunCaptions(session,_model,panel,cancel,TextRules.BuildWhisperPrompt(_settings.Spellings));
             started=true;
         }
         catch(Exception)
@@ -171,11 +171,15 @@ public partial class MainWindow
     }
 
     // 384 audio tokens cover the complete six-second ring plus a margin.
-    internal static WhisperProcessor CreateCaptionProcessor(WhisperFactory model) =>
-        model.CreateBuilder().WithLanguage("en").WithAudioContextSize(384).WithNoContext()
-            .WithThreads(Math.Clamp(Environment.ProcessorCount/3,1,4)).Build();
+    internal static WhisperProcessor CreateCaptionProcessor(WhisperFactory model, string? prompt = null)
+    {
+        var builder = model.CreateBuilder().WithLanguage("en").WithAudioContextSize(384).WithNoContext()
+            .WithThreads(Math.Clamp(Environment.ProcessorCount/3,1,4));
+        if (!string.IsNullOrEmpty(prompt)) builder.WithPrompt(prompt);
+        return builder.Build();
+    }
 
-    private static async Task RunCaptions(Meeting session,WhisperFactory model,CaptionWindow panel,CancellationTokenSource cancel)
+    private static async Task RunCaptions(Meeting session,WhisperFactory model,CaptionWindow panel,CancellationTokenSource cancel,string? prompt)
     {
         var token=cancel.Token;
         try
@@ -183,7 +187,7 @@ public partial class MainWindow
             var history=new CaptionHistory();
             await Task.Run(async ()=>
             {
-                using var processor=CreateCaptionProcessor(model);
+                using var processor=CreateCaptionProcessor(model, prompt);
                 await panel.Dispatcher.InvokeAsync(()=>{ if(!token.IsCancellationRequested) panel.Publish(""); });
                 using var cadence=new PeriodicTimer(TimeSpan.FromSeconds(3));
                 int slow=0;

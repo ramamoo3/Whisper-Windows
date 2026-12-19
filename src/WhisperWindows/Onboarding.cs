@@ -16,6 +16,7 @@ public partial class MainWindow
 
     internal void OpenTour()
     {
+        _overlay.HidePreviewIfActive();
         Shell.Visibility = Visibility.Collapsed;
         Tour.Visibility = Visibility.Visible;
         TourModel.ItemsSource = ModelFile.Speech;
@@ -175,7 +176,7 @@ public partial class MainWindow
                 "Choose your speech model",
                 "Large v3 Turbo favors accuracy. For lower memory use, try Base or Tiny. Switching removes the old speech model after setup succeeds."),
             1 => ("\uE765","Hold to talk, release to type",
-                "Click where you want text. Hold the shortcut to see the voice meter at the bottom of the primary screen. Release to transcribe. If the app cannot paste safely, the text stays on your clipboard.",
+                "Click where you want text. Hold the shortcut to see the recording indicator near your text box (changeable in Settings). Release to transcribe. If the app cannot paste safely, the text stays on your clipboard.",
                 "Quick dictation · hold to speak",
                 "Use Record here to copy without pasting. Change your keys later under Shortcuts."),
             2 => ("\uE720","Record a meeting",

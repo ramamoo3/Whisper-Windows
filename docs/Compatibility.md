@@ -27,7 +27,7 @@ The self-contained .NET 10 app targets win-x64. The bundled [Whisper.net runtime
 
 ## Storage and offline use
 
-The speech download is 74–547 MiB. Initial voice analysis adds roughly 31–34 MiB. Trying both modes retains the two small embeddings and one shared segmentation model. Temporary meeting audio can use about 1.5 GB per hour with two typical tracks. Allow extra room for copies during moves, model replacement and installation.
+The speech download is 74–547 MiB. Initial voice analysis adds roughly 31–34 MiB. Trying both modes retains the two small embeddings and one shared segmentation model. Temporary meeting audio uses ~115 MB per hour per track (16 kHz mono int16). Allow extra room for copies during moves, model replacement and installation.
 
 AI summaries are optional. The build bundles llama.cpp. Download a model (1.28–5.68 GB) to the selected models folder. Allow space for both models during a switch. Notes have a separate location.
 

@@ -1,4 +1,6 @@
 using System.Threading;
+using System.Windows;
+using System.Windows.Interop;
 
 namespace WhisperWindows;
 
@@ -10,10 +12,40 @@ public partial class App : System.Windows.Application
     private EventWaitHandle? _shutdownEvent;
     private RegisteredWaitHandle? _activateWait;
     private RegisteredWaitHandle? _shutdownWait;
+    private bool _handlingFatal;
 
     protected override void OnStartup(System.Windows.StartupEventArgs e)
     {
         base.OnStartup(e);
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            var ex = args.ExceptionObject as Exception;
+            AppLog.Write("AppDomain", ex, args.IsTerminating ? "Terminating unhandled exception." : "Unhandled exception.");
+            if (args.IsTerminating)
+                try { (MainWindow as MainWindow)?.HandleSessionEnding(); } catch (Exception) { }
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            AppLog.Write("TaskScheduler", args.Exception, "Unobserved background task exception.");
+            args.SetObserved();
+        };
+        DispatcherUnhandledException += (_, args) =>
+        {
+            AppLog.Write("Dispatcher", args.Exception, "Unhandled UI exception.");
+            if (_handlingFatal) { args.Handled = true; return; }
+            _handlingFatal = true;
+            try { (MainWindow as MainWindow)?.HandleSessionEnding(); } catch (Exception) { }
+            try
+            {
+                System.Windows.MessageBox.Show(
+                    "Whisper Windows hit an unexpected error and needs to close. Active meeting audio was preserved.\n\nDetails were saved to:\n" + AppLog.LogPath,
+                    "Whisper Windows", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            catch (Exception) { }
+            args.Handled = true;
+            Shutdown(1);
+        };
+
         _instance = new Mutex(true, @"Local\WhisperWindows.Dictation", out _ownsInstance);
         if (!_ownsInstance)
         {
@@ -42,8 +74,18 @@ public partial class App : System.Windows.Application
         catch (Exception) { }
 
         SessionEnding += (_, _) => (MainWindow as MainWindow)?.HandleSessionEnding();
-        MainWindow = new MainWindow();
-        MainWindow.Show();
+        bool startInBackground = e.Args.Any(a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
+        var window = new MainWindow();
+        MainWindow = window;
+        if (startInBackground && window.CanStartHidden)
+        {
+            new WindowInteropHelper(window).EnsureHandle();
+            window.StartInBackground();
+        }
+        else
+        {
+            window.Show();
+        }
     }
 
     protected override void OnExit(System.Windows.ExitEventArgs e)

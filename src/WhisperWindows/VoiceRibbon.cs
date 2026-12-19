@@ -53,6 +53,8 @@ public sealed partial class VoiceRibbon : FrameworkElement
             _energy = !motion ? .35 : _phase!=phase || seconds<=_seconds ? target :
                 _energy+(target-_energy)*(1-Math.Exp((target>_energy?28:9)*(_seconds-seconds)));
         }
+        bool staticUnchanged = !motion && !_motion && _phase == phase && _completion == Math.Clamp(completion, 0, 1)
+            && Preset != FeedbackTheme.Default && Math.Abs(_energy - Math.Clamp(level, 0, 1)) < 0.001 && Math.Abs(_seconds - seconds) < 0.001;
         _phase = phase;
         _seconds = seconds;
         _completion = Math.Clamp(completion, 0, 1);
@@ -64,7 +66,7 @@ public sealed partial class VoiceRibbon : FrameworkElement
             _levels[^1] = level;
             _lastSample = seconds;
         }
-        InvalidateVisual();
+        if (!staticUnchanged) InvalidateVisual();
     }
 
     protected override void OnRender(Media.DrawingContext drawing)

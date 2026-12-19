@@ -34,7 +34,7 @@ public partial class MainWindow
         var previous=days.Find(x=>x.Date==today) ?? new UsageDay(today);
         days.RemoveAll(x=>x.Date==today);
         days.Add(previous.Add(text,duration));
-        SaveSettings();
+        SaveSettingsBackground();
         if(AnalyticsPage.IsVisible) RenderUsage();
     }
 

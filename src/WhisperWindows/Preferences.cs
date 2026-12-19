@@ -31,6 +31,26 @@ internal sealed class TextRules
     }
     internal string Correct(string text)=>_pattern?.Replace(text,m=>_words.GetValueOrDefault(m.Value,m.Value))??text;
 
+    // Feed learned Dictionary spellings into Whisper's initial prompt (bounded to ~200 chars).
+    internal static string? BuildWhisperPrompt(IReadOnlyDictionary<string,string>? spellings)
+    {
+        if (spellings is null || spellings.Count == 0) return null;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var parts = new List<string>();
+        int length = 0;
+        foreach (var value in spellings.Values)
+        {
+            if (string.IsNullOrWhiteSpace(value)) continue;
+            var term = value.Trim();
+            if (!seen.Add(term)) continue;
+            int add = term.Length + (parts.Count == 0 ? 0 : 2);
+            if (length + add > 200) break;
+            parts.Add(term);
+            length += add;
+        }
+        return parts.Count == 0 ? null : string.Join(", ", parts);
+    }
+
     // Count each candidate once per dictation. Never add a spelling automatically.
     internal static string[] Suggest(IEnumerable<string> recent,Dictionary<string,string> known)
     {
@@ -185,6 +205,11 @@ public partial class MainWindow
         Dictionary<string,string> Spellings)
     {
         public int AutoCutoffMinutes {get;init;}
+        public string? OverlayStyle {get;init;}
+        public string? OverlayPosition {get;init;}
+        public string? IndicatorTheme {get;init;}
+        public string? ProcessingTheme {get;init;}
+        public bool? DirectType {get;init;}
         private static readonly JsonSerializerOptions Options=new()
         {
             WriteIndented=true,RespectRequiredConstructorParameters=true,
@@ -192,14 +217,27 @@ public partial class MainWindow
         };
         internal static Portable From(UserSettings s)=>new(1,s.Appearance,ParseAnimation(s.Animation).ToString(),
             s.Shortcut,s.MeetingShortcut,s.CleanupLevel,s.SpokenLists,s.SmartFormat,s.SmartEdit,
-            s.Persist,s.CountUsage,new(s.Spellings)){AutoCutoffMinutes=s.AutoCutoffMinutes};
+            s.Persist,s.CountUsage,new(s.Spellings))
+        {
+            AutoCutoffMinutes=s.AutoCutoffMinutes,
+            OverlayStyle=ParseOverlayStyle(s.OverlayStyle).ToString(),
+            OverlayPosition=ParseOverlayPosition(s.OverlayPosition).ToString(),
+            IndicatorTheme=NormalizeIndicatorTheme(s.IndicatorTheme),
+            ProcessingTheme=NormalizeIndicatorTheme(s.ProcessingTheme),
+            DirectType=s.DirectType
+        };
 
         internal string Export()=>JsonSerializer.Serialize(this,Options);
         internal static Portable Read(string json)
         {
             var p=JsonSerializer.Deserialize<Portable>(json,Options);
             if(p==null || p.Version!=1 || p.Appearance is not ("System" or "Dark" or "Light") ||
-                ParseAnimation(p.Animation).ToString()!=p.Animation || !p.Dictation.IsValid || !p.Meeting.IsValid ||
+                ParseAnimation(p.Animation).ToString()!=p.Animation ||
+                (p.OverlayStyle!=null && ParseOverlayStyle(p.OverlayStyle).ToString()!=p.OverlayStyle) ||
+                (p.OverlayPosition!=null && ParseOverlayPosition(p.OverlayPosition).ToString()!=p.OverlayPosition) ||
+                (p.IndicatorTheme!=null && !IsValidIndicatorTheme(p.IndicatorTheme)) ||
+                (p.ProcessingTheme!=null && !IsValidIndicatorTheme(p.ProcessingTheme)) ||
+                !p.Dictation.IsValid || !p.Meeting.IsValid ||
                 p.Dictation==p.Meeting || p.Cleanup is <0 or >3 || !Cutoffs.Contains(p.AutoCutoffMinutes) || !TextRules.Valid(p.Spellings))
                 throw new InvalidDataException("Invalid preferences.");
             return p;
@@ -208,6 +246,11 @@ public partial class MainWindow
         internal void Apply(UserSettings s)
         {
             s.Appearance=Appearance; s.Animation=Animation;
+            if(OverlayStyle!=null) s.OverlayStyle=OverlayStyle;
+            if(OverlayPosition!=null) s.OverlayPosition=OverlayPosition;
+            if(IndicatorTheme!=null) s.IndicatorTheme=IndicatorTheme;
+            if(ProcessingTheme!=null) s.ProcessingTheme=ProcessingTheme;
+            if(DirectType is bool dt) s.DirectType=dt;
             s.TriggerVirtualKey=Dictation.Key; s.TriggerModifiers=Dictation.Modifiers;
             s.MeetingVirtualKey=Meeting.Key; s.MeetingModifiers=Meeting.Modifiers;
             s.AutoCutoffMinutes=AutoCutoffMinutes;
@@ -254,7 +297,8 @@ public partial class MainWindow
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or NotSupportedException or ArgumentException)
         { BackupStatus.Text="Cannot read this backup. Choose a valid Whisper Windows settings file."; return; }
-        if(!await ConfirmAsync("Restore settings?",$"Replace your portable preferences and learned spellings?\n\nDictation   {p.Dictation.Display()}\nMeeting   {p.Meeting.Display()}\nLearned spellings   {p.Spellings.Count}\nSave new dictations   {(p.Persist?"On":"Off")}\nCount activity   {(p.CountUsage?"On":"Off")}",
+        var transcribingLabel=p.ProcessingTheme switch { null=>"Keep current", "Match"=>"Match style", _=>p.ProcessingTheme };
+        if(!await ConfirmAsync("Restore settings?",$"Replace your portable preferences and learned spellings?\n\nIndicator   {p.OverlayStyle ?? "Keep current"} · {p.OverlayPosition ?? "Keep current"}\nTranscribing   {transcribingLabel}\nDictation   {p.Dictation.Display()}\nMeeting   {p.Meeting.Display()}\nLearned spellings   {p.Spellings.Count}\nSave new dictations   {(p.Persist?"On":"Off")}\nCount activity   {(p.CountUsage?"On":"Off")}",
             "Restore")) return;
         if(!Restore.IsEnabled || _closing) return;
         var old=Portable.From(_settings);
@@ -281,6 +325,11 @@ public partial class MainWindow
         {
             Theme.SelectedItem=p.Appearance;
             AnimationChoice.SelectedIndex=(int)ParseAnimation(p.Animation);
+            if(p.OverlayStyle!=null) SetOverlayStyleSelection(ParseOverlayStyle(p.OverlayStyle));
+            if(p.OverlayPosition!=null) SetOverlayPositionSelection(ParseOverlayPosition(p.OverlayPosition));
+            if(p.IndicatorTheme!=null) IndicatorThemeChoice.SelectedIndex=IndicatorThemeIndex(p.IndicatorTheme);
+            if(p.ProcessingTheme!=null) ProcessingThemeChoice.SelectedIndex=IndicatorThemeIndex(p.ProcessingTheme);
+            if(p.DirectType is bool dt) DirectTypeCheckbox.IsChecked=dt;
         }
         finally { _loadingPreferences=false; }
         InitTextOptions();

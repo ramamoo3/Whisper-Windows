@@ -11,8 +11,10 @@
     <RootNamespace>WhisperWindows</RootNamespace>
     <AssemblyTitle>Whisper Windows</AssemblyTitle>
     <Product>Whisper Windows</Product>
-    <Version>0.63.3</Version>
+    <Version>0.64.0</Version>
     <ApplicationIcon>Assets\whisper-windows-neon.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType Condition="'$(Configuration)' == 'Release'">None</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Whisper.net" Version="1.9.1" />
@@ -50,7 +52,7 @@
     <RemoveDir Directories="$(LlamaStageDir);$(LlamaRuntimeDir)" Condition="'$(_ExtractLlama)' == 'true'" />
     <Unzip SourceFiles="$(LlamaArchive)" DestinationFolder="$(LlamaStageDir)" Condition="'$(_ExtractLlama)' == 'true'" />
     <ItemGroup Condition="'$(_ExtractLlama)' == 'true'">
-      <_LlamaRuntimeFiles Include="$(LlamaStageDir)\llama-server.exe;$(LlamaStageDir)\*.dll;$(LlamaStageDir)\LICENSE*" Exclude="$(LlamaStageDir)\*-impl.dll" />
+      <_LlamaRuntimeFiles Include="$(LlamaStageDir)\llama-server.exe;$(LlamaStageDir)\*.dll;$(LlamaStageDir)\LICENSE*" Exclude="$(LlamaStageDir)\*-impl.dll;$(LlamaStageDir)\ggml-rpc.dll" />
       <_LlamaRuntimeFiles Include="$(LlamaStageDir)\llama-server-impl.dll" Condition="Exists('$(LlamaStageDir)\llama-server-impl.dll')" />
     </ItemGroup>
     <Copy SourceFiles="@(_LlamaRuntimeFiles)" DestinationFolder="$(LlamaRuntimeDir)" SkipUnchangedFiles="true" Condition="'$(_ExtractLlama)' == 'true'" />
@@ -59,7 +61,7 @@
     <Touch Files="$(LlamaStamp)" AlwaysCreate="true" Condition="'$(_ExtractLlama)' == 'true'" />
     <ItemGroup>
       <_LlamaBundled Remove="@(_LlamaBundled)" />
-      <_LlamaBundled Include="$(LlamaRuntimeDir)\*" />
+      <_LlamaBundled Include="$(LlamaRuntimeDir)\*" Exclude="$(LlamaRuntimeDir)\ggml-rpc.dll" />
       <Content Remove="$(LlamaRuntimeDir)\*" />
       <Content Include="@(_LlamaBundled)">
         <Link>llama\%(_LlamaBundled.Filename)%(_LlamaBundled.Extension)</Link>
@@ -67,6 +69,18 @@
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
         <Visible>false</Visible>
       </Content>
+    </ItemGroup>
+  </Target>
+  <!-- Strip non-win-x64 native runtimes (notably Whisper.net.Runtime.Vulkan's 58 MB linux-x64 .so files) from all local builds and publishes. -->
+  <Target Name="StripUnusedNativeRuntimes" BeforeTargets="GetCopyToOutputDirectoryItems;ComputeFilesToPublish" AfterTargets="ResolveAssemblyReferences;AssignTargetPaths">
+    <ItemGroup>
+      <None Remove="@(None)" Condition="$([System.String]::Copy('%(None.TargetPath)').Replace('\','/').StartsWith('runtimes/vulkan/linux-x64/')) Or $([System.String]::Copy('%(None.TargetPath)').Replace('\','/').StartsWith('runtimes/win-arm64/')) Or $([System.String]::Copy('%(None.TargetPath)').Replace('\','/').StartsWith('runtimes/win-x86/'))" />
+      <Content Remove="@(Content)" Condition="$([System.String]::Copy('%(Content.TargetPath)').Replace('\','/').StartsWith('runtimes/vulkan/linux-x64/')) Or $([System.String]::Copy('%(Content.TargetPath)').Replace('\','/').StartsWith('runtimes/win-arm64/')) Or $([System.String]::Copy('%(Content.TargetPath)').Replace('\','/').StartsWith('runtimes/win-x86/'))" />
+    </ItemGroup>
+  </Target>
+  <Target Name="StripUnusedNativeRuntimePublish" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\','/').StartsWith('runtimes/vulkan/linux-x64/')) Or $([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\','/').StartsWith('runtimes/win-arm64/')) Or $([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\','/').StartsWith('runtimes/win-x86/'))" />
     </ItemGroup>
   </Target>
 </Project>

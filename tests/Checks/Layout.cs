@@ -61,6 +61,13 @@ static class Layout
             {
                 window.AnimationChoice.SelectedIndex=(int)preset;
                 Render("theme-"+preset);
+                if(preset is FeedbackTheme.Psychedelic or FeedbackTheme.PointCloud)
+                {
+                    var expected=window.Resources["AccentFillColorDefaultBrush"] as SolidColorBrush;
+                    var applied=window.Resources["AccentButtonBackground"] as SolidColorBrush;
+                    if(expected==null || applied==null || expected.Color!=applied.Color)
+                        throw new Exception($"AccentButtonBackground not themed for {preset}");
+                }
                 var button=window.MeetingToggle;
                 var label=button.Content?.ToString();
                 if(label!="Record meeting" || button.ActualWidth<170 || button.ActualHeight<44 ||
@@ -178,6 +185,72 @@ static class Layout
             Render("settings");
             if(window.SampleArt.Preset!=FeedbackTheme.SnowGlobe || window.SampleArt.ActualHeight<38 ||
                 window.AnimationChoice.ActualWidth<130) throw new Exception("Theme preview missing");
+            if(((System.Windows.Controls.RadioButton)window.OverlayStyleChoice.Children[(int)OverlayStyle.Studio]).IsChecked!=true ||
+                window.ProcessingThemeChoice.SelectedIndex!=MainWindow.IndicatorThemeIndex("TheOG") ||
+                ((System.Windows.Controls.RadioButton)window.OverlayPositionChoice.Children[(int)OverlayPosition.Caret]).IsChecked!=true ||
+                !window.OverlayPreviewHint.Text.Contains("text box"))
+                throw new Exception("Overlay position/style picker mismatch");
+            // Verify Indicator theme is completely independent from App theme:
+            window.AnimationChoice.SelectedIndex=(int)FeedbackTheme.Default;
+            window.IndicatorThemeChoice.SelectedIndex=MainWindow.IndicatorThemeIndex("TheOG");
+            window.SetOverlayStyleSelection(OverlayStyle.Studio);
+            window.SetOverlayPositionSelection(OverlayPosition.Cursor);
+            content.UpdateLayout();
+            if(window.SampleArt.Preset!=FeedbackTheme.Default || window.HeroArt.Preset!=FeedbackTheme.Default ||
+                window.Resources["AccentButtonBackground"]!=null ||
+                window.OverlayPreviewCustom.ThemePreset!=FeedbackTheme.TheOG)
+                throw new Exception("Changing indicator theme unexpectedly mutated app theme");
+            Render("settings-independent");
+            // Verify Transcribing animation is independent and renders cleanly inside Studio:
+            window.ProcessingThemeChoice.SelectedIndex=MainWindow.IndicatorThemeIndex("SnowGlobe");
+            content.UpdateLayout();
+            if(window.SampleArt.Preset!=FeedbackTheme.Default || window.HeroArt.Preset!=FeedbackTheme.Default ||
+                window.Resources["AccentButtonBackground"]!=null ||
+                window.IndicatorThemeChoice.SelectedIndex!=MainWindow.IndicatorThemeIndex("TheOG"))
+                throw new Exception("Changing transcribing animation unexpectedly mutated app or indicator theme");
+            if(window.ProcessingThemeChoice.ActualWidth<130)
+                throw new Exception("ProcessingThemeChoice width too narrow");
+            window.OverlayPreviewCustom.ExternalProcessingVisual=true;
+            window.OverlayPreviewCustom.SetPreviewState(RibbonPhase.Processing,14,0.45,0.45,"Transcribing",true,180);
+            RecordingOverlay.LayoutProcessRibbon(window.OverlayPreviewProcessRibbon,OverlayStyle.Studio);
+            window.OverlayPreviewProcessRibbon.Preset=FeedbackTheme.SnowGlobe;
+            window.OverlayPreviewProcessRibbon.LightTheme=false;
+            window.OverlayPreviewProcessRibbon.Visibility=Visibility.Visible;
+            window.OverlayPreviewProcessRibbon.Update(RibbonPhase.Processing,0.45,0.45,true);
+            Render("settings-processing");
+            window.ProcessingThemeChoice.SelectedIndex=0;
+            content.UpdateLayout();
+            if(window.OverlayPreviewCustom.ExternalProcessingVisual || window.OverlayPreviewProcessRibbon.Visibility==Visibility.Visible)
+                throw new Exception("Resetting transcribing animation to Match style did not restore default visual");
+            // Verify Match app links indicator theme to app theme when explicitly chosen:
+            window.IndicatorThemeChoice.SelectedIndex=MainWindow.IndicatorThemeIndex("Match");
+            window.AnimationChoice.SelectedIndex=(int)FeedbackTheme.Aurora;
+            window.SetOverlayStyleSelection(OverlayStyle.Island);
+            window.SetOverlayPositionSelection(OverlayPosition.Caret);
+            content.UpdateLayout();
+            if(window.OverlayPreviewCustom.ThemePreset!=FeedbackTheme.Aurora ||
+                !window.OverlayPreviewHint.Text.Contains("text box"))
+                throw new Exception("Match app did not link indicator theme to app theme");
+            Render("settings-studio");
+            window.IndicatorThemeChoice.SelectedIndex=MainWindow.IndicatorThemeIndex("Default");
+            window.SetOverlayStyleSelection(OverlayStyle.Classic);
+            Render("settings-classic");
+            if(window.OverlayPreviewDot.ActualWidth>window.OverlayPreviewDotCol.ActualWidth+0.5)
+                throw new Exception($"OverlayPreviewDot clipped inside column ({window.OverlayPreviewDot.ActualWidth} > {window.OverlayPreviewDotCol.ActualWidth})");
+            window.SetOverlayStyleSelection(OverlayStyle.Helix);
+            content.UpdateLayout();
+            if(window.OverlayPreviewCustom.StylePreset!=OverlayStyle.Helix || window.OverlayPreviewFrame.Width!=92)
+                throw new Exception("Helix style selection mismatch");
+            Render("settings-helix");
+            window.SetOverlayStyleSelection(OverlayStyle.Stream);
+            content.UpdateLayout();
+            if(window.OverlayPreviewCustom.StylePreset!=OverlayStyle.Stream || window.OverlayPreviewFrame.Width!=112)
+                throw new Exception("Stream style selection mismatch");
+            Render("settings-stream");
+            window.SetOverlayStyleSelection(OverlayStyle.Studio);
+            window.ProcessingThemeChoice.SelectedIndex=MainWindow.IndicatorThemeIndex("TheOG");
+            window.SetOverlayPositionSelection(OverlayPosition.Caret);
+            window.SettingsPage.ScrollToTop();
             window.AnimationChoice.SelectedIndex=0;
             window.DictionaryNav.IsChecked=true;
             Render("dictionary");

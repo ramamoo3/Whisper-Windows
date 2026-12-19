@@ -26,6 +26,8 @@ public sealed partial class VoiceRibbon
     private double _energy;
     private LightField? _field;
 
+    private RotateTransform? _spinTransform;
+
     private void DrawTheme(DrawingContext dc)
     {
         if(ActualHeight<1 || ActualWidth<1) return;
@@ -47,7 +49,11 @@ public sealed partial class VoiceRibbon
         _field.Render(Preset,_phase,time,strength);
         if(_phase==RibbonPhase.Processing)
         {
-            dc.PushTransform(new RotateTransform(time*2.4*180/PI,ActualWidth/2,ActualHeight/2));
+            var rot=_spinTransform ??= new RotateTransform();
+            rot.Angle=time*2.4*180/PI;
+            rot.CenterX=ActualWidth/2;
+            rot.CenterY=ActualHeight/2;
+            dc.PushTransform(rot);
             dc.DrawImage(_field.Bitmap,target);
             dc.Pop();
         }
@@ -70,6 +76,10 @@ public sealed partial class VoiceRibbon
         private readonly V[] fine,halo;
         private readonly int[] pixels;
         private FeedbackTheme cachedRing;
+        private bool hasLastFrame;
+        private FeedbackTheme lastTheme;
+        private RibbonPhase lastPhase;
+        private float lastT,lastE;
         private static readonly V Cyan=new(.04f,.94f,1), Rose=new(1,.085f,.52f),
             Gold=new(1,.46f,.055f), Blue=new(.09f,.25f,1), Ice=new(.58f,.88f,1);
         internal LightField(int n)
@@ -107,7 +117,13 @@ public sealed partial class VoiceRibbon
             // A rigid eclipse only needs a rotation. Reuse its texture for long transcriptions and completion fade.
             bool ringPhase=phase is RibbonPhase.Processing or RibbonPhase.Complete;
             if(ringPhase && cachedRing==theme) return;
+            if(!ringPhase && hasLastFrame && lastTheme==theme && lastPhase==phase && lastT==t && lastE==e) return;
             cachedRing=ringPhase ? theme : FeedbackTheme.Default;
+            hasLastFrame=true;
+            lastTheme=theme;
+            lastPhase=phase;
+            lastT=t;
+            lastE=e;
             Array.Clear(fine);
             Array.Clear(halo);
             if(ringPhase) Eclipse(theme);

@@ -14,14 +14,19 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args is not (["--package", _] or ["--package", _, "--update"] or ["--package", _, "--silent"]) ||
-            !Path.IsPathFullyQualified(args[1])) { Environment.ExitCode=1; return; }
-        bool updating = args.Length == 3 && args[2] == "--update";
-        bool silent = args.Length == 3 && args[2] == "--silent";
+        if (!TryParseArgs(args, out string? packagePath, out bool updating, out bool silent, out string? logPath) ||
+            packagePath is null || !Path.IsPathFullyQualified(packagePath))
+        {
+            Environment.ExitCode = 1;
+            return;
+        }
+        if (silent && string.IsNullOrEmpty(logPath))
+            logPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Whisper Windows", "setup.log");
         if (!silent) ApplicationConfiguration.Initialize();
         using var mutex = new Mutex(true, @"Local\WhisperWindows.Setup", out var acquired);
         if (!acquired)
         {
+            WriteLog(logPath, "Setup is already running.");
             if (silent) Environment.ExitCode = 2;
             else MessageBox.Show("Setup is already open.", Title);
             return;
@@ -33,10 +38,18 @@ internal static class Program
             {
                 try
                 {
+                    WriteLog(logPath, $"Starting silent install from {packagePath}");
+                    if (!HasVcRedist())
+                        WriteLog(logPath, "WARNING: Visual C++ 2015-2022 Redistributable (x64) was not detected in System32. Whisper Windows may require it to start.");
                     CloseRunningAppAsync(null, null, silent: true).GetAwaiter().GetResult();
-                    Install(new Progress<string>(), args[1], createDesktopShortcut: false);
+                    var exe = Install(new Progress<string>(), packagePath, createDesktopShortcut: false);
+                    WriteLog(logPath, $"Silent install completed: {exe}");
                 }
-                catch (Exception) { Environment.ExitCode = 2; }
+                catch (Exception ex)
+                {
+                    WriteLog(logPath, $"ERROR: {ex.GetType().FullName}: {ex.Message}");
+                    Environment.ExitCode = 2;
+                }
                 return;
             }
             using var dialog = new Form
@@ -109,7 +122,7 @@ internal static class Program
                         if(!await CloseRunningAppAsync(dialog,label,silent:false)) return;
                         await EnsureVcRedistAsync(dialog,label);
                     }
-                    var executable=await Task.Run(()=>Install(stages,args[1],desktop.Checked));
+                    var executable=await Task.Run(()=>Install(stages,packagePath,desktop.Checked));
                     label.Text="Opening Whisper Windows…";
                     dialog.Update();
                     Process.Start(new ProcessStartInfo(executable)
@@ -120,6 +133,7 @@ internal static class Program
                 }
                 catch(Exception ex)
                 {
+                    WriteLog(logPath, $"ERROR: {ex.GetType().FullName}: {ex.Message}");
                     Environment.ExitCode = 2;
                     MessageBox.Show(dialog,ex.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error);
                 }
@@ -130,6 +144,49 @@ internal static class Program
             Application.Run(dialog);
         }
         finally { mutex.ReleaseMutex(); }
+    }
+
+    private static bool TryParseArgs(string[] args, out string? packagePath, out bool updating, out bool silent, out string? logPath)
+    {
+        packagePath = null;
+        updating = false;
+        silent = false;
+        logPath = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--package" when i + 1 < args.Length && packagePath is null:
+                    packagePath = args[++i];
+                    break;
+                case "--update" when !updating && !silent:
+                    updating = true;
+                    break;
+                case "--silent" when !silent && !updating:
+                    silent = true;
+                    break;
+                case "--log" when i + 1 < args.Length && logPath is null:
+                    var candidate = args[++i];
+                    if (!Path.IsPathFullyQualified(candidate)) return false;
+                    logPath = candidate;
+                    break;
+                default:
+                    return false;
+            }
+        }
+        return packagePath is not null;
+    }
+
+    private static void WriteLog(string? path, string message)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.AppendAllText(path, $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}] {message}{Environment.NewLine}");
+        }
+        catch (Exception) { }
     }
 
     private static bool IsAppRunning()

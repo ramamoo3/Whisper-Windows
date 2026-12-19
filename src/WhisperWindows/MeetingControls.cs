@@ -246,7 +246,7 @@ public partial class MainWindow
                 Directory.CreateDirectory(folder);
                 using (new FileStream(_path,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)) { }
                 pending.Token.ThrowIfCancellationRequested();
-                return import!=null ? new Meeting(import) : new Meeting(Path.Combine(_data,"Temp"),device,playback);
+                return import!=null ? new Meeting(import) : new Meeting(Path.Combine(_data,"Temp"),device,playback,(int)_meetingTemplate,_settings.VoiceMode);
             },pending.Token);
             pending.Token.ThrowIfCancellationRequested();
             if(import!=null)
@@ -282,7 +282,34 @@ public partial class MainWindow
         }
     }
 
-    private async Task FinishMeeting(bool imported=false)
+    private async Task RecoverMeetingAsync(Meeting.RecoverySession session)
+    {
+        CloseIndicator();
+        var folder = Folder;
+        _started = session.StartedUtc.ToLocalTime();
+        _path = Path.Combine(folder, $"Whisper Meeting {_started:yyyy-MM-dd HH-mm-ss} {Guid.NewGuid():N}.md");
+        _summaryModel = SelectedSummary;
+        _meetingTemplate = (Notes.Template)Math.Clamp(session.Template, 0, Notes.Templates.Length - 1);
+        _detailed = session.VoiceMode == 2;
+        var voiceFile = _detailed || session.VoiceMode == 0 && File.Exists(Path.Combine(Models, ModelFile.Voices.Name)) && !File.Exists(Path.Combine(Models, ModelFile.FastVoices.Name))
+            ? ModelFile.Voices : ModelFile.FastVoices;
+        var candidateVoice = Path.Combine(Models, voiceFile.Name);
+        var candidateSeg = Path.Combine(Models, ModelFile.Segmentation.Name);
+        _voice = session.VoiceMode != 3 && File.Exists(candidateVoice) && File.Exists(candidateSeg) ? candidateVoice : null;
+        try
+        {
+            _meeting = new Meeting(session);
+            await FinishMeeting(imported: false, recovered: true);
+        }
+        catch (Exception ex)
+        {
+            try { _meeting?.PreserveAudio(); _meeting?.Dispose(); } catch (Exception) { }
+            _meeting = null;
+            EndWork("Could not recover meeting audio: " + ex.Message);
+        }
+    }
+
+    private async Task FinishMeeting(bool imported=false, bool recovered=false)
     {
         _captions?.Close();
         var session = _meeting!;
@@ -303,9 +330,9 @@ public partial class MainWindow
         {
             try
             {
-                try { if (!imported) await session.Stop(); }
+                try { if (!imported && !recovered) await session.Stop(); }
                 finally { await _captionWorker; }
-                ShowProgress("Transcribing",imported ? "Imported audio" : "Recording stopped");
+                ShowProgress("Transcribing", imported ? "Imported audio" : recovered ? "Recovered audio" : "Recording stopped");
                 if (session.Error != null) message = "Audio interrupted: " + session.Error + " ";
                 (FileStream Stream, string Path) CreateTranscriptFile(string targetPath)
                 {
@@ -357,8 +384,9 @@ public partial class MainWindow
                 try
                 {
                     var rules=new TextRules(_settings.Spellings);
+                    var prompt=TextRules.BuildWhisperPrompt(_settings.Spellings);
                     int cleanup=_settings.CleanupLevel;
-                    if (await Task.Run(() => session.Transcribe(_model!,_voice,path,progress,pending.Token,limit,skip.Token,_detailed,rules,cleanup)))
+                    if (await Task.Run(() => session.Transcribe(_model!,_voice,path,progress,pending.Token,limit,skip.Token,_detailed,rules,cleanup,prompt)))
                         message += skip.IsCancellationRequested ? "Speaker detection skipped. " : "Speaker detection failed. Using audio source labels. ";
                 }
                 finally { _skipSpeakers=null; CancelWork.Visibility=Visibility.Collapsed; }

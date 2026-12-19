@@ -7,13 +7,13 @@
  AllowsTransparency="True" UseLayoutRounding="True" Background="Transparent" Foreground="#F8F9FF">
  <Grid Background="Transparent">
   <!-- Only the static silhouette casts a shadow. Leave room for the full blur kernel. -->
-  <Border x:Name="Shadow" Margin="8" CornerRadius="17" Background="#161922" IsHitTestVisible="False">
+  <Border x:Name="Shadow" Margin="8" CornerRadius="18" Background="#111319" IsHitTestVisible="False">
    <Border.Effect>
-    <DropShadowEffect Color="Black" BlurRadius="5" ShadowDepth="1" Direction="270" Opacity="0.22"/>
+    <DropShadowEffect Color="Black" BlurRadius="6" ShadowDepth="1" Direction="270" Opacity="0.22"/>
    </Border.Effect>
   </Border>
-  <Border x:Name="Surface" Margin="8" CornerRadius="17" BorderThickness="1" BorderBrush="#444B5C"
-         Background="#1A1D26" Padding="10,7">
+  <Border x:Name="Surface" Margin="8" CornerRadius="18" BorderThickness="0.75" BorderBrush="#12FFFFFF"
+         Background="#111319" Padding="10,7">
   <DockPanel>
    <Button DockPanel.Dock="Right" x:Name="OpenSaved" Visibility="Collapsed" Content="Open folder"
            Click="OpenSaved_Click" Padding="8,5" VerticalAlignment="Center" AutomationProperties.Name="Open saved meeting folder"/>
@@ -21,7 +21,7 @@
            ToolTip="Stop recording and save the transcript" Padding="12,6" VerticalAlignment="Center">
     <Button.Template>
      <ControlTemplate TargetType="Button">
-      <Border CornerRadius="11" BorderThickness="1" Background="{TemplateBinding Background}"
+      <Border CornerRadius="12" BorderThickness="1" Background="{TemplateBinding Background}"
               BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
@@ -30,8 +30,8 @@
     <Button.Style>
      <Style TargetType="Button">
       <Setter Property="Foreground" Value="#FFF5F6"/>
-      <Setter Property="Background" Value="#382430"/>
-      <Setter Property="BorderBrush" Value="#75404D"/>
+      <Setter Property="Background" Value="#32222C"/>
+      <Setter Property="BorderBrush" Value="#5C3845"/>
       <Style.Triggers>
        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#542D39"/></Trigger>
        <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#652A38"/></Trigger>

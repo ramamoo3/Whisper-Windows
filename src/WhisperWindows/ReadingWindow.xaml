@@ -2,10 +2,11 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="Meeting notes  ·  Reading mode" WindowStartupLocation="CenterOwner" MinWidth="420" MinHeight="340"
- UseLayoutRounding="True" Background="{DynamicResource ApplicationBackgroundBrush}" PreviewKeyDown="Reader_KeyDown">
- <Grid Background="{DynamicResource LayerFillColorDefaultBrush}">
+ UseLayoutRounding="True" Background="{DynamicResource ApplicationBackgroundBrush}"
+ Foreground="{DynamicResource TextFillColorPrimaryBrush}" PreviewKeyDown="Reader_KeyDown">
+ <Grid Background="{DynamicResource ApplicationBackgroundBrush}">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-  <DockPanel Margin="22,14,22,10">
+  <DockPanel Margin="24,16,24,12">
    <Button DockPanel.Dock="Right" Content="Done" Padding="16,5" Click="Done_Click" ToolTip="Close reading mode (Esc)"/>
    <WrapPanel x:Name="Actions">
     <Button Content="Edit speaker" Click="EditSpeaker_Click" Margin="0,0,8,0" ToolTip="Click a transcript turn, then edit its speaker"/>

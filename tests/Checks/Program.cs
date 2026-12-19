@@ -743,6 +743,240 @@ using(var client = new HttpClient(selectiveRepair){BaseAddress=new Uri("http://l
     }
     finally { Notes.PrivateClient.Value=null; }
 }
+Check(MainWindow.ParseOverlayStyle(null)==OverlayStyle.Studio && MainWindow.ParseOverlayStyle("Bad")==OverlayStyle.Studio
+    && MainWindow.ParseOverlayStyle("Frosted")==OverlayStyle.Frosted && MainWindow.ParseOverlayStyle("Studio")==OverlayStyle.Studio
+    && MainWindow.ParseOverlayStyle("Halo")==OverlayStyle.Halo
+    && MainWindow.ParseOverlayStyle("Island")==OverlayStyle.Island && MainWindow.ParseOverlayStyle("Classic")==OverlayStyle.Classic
+    && MainWindow.ParseOverlayStyle("Helix")==OverlayStyle.Helix && MainWindow.ParseOverlayStyle("Stream")==OverlayStyle.Stream,
+    "overlay style parsing and safe default");
+Check(MainWindow.ParseOverlayPosition(null)==OverlayPosition.Caret && MainWindow.ParseOverlayPosition("Bad")==OverlayPosition.Caret
+    && MainWindow.ParseOverlayPosition("Cursor")==OverlayPosition.Cursor && MainWindow.ParseOverlayPosition("BottomCenter")==OverlayPosition.BottomCenter,
+    "overlay position parsing and safe default");
+var mainScreen=new System.Drawing.Rectangle(0,0,1920,1040);
+var leftScreen=new System.Drawing.Rectangle(-1920,0,1920,1040);
+var bc=RecordingOverlay.ComputeAnchor(OverlayPosition.BottomCenter,mainScreen,158,40,1.0,new(400,300));
+Check(bc.X==(1920-158)/2 && bc.Y>950,"overlay BottomCenter anchors to bottom center of work area");
+var cur=RecordingOverlay.ComputeAnchor(OverlayPosition.Cursor,mainScreen,174,46,1.0,new(500,300));
+Check(cur.X==500-87 && cur.Y==322,"overlay Cursor centers below mouse pointer");
+var curFlip=RecordingOverlay.ComputeAnchor(OverlayPosition.Cursor,mainScreen,174,46,1.0,new(500,1025));
+Check(curFlip.Y==1025-46-16,"overlay Cursor flips above pointer near bottom edge");
+var curLeft=RecordingOverlay.ComputeAnchor(OverlayPosition.Cursor,leftScreen,174,46,1.0,new(-1910,200));
+Check(curLeft.X==-1920 && curLeft.Y==222,"overlay Cursor clamps safely on negative multi-monitor coordinates");
+var car=RecordingOverlay.ComputeAnchor(OverlayPosition.Caret,mainScreen,92,34,1.0,new(600,400));
+Check(car.X==600-46 && car.Y==414,"overlay Caret anchors cleanly beneath active text caret");
+var prefBase=new MainWindow.UserSettings{OverlayStyle="Stream",OverlayPosition="Cursor",IndicatorTheme="TheOG",ProcessingTheme="Psychedelic"};
+var prefJson=MainWindow.Portable.From(prefBase).Export();
+var prefRead=MainWindow.Portable.Read(prefJson);
+Check(prefRead.OverlayStyle=="Stream" && prefRead.OverlayPosition=="Cursor" && prefRead.IndicatorTheme=="TheOG" && prefRead.ProcessingTheme=="Psychedelic","portable preferences roundtrip overlay style, position, indicator theme, and processing theme");
+var helixJson=MainWindow.Portable.From(new MainWindow.UserSettings{OverlayStyle="Helix"}).Export();
+Check(MainWindow.Portable.Read(helixJson).OverlayStyle=="Helix","portable preferences roundtrip Helix overlay style");
+var matchJson=MainWindow.Portable.From(new MainWindow.UserSettings{IndicatorTheme="Match",ProcessingTheme="Match"}).Export();
+var matchRead=MainWindow.Portable.Read(matchJson);
+Check(matchRead.IndicatorTheme=="Match" && matchRead.ProcessingTheme=="Match","portable preferences allow Match indicator and processing themes");
+var badIndJson=System.Text.Json.Nodes.JsonNode.Parse(prefJson)!.AsObject();
+badIndJson["IndicatorTheme"]="InvalidTheme";
+try { MainWindow.Portable.Read(badIndJson.ToJsonString()); throw new Exception("Accepted invalid indicator theme"); }
+catch(InvalidDataException) { Check(true,"portable preferences reject invalid indicator theme"); }
+var badProcJson=System.Text.Json.Nodes.JsonNode.Parse(prefJson)!.AsObject();
+badProcJson["ProcessingTheme"]="InvalidTheme";
+try { MainWindow.Portable.Read(badProcJson.ToJsonString()); throw new Exception("Accepted invalid processing theme"); }
+catch(InvalidDataException) { Check(true,"portable preferences reject invalid processing theme"); }
+var legacyPrefJson=System.Text.Json.Nodes.JsonNode.Parse(prefJson)!.AsObject();
+legacyPrefJson.Remove("OverlayStyle");
+legacyPrefJson.Remove("OverlayPosition");
+legacyPrefJson.Remove("ProcessingTheme");
+var legacyRead=MainWindow.Portable.Read(legacyPrefJson.ToJsonString());
+Check(legacyRead.OverlayStyle==null && legacyRead.OverlayPosition==null && legacyRead.ProcessingTheme==null,"portable preferences accept legacy backups missing overlay fields");
+var appliedLegacy=new MainWindow.UserSettings{ProcessingTheme="Cyberpunk"};
+legacyRead.Apply(appliedLegacy);
+Check(appliedLegacy.ProcessingTheme=="Cyberpunk","legacy backup preserves existing ProcessingTheme");
+var appliedProc=new MainWindow.UserSettings();
+prefRead.Apply(appliedProc);
+Check(appliedProc.ProcessingTheme=="Psychedelic","portable preferences apply ProcessingTheme");
+var badPrefJson=System.Text.Json.Nodes.JsonNode.Parse(prefJson)!.AsObject();
+badPrefJson["OverlayStyle"]="NonExistent";
+try { MainWindow.Portable.Read(badPrefJson.ToJsonString()); throw new Exception("Accepted invalid overlay style"); }
+catch(InvalidDataException) { Check(true,"portable preferences reject invalid overlay style"); }
+foreach(var badValue in new[]{"frosted","0"})
+{
+    var caseJson=System.Text.Json.Nodes.JsonNode.Parse(prefJson)!.AsObject();
+    caseJson["OverlayStyle"]=badValue;
+    try { MainWindow.Portable.Read(caseJson.ToJsonString()); throw new Exception($"Accepted {badValue}"); }
+    catch(InvalidDataException) { Check(true,$"portable preferences reject {badValue} overlay style"); }
+}
+var nullPrefJson=System.Text.Json.Nodes.JsonNode.Parse(prefJson)!.AsObject();
+nullPrefJson["OverlayStyle"]=null;
+nullPrefJson["OverlayPosition"]=null;
+nullPrefJson["ProcessingTheme"]=null;
+var nullPrefRead=MainWindow.Portable.Read(nullPrefJson.ToJsonString());
+Check(nullPrefRead.OverlayStyle==null && nullPrefRead.OverlayPosition==null && nullPrefRead.ProcessingTheme==null,"portable preferences treat explicit null overlay fields as keep-current");
+var scaledCur=RecordingOverlay.ComputeAnchor(OverlayPosition.Cursor,mainScreen,(int)Math.Round(174*1.5),(int)Math.Round(46*1.5),1.5,new(500,300));
+Check(scaledCur.Y==300+(int)Math.Round(22*1.5),"overlay Cursor scales vertical offset at 150% DPI");
+var topClamp=RecordingOverlay.ComputeAnchor(OverlayPosition.Caret,mainScreen,92,34,1.25,new(500,5));
+Check(topClamp.Y>=mainScreen.Top && topClamp.Y<=5+(int)Math.Round(14*1.25),"overlay Caret clamps cleanly near top edge");
+var nullFallback=RecordingOverlay.ComputeAnchor(OverlayPosition.Cursor,mainScreen,158,40,1.0,null);
+Check(nullFallback==bc,"overlay null target falls back to BottomCenter");
+// Batch 1 checks: AppLog redaction, DirectType unicode inputs, settings recovery, DirectType backup, Job Object.
+var profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+var logEntry=AppLog.FormatEntry(new DateTimeOffset(2026,12,19,8,0,0,TimeSpan.Zero),"Test",new IOException($"Failed at {profile}\\secret.txt"),"Note");
+Check(!logEntry.Contains(profile,StringComparison.OrdinalIgnoreCase) && logEntry.Contains("%USERPROFILE%\\secret.txt") && logEntry.Contains("[Test]"),"AppLog redacts user profile path");
+var unicodeInputs=PasteTarget.BuildUnicodeInputs("Hi\r\n\tA");
+Check(unicodeInputs.Length==10
+    && unicodeInputs[0].Data.Keyboard.ScanCode=='H' && unicodeInputs[0].Data.Keyboard.Flags==0x0004
+    && unicodeInputs[1].Data.Keyboard.Flags==0x0006
+    && unicodeInputs[4].Data.Keyboard.VirtualKey==0x0D
+    && unicodeInputs[6].Data.Keyboard.VirtualKey==0x09
+    && unicodeInputs[8].Data.Keyboard.ScanCode=='A',"BuildUnicodeInputs maps text, newlines, tabs, and skips bare CR");
+var dtJson=MainWindow.Portable.From(new MainWindow.UserSettings{DirectType=true}).Export();
+Check(MainWindow.Portable.Read(dtJson).DirectType==true,"portable preferences roundtrip DirectType");
+var dtLegacy=System.Text.Json.Nodes.JsonNode.Parse(dtJson)!.AsObject();
+dtLegacy.Remove("DirectType");
+var dtKeep=new MainWindow.UserSettings{DirectType=true};
+MainWindow.Portable.Read(dtLegacy.ToJsonString()).Apply(dtKeep);
+Check(dtKeep.DirectType,"legacy backup missing DirectType preserves existing setting");
+var settingsDir=Path.Combine(Path.GetTempPath(),"ww-settings-test-"+Guid.NewGuid().ToString("N"));
+try
+{
+    var seed=new MainWindow.UserSettings{CleanupLevel=3,DirectType=true,Spellings=new(){{"aye ush","Ayush"}}};
+    Check(MainWindow.WriteSettingsBytes(settingsDir,System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(seed)),"WriteSettingsBytes succeeds");
+    Check(File.Exists(Path.Combine(settingsDir,"settings.lastgood.json")),"WriteSettingsBytes maintains settings.lastgood.json");
+    File.WriteAllText(Path.Combine(settingsDir,"settings.json"),"{broken json");
+    var rec=MainWindow.LoadSettingsFrom(settingsDir,out var recNotice);
+    Check(rec.CleanupLevel==3 && rec.DirectType && rec.Spellings.GetValueOrDefault("aye ush")=="Ayush"
+        && recNotice!=null && File.Exists(Path.Combine(settingsDir,"settings.json.corrupt.bak")),
+        "corrupt settings.json backs up and recovers from settings.lastgood.json with notice");
+    File.Delete(Path.Combine(settingsDir,"settings.lastgood.json"));
+    var defRec=MainWindow.LoadSettingsFrom(settingsDir,out var defNotice);
+    Check(defRec.CleanupLevel==0 && defNotice!=null && defNotice.Contains("corrupt.bak"),
+        "corrupt settings.json without lastgood loads defaults with notice");
+}
+finally
+{
+    try { if(Directory.Exists(settingsDir)) Directory.Delete(settingsDir,recursive:true); } catch(IOException) { }
+}
+using(var child=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe","/c ping -n 20 127.0.0.1 >nul"){UseShellExecute=false,CreateNoWindow=true})!)
+{
+    var job=LocalSummary.KillOnCloseJob.TryAttach(child);
+    try
+    {
+        Check(job!=null && !child.HasExited,"KillOnCloseJob attaches to child process");
+    }
+    finally { job?.Dispose(); }
+    Check(child.WaitForExit(3000),"KillOnCloseJob terminates child process on handle close");
+}
+// Batch 2 checks: pinned revisions, resumable HTTP Range download, 16 kHz capture + sidecar recovery, Whisper prompt, diagnostics.
+Check(ModelFile.Speech.All(m=>m.DownloadUrl.Contains(ModelFile.WhisperRevision) && !m.DownloadUrl.Contains("/resolve/main/"))
+    && !ModelFile.Segmentation.DownloadUrl.Contains("/resolve/main/"),"Whisper and segmentation model URLs are pinned to commit SHAs");
+var wPrompt=TextRules.BuildWhisperPrompt(new Dictionary<string,string>{{"aye ush","Ayush"},{"ayush2","Ayush"},{"k","Kubernetes"}});
+Check(wPrompt=="Ayush, Kubernetes" && TextRules.BuildWhisperPrompt(new Dictionary<string,string>())==null,"BuildWhisperPrompt deduplicates terms and returns null when empty");
+var longDict=Enumerable.Range(0,40).ToDictionary(i=>$"k{i}",i=>$"LongTechnicalName{i:00}");
+var longPrompt=TextRules.BuildWhisperPrompt(longDict)!;
+Check(longPrompt.Length<=200 && !longPrompt.EndsWith(","),"BuildWhisperPrompt caps length cleanly at item boundary");
+var payload=System.Text.Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("WhisperResume123",200)));
+var payloadHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
+var dlDir=Path.Combine(Path.GetTempPath(),"ww-resume-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(dlDir);
+try
+{
+    var partPath=Path.Combine(dlDir,"model.bin.part");
+    int call=0;
+    using var stubClient=new HttpClient(new RangeStubHandler((req,_)=>{
+        call++;
+        if(call==1)
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new ByteArrayContent(payload[..700])};
+        if(call==2 && req.Headers.Range?.Ranges.FirstOrDefault()?.From==700)
+        {
+            var resp=new HttpResponseMessage(System.Net.HttpStatusCode.PartialContent){Content=new ByteArrayContent(payload[700..])};
+            resp.Content.Headers.ContentRange=new System.Net.Http.Headers.ContentRangeHeaderValue(700,payload.Length-1,payload.Length);
+            return resp;
+        }
+        return new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest);
+    }));
+    bool dropped=false;
+    try { await ModelFile.DownloadResumableAsync(stubClient,"https://example.invalid/m",partPath,payload.Length,payloadHash,"Test",new Progress<string>(),default); }
+    catch(IOException) { dropped=true; }
+    Check(dropped && File.Exists(partPath) && new FileInfo(partPath).Length==700,"short download keeps .part file for resume");
+    await ModelFile.DownloadResumableAsync(stubClient,"https://example.invalid/m",partPath,payload.Length,payloadHash,"Test",new Progress<string>(),default);
+    Check(call==2 && File.ReadAllBytes(partPath).SequenceEqual(payload),"HTTP Range 206 resumes .part file and verifies SHA-256");
+
+    // Server returning 200 OK instead of 206 must restart cleanly without appending.
+    File.WriteAllBytes(partPath,payload[..300]);
+    using var fullClient=new HttpClient(new RangeStubHandler((_,_)=>new HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new ByteArrayContent(payload)}));
+    await ModelFile.DownloadResumableAsync(fullClient,"https://example.invalid/m",partPath,payload.Length,payloadHash,"Test",new Progress<string>(),default);
+    Check(File.ReadAllBytes(partPath).SequenceEqual(payload),"HTTP 200 fallback truncates and replaces .part cleanly");
+
+    // Corrupt completed download deletes .part and throws.
+    var badBytes=(byte[])payload.Clone();
+    badBytes[^1]^=0xFF;
+    File.Delete(partPath);
+    using var badClient=new HttpClient(new RangeStubHandler((_,_)=>new HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new ByteArrayContent(badBytes)}));
+    bool hashFailed=false;
+    try { await ModelFile.DownloadResumableAsync(badClient,"https://example.invalid/m",partPath,payload.Length,payloadHash,"Test",new Progress<string>(),default); }
+    catch(InvalidDataException) { hashFailed=true; }
+    Check(hashFailed && !File.Exists(partPath),"corrupt completed download deletes .part and fails integrity check");
+
+    // 416 Range Not Satisfiable retries cleanly from byte 0.
+    File.WriteAllBytes(partPath,payload[..500]);
+    int r416=0;
+    using var r416Client=new HttpClient(new RangeStubHandler((req,_)=>{
+        r416++;
+        return r416==1
+            ? new HttpResponseMessage(System.Net.HttpStatusCode.RequestedRangeNotSatisfiable)
+            : new HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new ByteArrayContent(payload)};
+    }));
+    await ModelFile.DownloadResumableAsync(r416Client,"https://example.invalid/m",partPath,payload.Length,payloadHash,"Test",new Progress<string>(),default);
+    Check(r416==2 && File.ReadAllBytes(partPath).SequenceEqual(payload),"HTTP 416 resets .part and retries from zero");
+}
+finally { try { Directory.Delete(dlDir,true); } catch(IOException) { } }
+var recDir=Path.Combine(Path.GetTempPath(),"ww-rec-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(recDir);
+try
+{
+    var stereo48=WaveFormat.CreateIeeeFloatWaveFormat(48000,2);
+    var oneSec=new byte[48000*2*4];
+    for(int f=0;f<48000;f++)
+    {
+        float s=0.4f*MathF.Sin(2f*MathF.PI*440f*f/48000f);
+        Buffer.BlockCopy(BitConverter.GetBytes(s),0,oneSec,f*8,4);
+        Buffer.BlockCopy(BitConverter.GetBytes(s),0,oneSec,f*8+4,4);
+    }
+    using(var m=new Meeting(recDir,null,()=>new Fake(stereo48,oneSec),template:2,voiceMode:1))
+    {
+        m.PreserveAudio();
+        await m.Stop();
+    }
+    var sessions=Meeting.FindRecoverableSessions(recDir);
+    Check(sessions.Length==1 && sessions[0].Template==2 && sessions[0].VoiceMode==1 && sessions[0].Tracks.Length==1 && sessions[0].Tracks[0].Label=="PC",
+        "meeting writes sidecar metadata and discovers recoverable session");
+    long pcmLen=new FileInfo(sessions[0].Tracks[0].PcmPath).Length;
+    Check(Math.Abs(pcmLen-32000)<=8,$"48kHz stereo float32 resamples to 16kHz mono int16 (~12x smaller: {pcmLen} bytes vs {oneSec.Length})");
+    using(var recovered=new Meeting(sessions[0]))
+    {
+        Check(recovered.Elapsed.TotalSeconds is >=0.95 and <=1.05,"recovered meeting reports accurate duration from sidecar");
+    }
+    Check(Meeting.FindRecoverableSessions(recDir).Length==0,"disposing recovered meeting cleans up both .pcm and .meta.json");
+
+    using(var m2=new Meeting(recDir,null,()=>new Fake(stereo48,oneSec)))
+    {
+        m2.PreserveAudio();
+        await m2.Stop();
+    }
+    var s2=Meeting.FindRecoverableSessions(recDir);
+    Check(s2.Length==1,"second recoverable session created");
+    Meeting.DiscardRecovery(s2[0]);
+    Check(Meeting.FindRecoverableSessions(recDir).Length==0,"DiscardRecovery removes both .pcm and .meta.json");
+}
+finally { try { Directory.Delete(recDir,true); } catch(IOException) { } }
+var diagLog=Path.Combine(Path.GetTempPath(),"ww-diag-"+Guid.NewGuid().ToString("N")+".log");
+try
+{
+    File.WriteAllText(diagLog,$"error at {profile}\\file.txt");
+    var diag=MainWindow.BuildDiagnosticsReport("0.63.3","ggml-tiny.en.bin","CPU","None","Helix","Caret","Default","Match",true,diagLog);
+    Check(diag.Contains("Whisper Windows: 0.63.3") && diag.Contains("DirectType: True")
+        && diag.Contains("%USERPROFILE%\\file.txt") && !diag.Contains(profile,StringComparison.OrdinalIgnoreCase),
+        "BuildDiagnosticsReport includes metadata and redacted log tail");
+}
+finally { try { if(File.Exists(diagLog)) File.Delete(diagLog); } catch(IOException) { } }
 if(args.Length==0)
 {
     try { if(File.Exists(file)) File.Delete(file); if(Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); }
@@ -831,6 +1065,12 @@ Check(cleaned.Contains("Friday") && cleaned.Contains("[00:03:16] Mic"),"retain d
 await Notes.Summarize(file,"",default,Notes.Template.Meeting,true);
 var excerpts=await File.ReadAllTextAsync(file);
 Check(excerpts.Contains("## Source excerpts") && excerpts.EndsWith(cleaned[cleaned.IndexOf(Notes.Divider)..]),"offline draft keeps timed transcript");
+
+sealed class RangeStubHandler(Func<HttpRequestMessage,CancellationToken,HttpResponseMessage> handler) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken) =>
+        Task.FromResult(handler(request,cancellationToken));
+}
 
 sealed class Fake(WaveFormat format,byte[] data,bool failOnDispose=false) : IWaveIn
 {
