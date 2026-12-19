@@ -729,15 +729,14 @@ public partial class MainWindow : Window
                 var (samples, _) = Meeting.TrimSilence(raw, total);
                 if (samples.Length < 1600) return "";
                 var builder = _model!.CreateBuilder().WithLanguage("en")
-                    .WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 2, 8));
+                    .WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 2, 8))
+                    .WithNoContext();
                 if (!string.IsNullOrEmpty(prompt)) builder.WithPrompt(prompt);
-                if (samples.Length <= 16000 * 30) builder.WithNoContext();
-                if (samples.Length < 16000 * 20)
-                    builder.WithAudioContextSize(Math.Clamp((samples.Length / 320 + 127) / 64 * 64, 256, 1500));
                 using var processor = builder.Build();
-                var text = new StringBuilder();
-                await foreach (var segment in processor.ProcessAsync(samples, token)) text.Append(segment.Text);
-                return text.ToString().Trim();
+                var segments = new List<string>();
+                await foreach (var segment in processor.ProcessAsync(samples, token))
+                    segments.Add(segment.Text);
+                return TextRules.CollapseRepeatedSegments(segments);
             }, token);
             token.ThrowIfCancellationRequested();
             if (!TranscriptClipboard.HasWords(transcript))

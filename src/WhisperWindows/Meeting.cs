@@ -301,6 +301,8 @@ internal sealed class Meeting : IDisposable
         var buffers = Enumerable.Range(0,sources.Length).Select(_=>new float[16000 * 30]).ToArray();
         var buffered = new int[sources.Length];
         var eof = new bool[sources.Length];
+        var lastKeys = Enumerable.Repeat("",sources.Length).ToArray();
+        var lastCounts = new int[sources.Length];
         for (var block = 0; ; block++)
         {
             token.ThrowIfCancellationRequested();
@@ -331,12 +333,16 @@ internal sealed class Meeting : IDisposable
                     // The processor finishes enumerating before the tail is shifted in the buffer.
                     await foreach (var segment in processor.ProcessAsync(trimmed,token))
                     {
-                        var text = segment.Text.Trim();
+                        var text = TextRules.CollapseRepeatedSentences(segment.Text.Trim());
                         if (text.Length == 0) continue;
+                        var repeatKey = TextRules.NormalizeRepeatKey(text);
+                        if (repeatKey.Length > 0 && repeatKey == lastKeys[i]) lastCounts[i]++;
+                        else { lastKeys[i] = repeatKey; lastCounts[i] = 1; }
+                        if (lastCounts[i] > 1 && TextRules.IsRepeatedLoop(repeatKey, lastCounts[i])) continue;
                         foreach(var part in Attribute(segment,turns[i],blockStart+trimOffset/16000.0))
                         {
                             var time=TimeSpan.FromSeconds(Math.Max(0,part.Start));
-                            var speech=TextRules.Cleanup(part.Text,cleanup);
+                            var speech=TextRules.CollapseRepeatedSentences(TextRules.Cleanup(part.Text,cleanup));
                             if(cleanup!=0 && !TranscriptClipboard.HasWords(speech)) continue;
                             if(rules!=null) speech=rules.Correct(speech);
                             rows.Add((time,$"[{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}] {names[i]}{part.Label}: {speech}"));

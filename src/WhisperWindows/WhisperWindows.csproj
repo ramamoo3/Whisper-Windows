@@ -11,7 +11,7 @@
     <RootNamespace>WhisperWindows</RootNamespace>
     <AssemblyTitle>Whisper Windows</AssemblyTitle>
     <Product>Whisper Windows</Product>
-    <Version>0.64.0</Version>
+    <Version>0.64.1</Version>
     <ApplicationIcon>Assets\whisper-windows-neon.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <DebugType Condition="'$(Configuration)' == 'Release'">None</DebugType>

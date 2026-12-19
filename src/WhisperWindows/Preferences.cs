@@ -69,6 +69,95 @@ internal sealed class TextRules
         // Limit de-stuttering to repeated starts. Keep emphasis, numbers and negations.
         return Regex.Replace(text,@"(?i)\b(i|we|the|a|an|it|they|you|he|she)(?:,?\s+\1\b)+","$1");
     }
+
+    internal static string NormalizeRepeatKey(string s)
+    {
+        var sb=new System.Text.StringBuilder(s.Length);
+        bool prevSpace=false;
+        foreach(var ch in s.Trim())
+        {
+            if(char.IsLetterOrDigit(ch))
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+                prevSpace=false;
+            }
+            else if(char.IsWhiteSpace(ch) && !prevSpace && sb.Length>0)
+            {
+                sb.Append(' ');
+                prevSpace=true;
+            }
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    private static int RepeatWordCount(string normalizedKey)
+    {
+        if(normalizedKey.Length==0) return 0;
+        int words=1;
+        foreach(var ch in normalizedKey)
+            if(ch==' ') words++;
+        return words;
+    }
+
+    // Collapse only exact consecutive multi-word repeats long enough not to be intentional emphasis.
+    internal static bool IsRepeatedLoop(string normalizedKey,int count)
+    {
+        int words=RepeatWordCount(normalizedKey);
+        return (words>=6 && count>=2) || (words>=3 && count>=3);
+    }
+
+    internal static string CollapseRepeatedSegments(IReadOnlyList<string> segments)
+    {
+        if(segments.Count==0) return "";
+        var sb=new System.Text.StringBuilder();
+        int i=0;
+        while(i<segments.Count)
+        {
+            var key=NormalizeRepeatKey(segments[i]);
+            int j=i+1;
+            if(key.Length>0)
+            {
+                while(j<segments.Count && NormalizeRepeatKey(segments[j])==key) j++;
+            }
+            if(j-i>1 && IsRepeatedLoop(key,j-i))
+                sb.Append(segments[i]);
+            else
+                for(int k=i;k<j;k++) sb.Append(segments[k]);
+            i=j;
+        }
+        return CollapseRepeatedSentences(sb.ToString().Trim());
+    }
+
+    internal static string CollapseRepeatedSentences(string text)
+    {
+        if(string.IsNullOrEmpty(text)) return text;
+        var matches=Regex.Matches(text,@"\S[^.!?]*(?:[.!?]+|$)");
+        if(matches.Count<2) return text;
+        var keys=new string[matches.Count];
+        for(int m=0;m<matches.Count;m++) keys[m]=NormalizeRepeatKey(matches[m].Value);
+        var sb=new System.Text.StringBuilder(text.Length);
+        int cursor=0,i=0;
+        bool changed=false;
+        while(i<matches.Count)
+        {
+            var key=keys[i];
+            int j=i+1;
+            if(key.Length>0)
+            {
+                while(j<matches.Count && keys[j]==key) j++;
+            }
+            if(j-i>1 && IsRepeatedLoop(key,j-i))
+            {
+                sb.Append(text,cursor,matches[i].Index+matches[i].Length-cursor);
+                cursor=matches[j-1].Index+matches[j-1].Length;
+                changed=true;
+            }
+            i=j;
+        }
+        if(!changed) return text;
+        sb.Append(text,cursor,text.Length-cursor);
+        return sb.ToString().Trim();
+    }
 }
 
 public partial class MainWindow

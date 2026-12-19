@@ -1,4 +1,4 @@
-# Whisper Windows · v0.64.0
+# Whisper Windows · v0.64.1
 
 **Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under Speech recognition and quit from the tray before reopening. To use AI summaries again, select a local model in Meeting summaries.
 

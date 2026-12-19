@@ -977,6 +977,46 @@ try
         "BuildDiagnosticsReport includes metadata and redacted log tail");
 }
 finally { try { if(File.Exists(diagLog)) File.Delete(diagLog); } catch(IOException) { } }
+// Repetition-loop collapse regression checks (v0.64.1).
+{
+    const string loopSentence = "I think there is a little bit of problem with some sort of transcription.";
+    var eightSegs = Enumerable.Repeat(" " + loopSentence, 8).ToArray();
+    Check(TextRules.CollapseRepeatedSegments(eightSegs) == loopSentence,
+        "CollapseRepeatedSegments collapses 8 repeated Whisper segments to one");
+    var eightInline = string.Join(" ", Enumerable.Repeat(loopSentence, 8));
+    Check(TextRules.CollapseRepeatedSentences(eightInline) == loopSentence,
+        "CollapseRepeatedSentences collapses 8 repeated sentences inside one segment");
+    Check(TextRules.CollapseRepeatedSentences("I think we should ship this now. I think we should ship this now. Thanks everyone.")
+        == "I think we should ship this now. Thanks everyone.",
+        "CollapseRepeatedSentences collapses 2x 6+ word loop while preserving following sentence");
+    Check(TextRules.CollapseRepeatedSentences("Wait a minute. Wait a minute. Wait a minute. Done.")
+        == "Wait a minute. Done.",
+        "CollapseRepeatedSentences collapses 3x 3-word loop while preserving following sentence");
+    Check(TextRules.CollapseRepeatedSegments([" " + loopSentence, " " + loopSentence, " Done."])
+        == loopSentence + " Done.",
+        "CollapseRepeatedSegments keeps trailing non-duplicate segment spacing");
+    foreach (var keep in new[]
+    {
+        "No, no.",
+        "Yes. Yes. Yes.",
+        "Thank you. Thank you.",
+        "I'm sorry. I'm sorry. I'm sorry.",
+        "Wait a minute. Wait a minute.",
+        "10 10",
+        "10. 10. 10.",
+        "I think we need milk. I also think we need eggs."
+    })
+    {
+        Check(TextRules.CollapseRepeatedSentences(keep) == keep,
+            $"CollapseRepeatedSentences preserves natural speech: {keep}");
+    }
+    var k14 = TextRules.NormalizeRepeatKey(loopSentence);
+    Check(!TextRules.IsRepeatedLoop(k14, 1) && TextRules.IsRepeatedLoop(k14, 2),
+        "IsRepeatedLoop allows first occurrence and suppresses 2nd+ 14-word repeat");
+    var k2 = TextRules.NormalizeRepeatKey("Thank you.");
+    Check(!TextRules.IsRepeatedLoop(k2, 3),
+        "IsRepeatedLoop never suppresses 2-word phrases");
+}
 if(args.Length==0)
 {
     try { if(File.Exists(file)) File.Delete(file); if(Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); }

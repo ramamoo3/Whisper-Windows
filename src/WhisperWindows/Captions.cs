@@ -211,7 +211,7 @@ public partial class MainWindow
                         }
                     }
                     else slow=0;
-                    if(history.Add(session.Elapsed,text.Trim()))
+                    if(history.Add(session.Elapsed,TextRules.CollapseRepeatedSentences(text.Trim())))
                     {
                         var snapshot=history.ToString();
                         await panel.Dispatcher.InvokeAsync(()=>{ if(!token.IsCancellationRequested) panel.Publish(snapshot); });

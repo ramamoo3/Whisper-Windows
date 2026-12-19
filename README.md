@@ -2,7 +2,7 @@
 
 Turn speech into text in the app you’re using, or record a meeting and come back to searchable notes. Whisper Windows runs English transcription, speaker detection and optional AI summaries on your PC. Once your models are downloaded, you can work offline.
 
-**[Download v0.64.0 for Windows 11 x64](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe)** · [Release notes](https://github.com/ramamoo3/Whisper-Windows/releases/latest) · [Getting started](#getting-started) · [Update notes](#update-notes-v0640) · [Screenshots](#screenshots)
+**[Download v0.64.1 for Windows 11 x64](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe)** · [Release notes](https://github.com/ramamoo3/Whisper-Windows/releases/latest) · [Getting started](#getting-started) · [Update notes](#update-notes-v0641) · [Screenshots](#screenshots)
 
 [![Whisper Windows v0.63 with the Aurora theme, meeting recorder and dictation controls](docs/images/launch-063.png)](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.62/Whisper-Windows-Neon.mp4)
 
@@ -37,7 +37,12 @@ The installer includes .NET and llama.cpp as a single self-contained executable 
 
 > Closing the main window leaves Whisper Windows in the tray. Recording continues until you stop it or reach your chosen auto-cutoff.
 
-## Update notes (v0.64.0)
+## Update notes (v0.64.1)
+
+- **Fixes repeated-sentence dictation loops:** Removes the experimental `WithAudioContextSize(...)` override from quick dictation, which stretched timestamps and triggered verbatim repetition loops on short clips with `ggml-large-v3-turbo-q5_0.bin` (for example, a 3.8 s clip stretched to 19.4 s and repeated sentences on `ctx=256`). Uses the full 1500-frame Whisper window, enables `WithNoContext()` for all dictation lengths so longer dictations cannot echo earlier windows, and adds a conservative consecutive-repeat guard across dictation, meetings, and live captions that preserves natural short repeats (such as “No, no.” or “Thank you. Thank you.”).
+
+<details>
+<summary>Previous update notes (v0.64.0)</summary>
 
 - **New default & 7 compact recording indicators:** **Studio** (muted dark obsidian waveform bar) with **The OG** transcribing animation is now the default setup, anchored near your active text box across mixed-DPI multi-monitor displays. Choose from **Studio**, **Frosted**, **Halo**, **Island**, **Classic**, and two new muted, timer-free, text-free animations: **Helix** (double-helix dot filaments) and **Stream** (horizontal flaring point-cloud narrowing into 4 parallel ribbons).
 - **Decoupled themes & softer matte UI:** **App theme**, **Recording indicator** theme, and **Transcribing animation** are now three independent settings with softer hairline borders, reduced sheen, and full High Contrast and Light Mode legibility across all styles.
@@ -45,6 +50,8 @@ The installer includes .NET and llama.cpp as a single self-contained executable 
 - **Smaller temp audio & crash recovery:** Meeting capture resamples incoming audio to 16 kHz mono int16 (~115 MB/hr, ~12× smaller than 48 kHz stereo float32), writes `.meta.json` sidecars, and prompts to recover unfinished meetings on launch.
 - **Resumable pinned downloads & Whisper prompting:** Model downloads resume deterministic `.part` files via HTTP `Range` requests with full SHA-256 verification; Whisper and segmentation URLs are pinned to verified Hugging Face commit SHAs; learned **Dictionary** terms feed into Whisper's initial prompt for dictation, meetings, and live captions.
 - **Resilience, diagnostics & footprint:** Adds global unhandled-exception logging (`app.log`), Win32 Job Object (`KILL_ON_JOB_CLOSE`) for `llama-server.exe`, 8-second `QuitAsync` timeout, `--background` sign-in launch, red-dot recording tray icon, rolling `settings.lastgood.json` backup with corrupt-file notice, debounced background usage saves, silent setup `--log` reporting, **Copy diagnostics** button, and trims ~79 MB of unused native runtimes, PDBs, `ggml-rpc.dll`, and non-English satellite DLLs (`326 MB` / `306 files`).
+
+</details>
 
 <details>
 <summary>Previous update notes (v0.63.3)</summary>
