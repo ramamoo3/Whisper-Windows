@@ -44,6 +44,40 @@ try {
     [WhisperWindows.Setup.RecoveryTest]::Clean($folder,$payload)
     if ([IO.Directory]::Exists($folder)) { throw 'Remnant still present' }
     [void][IO.Directory]::CreateDirectory($folder)
+    $license=Join-Path $folder 'LICENSE'
+    [IO.File]::WriteAllText($license,'unrelated')
+    Assert-Blocked
+    [IO.File]::Copy((Join-Path $repo 'LICENSE'),$license,$true)
+    [WhisperWindows.Setup.RecoveryTest]::Check($folder,$payload)
+    $runtime=[IO.Directory]::CreateDirectory((Join-Path $folder 'llama')).FullName
+    $server=Join-Path $runtime 'llama-server.exe'
+    [IO.File]::WriteAllText($server,'modified')
+    Assert-Blocked
+    [IO.File]::Delete($server)
+    $archive=Join-Path $repo '.local-build\llama-b13146.zip'
+    if(Test-Path -LiteralPath $archive) {
+        $zip=[IO.Compression.ZipFile]::OpenRead($archive)
+        try {
+            foreach($part in $zip.Entries) {
+                if($source.Contains('@"llama\'+$part.Name+'"')) {
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($part,(Join-Path $runtime $part.Name))
+                }
+            }
+        } finally { $zip.Dispose() }
+        if([IO.Directory]::GetFiles($runtime).Length -ne 24) { throw 'Missing legacy files' }
+        'PASS reconstructed legacy runtime from b13146'
+    }
+    $extra=Join-Path $runtime 'private.txt'
+    [IO.File]::WriteAllText($extra,'keep')
+    Assert-Blocked
+    [WhisperWindows.Setup.RecoveryTest]::Clean($folder,$payload)
+    if(![IO.File]::Exists($extra) -or ![IO.File]::Exists($license)) { throw 'Unsafe legacy cleanup' }
+    [IO.File]::Delete($extra)
+    [WhisperWindows.Setup.RecoveryTest]::Check($folder,$payload)
+    [WhisperWindows.Setup.RecoveryTest]::Clean($folder,$payload)
+    if([IO.Directory]::Exists($folder)) { throw 'Legacy files remained' }
+    'PASS license and runtime recovery, modified and unrelated file protection'
+    [void][IO.Directory]::CreateDirectory($folder)
     $exe=Join-Path $folder 'WhisperWindows.exe'
     $scriptFile=Join-Path $folder 'Uninstall-WhisperWindows.ps1'
     [IO.File]::WriteAllText($exe,'test')

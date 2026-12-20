@@ -50,13 +50,36 @@ public partial class RecordingOverlay : Window
         ApplyBackdrop();
     }
 
+    internal bool FollowPointer {get;set;}
+    internal bool Compact {get;set;}
+
+    internal void ConfigureFrame()
+    {
+        Scene.Width=Compact ? 92 : 158;
+        Scene.Height=Compact ? 34 : 40;
+        int radius=Compact ? 13 : 16;
+        Scene.Clip=new Media.RectangleGeometry(new Rect(0,0,Scene.Width,Scene.Height),radius,radius);
+        Edge.CornerRadius=new CornerRadius(radius);
+        Readouts.Margin=Compact ? new Thickness(0) : new Thickness(12,0,12,0);
+        Signal.Visibility=Compact ? Visibility.Collapsed : Visibility.Visible;
+        Ribbon.Margin=Compact ? new Thickness(3,1,3,1) : new Thickness(2,5,0,5);
+        System.Windows.Controls.Grid.SetColumn(Ribbon,Compact ? 0 : 1);
+        System.Windows.Controls.Grid.SetColumnSpan(Ribbon,Compact ? 3 : 1);
+        System.Windows.Controls.Grid.SetColumn(Digits,Compact ? 0 : 2);
+        System.Windows.Controls.Grid.SetColumnSpan(Digits,Compact ? 3 : 1);
+        ReadoutWash.Visibility=Compact && !SystemParameters.HighContrast ? Visibility.Visible : Visibility.Collapsed;
+        Time.FontSize=Compact ? 11 : 14;
+        PreviousReadout.FontSize=Outcome.FontSize=Compact ? 11 : 12;
+    }
+
     public void ShowRecording()
     {
         var wasVisible = IsVisible;
         new WindowInteropHelper(this).EnsureHandle();
+        ConfigureFrame();
+        if(!FollowPointer) AnchorToPrimary();
         if (!wasVisible)
         {
-            AnchorToPrimary();
             _lastFrame = default;
             _reveal = 0;
         }
@@ -147,6 +170,7 @@ public partial class RecordingOverlay : Window
         var collapse = Math.Clamp((phaseSeconds - _dismissSeconds + QuietDismissSeconds) / QuietDismissSeconds, 0, 1);
         _reveal = !motion ? 1 : dismissing ? _dismissFrom * (1 - SmoothStep(collapse))
             : _entranceFrom + (1 - _entranceFrom) * (1 - Math.Pow(1 - arrival, 3));
+        if(FollowPointer) AnchorToPointer();
         PresentFrame(_reveal);
 
         var second = (int)elapsed.TotalSeconds;
@@ -156,6 +180,7 @@ public partial class RecordingOverlay : Window
             Time.Text = _silent ? "Check mic" : elapsed.ToString(@"mm\:ss");
             _lastSecond = second;
         }
+        if(Compact) ReadoutWash.Width=_phase==RibbonPhase.Listening && !_silent ? 44 : 78;
         var blend = _crossfadeReadout && motion ? SmoothStep(Math.Clamp(phaseSeconds / .115, 0, 1)) : 1;
         PreviousReadout.Opacity = 1 - blend;
         Outcome.Opacity = blend;
@@ -209,6 +234,26 @@ public partial class RecordingOverlay : Window
         _silent=silent;
         _lastSecond=-1;
         Announce(Time,silent ? "No microphone signal. Check your mic." : "Recording");
+    }
+
+    // v0.5.5 placement, updated on each overlay tick so it follows across displays.
+    internal static System.Drawing.Point BesidePointer(System.Drawing.Point mouse,System.Drawing.Rectangle screen,int width,int height)
+    {
+        int left=mouse.X+16+width<=screen.Right ? mouse.X+16 : mouse.X-width-12;
+        int top=mouse.Y+17+height<=screen.Bottom ? mouse.Y+17 : mouse.Y-height-12;
+        return new(Math.Clamp(left,screen.Left,Math.Max(screen.Left,screen.Right-width)),
+            Math.Clamp(top,screen.Top,Math.Max(screen.Top,screen.Bottom-height)));
+    }
+
+    private void AnchorToPointer()
+    {
+        var mouse=System.Windows.Forms.Cursor.Position;
+        var work=System.Windows.Forms.Screen.FromPoint(mouse).WorkingArea;
+        if(!IsVisible) SetWindowPos(_hwnd,IntPtr.Zero,mouse.X,mouse.Y,0,0,PositionFlags | 1);
+        double scale=GetDpiForWindow(_hwnd)/96d;
+        int width=(int)Math.Round(Scene.Width*scale),height=(int)Math.Round(Scene.Height*scale);
+        var point=BesidePointer(mouse,work,width,height);
+        _anchor=new NativeRect(point.X,point.Y,point.X+width,point.Y+height);
     }
 
     private void AnchorToPrimary()

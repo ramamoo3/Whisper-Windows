@@ -22,15 +22,22 @@ public partial class MainWindow
     private void ReadNote_Click(object sender,RoutedEventArgs e)
     {
         if(Preview.Document.Tag is not string markdown || Files.SelectedItem is not Entry {Meeting:true} entry || _closing || _savingLabel) return;
+        var reader=PrepareReader(entry,markdown);
+        if(!reader.IsVisible) reader.Show();
+        if(reader.WindowState==WindowState.Minimized) reader.WindowState=WindowState.Normal;
+        reader.Activate();
+    }
+
+    internal ReadingWindow PrepareReader(Entry entry,string markdown)
+    {
         if(_reader==null)
         {
-            _reader=new ReadingWindow { Owner=this, Icon=Icon };
+            _reader=new ReadingWindow { Icon=Icon };
+            if(!_layoutOnly) _reader.Owner=this;
             _reader.Closed+=(_,_)=>_reader=null;
         }
         _reader.OpenNote(this,entry,markdown);
-        if(!_reader.IsVisible) _reader.Show();
-        if(_reader.WindowState==WindowState.Minimized) _reader.WindowState=WindowState.Normal;
-        _reader.Activate();
+        return _reader;
     }
 
     internal void ShowNote(string text,bool meeting)
@@ -117,9 +124,28 @@ public partial class MainWindow
     internal async Task<(string Text,string Status)> EditInReader(Entry entry,string snapshot,Notes.ReviewLine row,
         string value,bool all,string? heard,int offset)
     {
-        if(!CanUpdate || _reader==null || !CanRemove(Folder,entry))
-            throw new IOException("Finish the current task or reopen the note before editing.");
+        if(_reader==null) throw new IOException("Reopen the note before editing.");
         var updated=heard==null ? Notes.Relabel(snapshot,row,value,all) : Notes.CorrectTurn(snapshot,row,offset,heard,value);
+        await SaveNoteEdit(entry,snapshot,updated);
+        if(Files.SelectedItem is Entry visible && visible.Path==entry.Path)
+        {
+            CloseReview();
+            ShowNote(updated,true);
+        }
+        if(heard==null) return (updated,"Speaker updated.");
+        var words=new Dictionary<string,string>(_settings.Spellings,StringComparer.OrdinalIgnoreCase);
+        words.Remove(heard);
+        words.Add(heard,value);
+        if(!TextRules.Valid(words) || !SaveRules(words,"Learned from a meeting."))
+            return (updated,"Text saved. Check available space or remove an entry in Dictionary to learn this spelling.");
+        return (updated,"Text corrected and added to Dictionary. The summary is unchanged.");
+    }
+
+    private async Task SaveNoteEdit(Entry entry,string snapshot,string updated)
+    {
+        if(!CanUpdate) throw new IOException("Finish recording or saving before editing.");
+        if(!entry.Meeting || entry.Session!=null || !CanRemove(Folder,entry))
+            throw new IOException("Reopen this meeting from the current notes folder before editing.");
         string temp=entry.Path+"."+Guid.NewGuid().ToString("N")+".tmp";
         _savingLabel=true;
         UpdateControls();
@@ -130,18 +156,6 @@ public partial class MainWindow
                 throw new IOException("This note changed on disk. Reopen it to see the latest copy.");
             _shutdown.Token.ThrowIfCancellationRequested();
             File.Move(temp,entry.Path,true);
-            if(Files.SelectedItem is Entry visible && visible.Path==entry.Path)
-            {
-                CloseReview();
-                ShowNote(updated,true);
-            }
-            if(heard==null) return (updated,"Speaker updated.");
-            var words=new Dictionary<string,string>(_settings.Spellings,StringComparer.OrdinalIgnoreCase);
-            words.Remove(heard);
-            words.Add(heard,value);
-            if(!TextRules.Valid(words) || !SaveRules(words,"Learned from a meeting."))
-                return (updated,"Text saved. Check available space or remove an entry in Dictionary to learn this spelling.");
-            return (updated,"Text corrected and added to Dictionary. The summary is unchanged.");
         }
         finally { _savingLabel=false; UpdateControls(); File.Delete(temp); }
     }

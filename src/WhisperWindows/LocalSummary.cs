@@ -99,10 +99,10 @@ internal static partial class LocalSummary
         Directory.Delete(folder);
     }
 
-    internal static async Task Summarize(string root,string id,string tag,Func<Task> action,CancellationToken token)
+    internal static async Task Summarize(string root,string id,string tag,Func<Task> action,CancellationToken token,ServerOptions? options=null)
     {
         if(!Owned(root,id,tag,true)) throw new IOException("The private model changed. Download it again in Settings.");
         if(!Notes.Known(tag)!.Fits(Notes.FreeGB())) throw new IOException("Low available memory. Try a smaller model.");
-        await RunLlama(Store(root,id),tag,action,token);
+        await RunLlama(Store(root,id),tag,action,token,options);
     }
 }

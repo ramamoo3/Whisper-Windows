@@ -2,17 +2,121 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using WhisperWindows;
+using System.Windows.Documents;
+using System.Windows.Threading;
 
 static class Layout
 {
+    // Exercise actual WPF commands, including async file callbacks, in an isolated profile.
+    private static void CheckEditors()
+    {
+        var window=new MainWindow(true);
+        var settings=(MainWindow.UserSettings)typeof(MainWindow).GetField("_settings",
+            System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(window)!;
+        var root=Directory.CreateTempSubdirectory("WhisperEdit-");
+        settings.Folder=root.FullName;
+        var file=Path.Combine(root.FullName,$"Whisper Meeting 2026-12-12 12-00-00 {Guid.NewGuid():N}.md");
+        static void Click(System.Windows.Controls.Primitives.ButtonBase button)
+        {
+            if(!button.IsEnabled) throw new Exception($"Disabled editor control {button.Name}");
+            button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        }
+        static async Task Until(Func<bool> ready,string message)
+        {
+            for(int i=0;i<250;i++) { if(ready()) return; await Task.Delay(20); }
+            throw new Exception(message);
+        }
+        var frame=new DispatcherFrame();
+        Exception? error=null;
+        window.Dispatcher.InvokeAsync(async ()=>{
+            try
+            {
+                string note=Notes.WithDraft("# Review"+Notes.Divider+
+                    "[00:00:01] Mic · Speaker 1: Test test.\n[00:00:05] PC · Speaker 1: OK.\n"+
+                    "[00:00:07] Mic · Speaker 1: Hello.\n[00:00:08] Mic · unknown: Yes.\n",
+                    "## Attendees\n\nMic · Speaker 1, PC · Speaker 1\n\n## Summary\n\nHello [E3 00:00:07 Mic · Speaker 1]").Replace("\n","\r\n");
+                File.WriteAllText(file,note);
+                window.LibraryNav.IsChecked=true;
+                await Until(()=>window.Preview.Document.Tag as string==note,"Meeting failed to load");
+                var entry=(MainWindow.Entry)window.Files.SelectedItem;
+                Click(window.ReviewSpeakers);
+                await Until(()=>window.ReviewTurns.Items.Count==4,"Missing speaker rows");
+                window.ReviewTurns.SelectedIndex=3;
+                if(window.AllTurns.IsEnabled || window.AllTurns.IsChecked==true) throw new Exception("Bulk edit on unknown");
+                window.ReviewTurns.SelectedIndex=0;
+                if(window.AllTurns.IsChecked!=true) throw new Exception("Bulk rename disabled");
+                window.SpeakerName.Text="Rae";
+                Click(window.ApplyLabel);
+                await Until(()=>window.ApplyLabel.IsEnabled,"Library save stalled");
+                var saved=File.ReadAllText(file);
+                if(!Notes.Review(saved).Select(r=>r.Label).SequenceEqual(["Rae","Speaker 1","Rae","unknown"]) ||
+                    !saved.Contains("Mic · Rae, PC · Speaker 1")) throw new Exception("Library rename failed "+window.LibraryStatus.Text);
+                var reader=window.PrepareReader(entry,saved);
+                void SelectFirst(bool correct)
+                {
+                    var line=reader.Article.Document.Blocks.OfType<Paragraph>().First(p=>p.Tag is Notes.ReviewLine);
+                    var run=(Run)line.Inlines.LastInline;
+                    var start=run.ContentStart.GetPositionAtOffset(5);
+                    reader.Article.Selection.Select(start,correct?start.GetPositionAtOffset(4):start);
+                    reader.BeginEdit(correct);
+                    if(reader.Editing.Visibility!=Visibility.Visible) throw new Exception(reader.Notice.Text);
+                }
+                SelectFirst(false);
+                if(reader.EveryTurn.IsChecked!=true || reader.NewText.Text!="Rae") throw new Exception("Reader scope");
+                reader.NewText.Text="Sam";
+                Click(reader.ApplyEdit);
+                await Until(()=>reader.Editing.IsEnabled,"Reader save stalled");
+                saved=File.ReadAllText(file);
+                if(!Notes.Review(saved).Select(r=>r.Label).SequenceEqual(["Sam","Speaker 1","Sam","unknown"]) ||
+                    !saved.Contains("Mic · Sam]") || window.Preview.Document.Tag as string!=saved)
+                    throw new Exception("Reader rename failed "+reader.Notice.Text);
+                reader.Close();
+                reader=window.PrepareReader(entry,File.ReadAllText(file));
+                SelectFirst(true);
+                reader.NewText.Text="text";
+                Click(reader.ApplyEdit);
+                await Until(()=>reader.Editing.IsEnabled,"Correction stalled");
+                saved=File.ReadAllText(file);
+                if(!saved.Contains("Sam: Test text.") || settings.Spellings["test"]!="text")
+                    throw new Exception("Correction failed "+reader.Notice.Text);
+                SelectFirst(false);
+                File.AppendAllText(file,"external edit");
+                reader.NewText.Text="Stale";
+                Click(reader.ApplyEdit);
+                await Until(()=>reader.Editing.IsEnabled,"Stale save stalled");
+                if(File.ReadAllText(file)!=saved+"external edit" || !reader.Notice.Text.Contains("changed on disk"))
+                    throw new Exception("Stale edits must be rejected");
+                reader.Close();
+                window.Heard.Text="desine";
+                window.Spelling.Text="design";
+                Click(window.LearnButton);
+                if(settings.Spellings["desine"]!="design") throw new Exception("Dictionary did not learn");
+                settings.ActivityDays=[new(DateOnly.FromDateTime(DateTime.Today),2,42,60,1,120)];
+                window.AnalyticsNav.IsChecked=true;
+                if(window.TotalWords.Text!="42" || window.MeetingCount.Text!="1" || window.SpeechRate.Text!="42")
+                    throw new Exception("Analytics totals");
+                Console.WriteLine("PASS Library and reader rename, reopen, correction, stale save, Dictionary and Analytics");
+            }
+            catch(Exception ex) { error=ex; }
+            finally { frame.Continue=false; }
+        });
+        Dispatcher.PushFrame(frame);
+        File.Delete(file);
+        root.Delete();
+        if(error!=null) throw new Exception("Editor checks",error);
+    }
+
     internal static void CheckScreens(string theme)
     {
-        var app=new App();
+        var app=new App {ResourcesOnly=true};
         app.InitializeComponent();
 #pragma warning disable WPF0001
         app.ThemeMode=theme=="light"? ThemeMode.Light : ThemeMode.Dark;
 #pragma warning restore WPF0001
+        CheckEditors();
         var window=new MainWindow(true);
+        if(window.TryFindResource("TextFillColorPrimaryBrush") is not SolidColorBrush ink ||
+            (ink.Color.R>128)!=(theme=="dark")) throw new Exception("Theme changed during dispatcher checks");
         using(var menu=new System.Windows.Forms.ContextMenuStrip())
         {
             var update=window.ConfigureQuickMenu(menu);
@@ -96,12 +200,14 @@ static class Layout
                 throw new Exception("Default recorder not restored");
             if(window.MeetingOptions.ActualHeight>77) throw new Exception("Meeting options unexpectedly wrapped");
             window.HomePage.Visibility=Visibility.Collapsed;
+            window.LibraryNav.IsChecked=true;
+            if(window.LibraryPersist.Visibility!=Visibility.Collapsed) throw new Exception("Auto-save visible on meetings");
             window.LibraryPage.Visibility=Visibility.Visible;
             window.LibraryResults.Visibility=Visibility.Visible;
             window.PageTitle.Text="Library";
             window.Files.ItemsSource=new[]{new MainWindow.Entry("","Meeting 2026-12-12 17-12-12",true),
-                new MainWindow.Entry("","Dictation 2026-12-12 15-10-09",false)};
-            window.ShowNote("# Meeting · Dec 12, 2026\n\n## Takeaways\n\n- The new release will support offline transcription.\n- The trial starts with a small group.\n\n## Summary\n\nThe team chose a smaller speech model for laptops after comparing memory use and speed. They will review feedback before expanding the trial.\n\n## Action items and reminders\n\n- Confirm the test schedule on Friday.\n\n## Transcript\n\n[00:00:00] Mic · Speaker 1: We decided to use a smaller model on the laptops.",true);
+                new MainWindow.Entry("","Meeting 2026-12-12 15-10-09",true)};
+            window.ShowNote("# Meeting · Dec 12, 2026\n\n## Attendees\n\nMic · Speaker 1\n\n## Summary\n\nThe team chose a smaller speech model for laptops after comparing memory use and speed. They will review feedback before expanding the trial.\n\n## Key discussion points\n\n- **Agreed** · Start with a small group. [E1 00:00:00 Mic · Speaker 1]\n\n## Action items\n\n- Confirm the test schedule · Owner: Unassigned · Due: Friday\n\n## Transcript\n\n[00:00:00] Mic · Speaker 1: We decided to use a smaller model on the laptops.",true);
             window.ReviewSpeakers.Visibility=window.LibraryTemplate.Visibility=window.RetrySummary.Visibility=Visibility.Visible;
             window.LibraryTemplate.SelectedIndex=5;
             Render("library");
@@ -117,7 +223,7 @@ static class Layout
             reader.BeginEdit(true);
             if(reader.NewText.Text!="We") throw new Exception("Reader word selection");
             reader.BeginEdit(false);
-            if(reader.NewText.Text!="Speaker 1") throw new Exception("Reader speaker selection");
+            if(reader.NewText.Text!="Speaker 1" || reader.EveryTurn.IsChecked!=true) throw new Exception("Reader speaker selection");
             reader.Display(window.RenderNote(note,true,true));
             var page=(FrameworkElement)reader.Content;
             page.Measure(size);
@@ -134,8 +240,11 @@ static class Layout
             var item1=new MainWindow.Dictation(DateTime.Today,"Test dictation",Guid.NewGuid());
             var item2=item1 with {Id=Guid.NewGuid()};
             window.HistoryNav.IsChecked=true;
-            window.Files.ItemsSource=new[]{new MainWindow.Entry(item1.FileName,"Dictation 2026-12-12 17-12-12",false,item1),
+            if(window.Files.Items.Count!=0 || window.LibraryPersist.Visibility!=Visibility.Visible) throw new Exception("Stale library state in history");
+            window.LibraryResults.Visibility=Visibility.Visible;
+            var history=new[]{new MainWindow.Entry(item1.FileName,"Dictation 2026-12-12 17-12-12",false,item1),
                 new MainWindow.Entry(item2.FileName,"Dictation 2026-12-12 15-10-09",false,item2)};
+            window.Files.ItemsSource=history;
             window.Files.SelectedIndex=0;
             if(!window.DeleteNotes.IsEnabled || window.SaveSession.Visibility!=Visibility.Visible) throw new Exception("Single selection unavailable");
             Render("history");
@@ -148,6 +257,8 @@ static class Layout
             if(window.Heard.Text!="Test dictation" || window.DictionaryPage.Visibility!=Visibility.Visible) throw new Exception("Could not teach from History");
             window.Heard.Clear();
             window.HistoryNav.IsChecked=true;
+            window.LibraryResults.Visibility=Visibility.Visible;
+            window.Files.ItemsSource=history;
             window.Files.SelectAll();
             if(!window.DeleteNotes.IsEnabled || window.DeleteNotes.Content.ToString()!="Delete (2)" ||
                 window.SaveSession.Visibility==Visibility.Visible) throw new Exception("Multiple selection unavailable");
@@ -188,6 +299,33 @@ static class Layout
             Render("hardware");
             window.HardwareGuide.IsExpanded=false;
             window.SettingsPage.UpdateLayout();
+            var headings=new[]{window.InputSection,window.SpeechSection,window.DeviceSection,
+                window.CleanupSection,window.MeetingSection,window.StorageSection,window.BackupSection};
+            for(int section=0;section<headings.Length;section++)
+            {
+                var heading=headings[section];
+                window.SectionPicker.SelectedIndex=section+2;
+                window.SettingsPage.UpdateLayout();
+                double y=heading.TranslatePoint(new Point(),window.SettingsPage).Y;
+                if(y<0 || y>=window.SettingsPage.ViewportHeight) throw new Exception("Settings navigation "+heading.Name+" "+y);
+            }
+            window.SectionPicker.SelectedIndex=1;
+            window.SettingsPage.UpdateLayout();
+            if(window.SettingsPage.VerticalOffset!=0) throw new Exception("Settings top");
+            window.SectionPicker.SelectedIndex=3;
+            window.MeetingAsr.SelectedIndex=1;
+            Render("parakeet");
+            if(!window.AsrHint.Text.Contains("25 European") || window.SpeechPicker.Items.Count!=5)
+                throw new Exception("Meeting override or primary models missing");
+            window.MeetingAsr.SelectedIndex=2;
+            Render("qwen-asr");
+            if(!window.AsrHint.Text.Contains("22 Chinese dialects")) throw new Exception("Qwen ASR hint missing");
+            window.MeetingAsr.SelectedIndex=0;
+            window.SpeechPicker.SelectedIndex=1;
+            if(!window.PrimaryHint.Text.Contains("25 European") || !window.AsrHint.Text.Contains("One speech model"))
+                throw new Exception("Shared Parakeet choice missing");
+            Render("shared-parakeet");
+            window.SpeechPicker.SelectedIndex=0;
             window.SettingsPage.ScrollToVerticalOffset(window.Cleanup.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset-58);
             foreach(System.Windows.Controls.RadioButton option in window.Cleanup.Children)
             {
@@ -228,7 +366,7 @@ static class Layout
             {
                 var bar=window.NoteToolbar;
                 double right=0;
-                if(window.LibraryPersist.ActualWidth<(bar.ActualWidth<860 ? 89 : 178))
+                if(window.LibraryPersist.Visibility==Visibility.Visible && window.LibraryPersist.ActualWidth<(bar.ActualWidth<860 ? 89 : 178))
                     throw new Exception("Auto-save label was truncated");
                 foreach(FrameworkElement action in bar.Children)
                 {

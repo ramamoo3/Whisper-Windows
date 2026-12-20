@@ -20,11 +20,15 @@ public partial class MainWindow
         name=="Orbit" ? FeedbackTheme.Cyberpunk : name=="Ember" ? FeedbackTheme.Psychedelic :
         Enum.TryParse<FeedbackTheme>(name,out var choice) && Enum.IsDefined(choice) ? choice : FeedbackTheme.Default;
 
+    private static readonly string[] Modes=["System","Light","Dark"];
+    private int ThemeIndex => Math.Max(0,Array.IndexOf(Modes,_settings.Appearance))*ThemeNames.Length+(int)ParseAnimation(_settings.Animation);
+
     private void InitAnimations(bool layoutOnly)
     {
         _preset=ParseAnimation(_settings.Animation);
-        AnimationChoice.ItemsSource=ThemeNames;
-        AnimationChoice.SelectedIndex=(int)_preset;
+        AnimationChoice.ItemsSource=Modes.SelectMany(mode=>ThemeNames.Select(name=>name+" · "+mode)).ToArray();
+        AnimationChoice.SelectedIndex=ThemeIndex;
+        ApplyAppearance(_settings.Appearance);
         ApplyAnimation();
         _animationClock.Tick+=(_,_)=>DrawFeedback();
         IsVisibleChanged+=(_,_)=>DrawFeedback();
@@ -33,10 +37,14 @@ public partial class MainWindow
         SampleArt.IsVisibleChanged+=(_,_)=>DrawFeedback();
         AnimationChoice.SelectionChanged+=(_,_)=>{
             if(AnimationChoice.SelectedIndex<0) return;
-            _preset=(FeedbackTheme)AnimationChoice.SelectedIndex;
+            int index=AnimationChoice.SelectedIndex;
+            _preset=(FeedbackTheme)(index%ThemeNames.Length);
+            var mode=Modes[index/ThemeNames.Length];
+            ApplyAppearance(mode);
             ApplyAnimation();
             PreviewAnimation();
             if(layoutOnly) return;
+            _settings.Appearance=mode;
             _settings.Animation=_preset.ToString();
             SaveSettings();
         };
@@ -44,12 +52,12 @@ public partial class MainWindow
 
     private void ApplyAnimation()
     {
-        HeroArt.Preset=SampleArt.Preset=ActivityArt.Preset=_overlay.Ribbon.Preset=_preset;
+        HeroArt.Preset=SampleArt.Preset=ActivityArt.Preset=_preset;
+        ApplyIndicator();
         SampleArt.Reset();
         for(int i=0;i<11;i++)
             SampleArt.Update(RibbonPhase.Listening,i*.07,.17+.65*Math.Pow(Math.Sin(i*.78),2),true);
         ApplyGlass();
-        _overlay.RefreshStyle();
         HeroArt.Update(RibbonPhase.Listening,.8,.46,false);
         _overlay.Ribbon.InvalidateVisual();
         Activity.Visibility=HasActivity ? Visibility.Visible : Visibility.Collapsed;

@@ -64,16 +64,17 @@ public partial class ReadingWindow : Window
             _offset=new TextRange(speech.ContentStart,selection.Start).Text.Length+selection.Text.Length-selection.Text.TrimStart().Length;
         }
         _row=row;
-        EditLabel.Text=correcting?$"Replace “{_heard}” and learn this spelling":$"{row.Source} · Speaker for {row.Display[..10]}";
+        EditLabel.Text=correcting?$"Replace “{_heard}” and learn this spelling":$"Speaker · {row.Source} · {row.Display[1..9]}";
         ApplyEdit.Content=correcting?"Replace & learn":"Save speaker";
-        EveryTurn.IsChecked=false;
+        EveryTurn.IsChecked=!correcting && row.Label is not ("" or "unknown" or "overlap");
         EveryTurn.Visibility=!correcting && row.Label is not ("" or "unknown" or "overlap")?Visibility.Visible:Visibility.Collapsed;
-        EveryTurn.Content=$"All {row.Label} turns on {row.Source}";
+        EveryTurn.Content="Rename all matching turns on "+row.Source;
         NewText.MaxLength=correcting?64:48;
         NewText.Text=correcting?_heard:row.Label;
         Editing.Visibility=Visibility.Visible;
         NewText.Focus();
         NewText.SelectAll();
+        para.BringIntoView();
     }
 
     private async void Apply_Click(object sender,RoutedEventArgs e)

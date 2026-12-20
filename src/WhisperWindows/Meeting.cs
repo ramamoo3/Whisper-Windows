@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
-using Whisper.net;
 
 namespace WhisperWindows;
 
@@ -115,8 +114,10 @@ internal sealed class Meeting : IDisposable
         clock.Stop();
     }
 
-    public async Task<bool> Transcribe(WhisperFactory model, string? voicePath, string path,
-        IProgress<string> progress, CancellationToken token,int limit=0,CancellationToken skip=default,bool detailed=false,TextRules? rules=null,int cleanup=0)
+    internal sealed record Speakers(string[] Names,List<SpeakerAnalysis.Turn>?[] Turns,bool Unavailable);
+
+    internal Speakers AnalyzeSpeakers(string? voicePath,IProgress<string> progress,CancellationToken token,
+        int limit,CancellationToken skip,bool detailed)
     {
         var names=imported==null ? tracks.Select(t=>t.Label).ToArray() : new[]{"File"};
         var turns=new List<SpeakerAnalysis.Turn>?[names.Length];
@@ -145,65 +146,180 @@ internal sealed class Meeting : IDisposable
             }
         }
         token.ThrowIfCancellationRequested();
-        progress.Report("Transcribing…");
-        var builder=model.CreateBuilder().WithLanguage("en");
-        if (turns[0]!=null) builder.WithTokenTimestamps();
-        using var processor=builder.Build();
-        await using var output = new StreamWriter(path,append:true);
-        var sources = Enumerable.Range(0,names.Length).Select(ReadSource).ToArray();
-        var buffer = new float[16000 * 28];
-        for (var block = 0; ; block++)
+        return new(names,turns,labelsUnavailable);
+    }
+
+    internal async Task<bool> RunQwen(string weights,string? runtime,string language,LocalSummary.ServerOptions options,
+        string vadPath,Speakers speakers,string path,IProgress<string> progress,CancellationToken token,
+        TextRules? rules,int cleanup,Action<string>? detected=null)
+    {
+        await MeetingBundle.Qwen.Verify(weights,token);
+        using(var vad=new SpeechChunks(vadPath))
         {
+            bool speech=Enumerable.Range(0,speakers.Names.Length)
+                .Any(i=>vad.Read(ReadSource(i),token).Any(chunk=>chunk.Audio.Length>0));
+            if(!speech) return speakers.Unavailable;
+        }
+        // A failed GPU attempt may already have decoded several chunks.
+        // Publish only a complete attempt, preserving the original header.
+        var header=await File.ReadAllBytesAsync(path,token);
+        var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try
+        {
+            await LocalSummary.WithServer(runtime,server=>LocalSummary.Host(server,
+                Path.Combine(weights,MeetingBundle.AsrModel.Name),Path.Combine(weights,MeetingBundle.Projector.Name),false,
+                async (client,alias,cpu)=>{
+                    await File.WriteAllBytesAsync(temp,header,token);
+                    await RunRecognition(()=>new Qwen3AsrRecognizer(client,alias,language,cpu,detected),
+                        vadPath,speakers,temp,progress,token,rules,cleanup);
+                },token,options),token);
+            var current=await File.ReadAllBytesAsync(path,token);
+            if(!header.SequenceEqual(current))
+                throw new IOException("The meeting changed during transcription. Your edits were kept. Retry the import.");
             token.ThrowIfCancellationRequested();
-            var rows = new List<(TimeSpan Time,string Text)>();
-            var any = false;
-            for (var i = 0; i < sources.Length; i++)
+            File.Move(temp,path,true);
+            return speakers.Unavailable;
+        }
+        finally { File.Delete(temp); }
+    }
+
+    // A timestamp-free recognizer must hear separate audio to assign separate
+    // speakers. Only split on a gap between consecutive, distinct voices.
+    internal static IEnumerable<SpeechChunk> SpeakerSlices(IEnumerable<SpeechChunk> chunks,List<SpeakerAnalysis.Turn>? turns)
+    {
+        int cursor=0;
+        foreach(var chunk in chunks)
+        {
+            int begin=0;
+            if(turns!=null && chunk.Audio.Length>0)
             {
-                var count = sources[i].Read(buffer,0,buffer.Length);
-                if (count == 0) continue;
-                any = true;
-                if (count < 1600 || !buffer.AsSpan(0,count).ContainsAnyExceptInRange(-.002f,.002f)) continue;
-                // The processor finishes enumerating before the next read reuses the buffer.
-                var samples = count == buffer.Length ? buffer : buffer[..count];
-                await foreach (var segment in processor.ProcessAsync(samples,token))
+                while(cursor<turns.Count && turns[cursor].End<=chunk.Offset) cursor++;
+                for(int i=cursor;i+1<turns.Count;i++)
                 {
-                    var text = segment.Text.Trim();
-                    if (text.Length == 0) continue;
-                    foreach(var part in Attribute(segment,turns[i],block*28d))
-                    {
-                        var time=TimeSpan.FromSeconds(part.Start);
-                        var speech=TextRules.Cleanup(part.Text,cleanup);
-                        if(cleanup!=0 && !TranscriptClipboard.HasWords(speech)) continue;
-                        if(rules!=null) speech=rules.Correct(speech);
-                        rows.Add((time,$@"[{time:hh\:mm\:ss}] {names[i]}{part.Label}: {speech}"));
-                    }
+                    var a=turns[i];
+                    var b=turns[i+1];
+                    if(b.Start>=chunk.Offset+chunk.Audio.Length/(double)SpeechChunk.Rate) break;
+                    if(a.Label==b.Label || b.Start-a.End<.28 || !a.Label.StartsWith("Speaker ") ||
+                        !b.Label.StartsWith("Speaker ")) continue;
+                    int cut=(int)(Math.Round((a.End+b.Start)*SpeechChunk.Rate/2)-chunk.Start);
+                    if(cut-begin<8000 || chunk.Audio.Length-cut<8000) continue;
+                    yield return new(chunk.Start+begin,chunk.Audio[begin..cut],begin==0 && chunk.Overlap,chunk.Start+cut);
+                    begin=cut;
                 }
             }
-            if (!any) break;
-            foreach (var row in rows.OrderBy(r => r.Time)) await output.WriteLineAsync(row.Text + "\n");
-            await output.FlushAsync(token);
-            progress.Report($"Transcribing · {Math.Min(100, (block+1)*2800 / Math.Max(1,Elapsed.TotalSeconds)):0}%");
+            yield return begin==0 ? chunk : new(chunk.Start+begin,chunk.Audio[begin..],false,chunk.Next);
         }
+    }
+
+    internal async Task<bool> RunRecognition(Func<ISpeechRecognizer> create,string vadPath,Speakers speakers,
+        string path,IProgress<string> progress,CancellationToken token,TextRules? rules,int cleanup)
+    {
+        token.ThrowIfCancellationRequested();
+        using var recognizer=create();
+        return await Recognize(recognizer,vadPath,speakers,path,progress,token,rules,cleanup);
+    }
+
+    internal async Task<bool> Recognize(ISpeechRecognizer recognizer,string vadPath,Speakers speakers,string path,
+        IProgress<string> progress,CancellationToken token,TextRules? rules,int cleanup)
+    {
+        var (names,turns,labelsUnavailable)=speakers;
+        token.ThrowIfCancellationRequested();
+        progress.Report("Transcribing…");
+        using var vad=new SpeechChunks(vadPath);
+        await using var output=new StreamWriter(path,append:true);
+        var tracks=Enumerable.Range(0,names.Length).Select(i=>{
+            var chunks=vad.Read(ReadSource(i),token,recognizer.PreserveShortContext);
+            return (recognizer.CoarseTiming ? SpeakerSlices(chunks,turns[i]) : chunks).GetEnumerator();
+        }).ToArray();
+        var rows=new List<(double Time,string Text)>();
+        var next=new long[names.Length];
+        var tails=new string[names.Length];
+        try
+        {
+            while(next.Min()!=long.MaxValue)
+            {
+                token.ThrowIfCancellationRequested();
+                int i=Array.IndexOf(next,next.Min());
+                if(!tracks[i].MoveNext()) next[i]=long.MaxValue;
+                else
+                {
+                    var chunk=tracks[i].Current;
+                    double replay=(next[i]+SpeechChunk.Rate-chunk.Start)/(double)SpeechChunk.Rate;
+                    next[i]=chunk.Next;
+                    if(chunk.Audio.Length>0)
+                    {
+                        var segments=await recognizer.Decode(chunk.Audio,token);
+                        var parts=segments.SelectMany(s=>Attribute(s,turns[i],chunk.Offset)).ToList();
+                        // Only compare text that falls inside the one-second replay.
+                        // A later repetition elsewhere in the same turn is legitimate.
+                        int skip=chunk.Overlap ? SharedWords(tails[i]??"",OverlapText(segments,0,replay)) : 0;
+                        double cut=(chunk.Next-chunk.Start)/(double)SpeechChunk.Rate;
+                        tails[i]=OverlapText(segments,cut,cut+1);
+                        foreach(var part in parts)
+                        {
+                            string text=part.Text;
+                            if(skip>0)
+                            {
+                                var words=text.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+                                text=string.Join(" ",words.Skip(skip));
+                                skip=Math.Max(0,skip-words.Length);
+                            }
+                            if(text.Length==0) continue;
+                            var speech=TextRules.Cleanup(text,cleanup);
+                            if(cleanup!=0 && !TranscriptClipboard.HasWords(speech)) continue;
+                            if(rules!=null) speech=rules.Correct(speech);
+                            var time=TimeSpan.FromSeconds(part.Start);
+                            rows.Add((part.Start,$@"[{time:hh\:mm\:ss}] {names[i]}{part.Label}: {speech}"));
+                        }
+                    }
+                    else tails[i]="";
+                }
+                // Tracks may have different silence boundaries. Flush only settled rows.
+                double through=next.Min()/(double)SpeechChunk.Rate;
+                foreach(var row in rows.Where(r=>r.Time<through).OrderBy(r=>r.Time))
+                    await output.WriteLineAsync(row.Text+"\n");
+                rows.RemoveAll(r=>r.Time<through);
+                await output.FlushAsync(token);
+                progress.Report($"Transcribing · {Math.Min(100,through*100/Math.Max(1,Elapsed.TotalSeconds)):0}%");
+            }
+        }
+        finally { foreach(var track in tracks) track.Dispose(); }
         return labelsUnavailable;
     }
 
-    internal static IEnumerable<(double Start,string Label,string Text)> Attribute(
-        SegmentData segment,List<SpeakerAnalysis.Turn>? turns,double offset)
+    internal static string OverlapText(IEnumerable<SpeechSegment> segments,double start,double end)
     {
-        double start=offset+segment.Start.TotalSeconds,end=offset+segment.End.TotalSeconds;
-        var text=segment.Text.Trim();
-        if (turns==null) { yield return (start,"",text); yield break; }
-        var label=SpeakerAnalysis.Match(turns,start,end);
-        // Whisper timestamps are centiseconds. Only split at word boundaries
-        // when the token text reconstructs the complete original utterance.
-        var words=new List<(double Start,double End,string Text)>();
-        foreach(var t in segment.Tokens)
+        var pieces=new List<string>();
+        foreach(var segment in segments)
         {
-            if (string.IsNullOrEmpty(t.Text) || t.Text.StartsWith("<|") || t.Text.StartsWith("[_")) continue;
-            if (words.Count==0 || char.IsWhiteSpace(t.Text[0]))
-                words.Add((offset+t.Start*.01,offset+t.End*.01,t.Text));
-            else words[^1]=(words[^1].Start,offset+t.End*.01,words[^1].Text+t.Text);
+            if(segment.End<=start || segment.Start>=end) continue;
+            if(segment.Words.Count>0 && string.Concat(segment.Words.Select(w=>w.Text)).Trim()==segment.Text)
+                pieces.Add(string.Concat(segment.Words.Where(w=>w.End>start && w.Start<end).Select(w=>w.Text)).Trim());
+            else pieces.Add(segment.Text);
         }
+        return string.Join(" ",pieces);
+    }
+
+    internal static int SharedWords(string previous,string current)
+    {
+        static string[] Words(string text)=>text.Split(' ',StringSplitOptions.RemoveEmptyEntries)
+            .Select(w=>w.Trim('.',',','!','?',':',';','"').ToLowerInvariant()).ToArray();
+        var left=Words(previous);
+        var right=Words(current);
+        for(int n=Math.Min(10,Math.Min(left.Length,right.Length));n>0;n--)
+            if(left.AsSpan(left.Length-n).SequenceEqual(right.AsSpan(0,n))) return n;
+        return 0;
+    }
+
+    internal static IEnumerable<(double Start,string Label,string Text)> Attribute(
+        SpeechSegment segment,List<SpeakerAnalysis.Turn>? turns,double offset)
+    {
+        double start=offset+segment.Start,end=offset+segment.End;
+        var text=segment.Text.Trim();
+        if(text.Length==0) yield break;
+        if(turns==null) { yield return (start,"",text); yield break; }
+        var label=SpeakerAnalysis.Match(turns,start,end);
+        var words=segment.Words.Select(w=>new SpeechWord(offset+w.Start,offset+w.End,w.Text)).ToList();
         if (words.Count<2 || string.Concat(words.Select(w=>w.Text)).Trim()!=text ||
             words.Any(w=>w.Start<start-.05 || w.End>end+.05 || w.End<w.Start) ||
             words.Zip(words.Skip(1)).Any(p=>p.Second.Start<p.First.Start))
@@ -214,7 +330,7 @@ internal sealed class Meeting : IDisposable
         var parts=new List<(double Start,string Label,string Text)>();
         foreach(var word in words)
         {
-            var voice=SpeakerAnalysis.Match(turns,word.Start,word.End);
+            var voice=SpeakerAnalysis.MatchWord(turns,word.Start,word.End);
             if (voice=="unknown" && word.End>=word.Start)
                 voice=SpeakerAnalysis.InPause(turns,(word.Start+word.End)/2,start,end);
             if (parts.Count>0 && parts[^1].Label==voice)

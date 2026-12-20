@@ -20,7 +20,7 @@ At the bottom of **Settings**, select **Check for Updates** to check for a newer
 
 **History** searches saved dictations and up to 50 recent dictations from this session. **Record** shows the five newest. To teach a name, select a misheard phrase in History, choose **Teach spelling**, enter the correction and select **Learn**. In **Dictionary**, suggest repeated names from the current session or forget a rule. Whole-word corrections apply once to future dictations and meeting speech. Existing files stay unchanged.
 
-Open **Settings → Speech recognition → Suggestions for this PC** for meeting and dictation choices. The guide uses available RAM, logical processors and the active speech device. When local analytics are on, it also considers the median processing time of the last five eligible dictations after three samples of at least two seconds. Timing samples stay in memory. One Whisper model serves both modes. Suggestions never change your model.
+Open **Settings → Speech recognition → Recommended system settings** for meeting and dictation choices. The guide uses available RAM, logical processors and the active speech device. When local analytics are on, it also considers the median processing time of the last five eligible dictations after three samples of at least two seconds. Timing samples stay in memory. Choose Whisper or Parakeet v3 Q4 for **Dictation and live captions**. Leave **Meetings and imports** on **Same as dictation** to share one model. Parakeet uses the CPU and supports 25 European languages. You can also choose Parakeet or Qwen3-ASR for final transcripts separately. The app releases the primary model before loading a different recognizer. Suggestions never change your model.
 
 **Settings → Meetings → Auto-cutoff** can stop and save a new meeting after 15 minutes to four hours. The floating bar counts down the final minute. The default is Off. Changes apply to the next recording. Imports are unaffected.
 
@@ -46,7 +46,7 @@ Get everyone's permission. **PC audio** captures notifications too. Press **Win 
 
 **Voice analysis** estimates how many people spoke. Auto reuses an installed model or chooses Fast. Detailed uses more overlapping audio. Off skips speaker labels. The first download takes 31–34 MiB. Keep the app open until the transcript is saved.
 
-Speaker labels are estimates. Overlap and unclear turns can appear as **overlap** or **unknown**. To correct a label, open **Library → Edit speakers**, select a turn and type a name or choose a label. To merge or rename a speaker, apply the change to all matching turns on that source. Select **Save label**. Names stay in the transcript. Summaries omit speaker labels to avoid implying identities.
+Speaker labels are estimates. Overlap and unclear turns can appear as **overlap** or **unknown**. To correct a label, open **Library → Edit speakers**, select a turn and type a name or choose a label. To merge or rename a speaker, apply the change to all matching turns on that source. Select **Save speaker**. Generated notes use anonymous speaker IDs during processing. Renaming all matching turns also updates attendee, owner and citation labels locally in an unchanged draft. Edited drafts stay intact.
 
 
 ## Files and privacy
@@ -64,7 +64,7 @@ Please keep private recordings, transcripts and personal information out of bug 
 
 Select a template on Record or in Library. Automatic uses transcript cues. Meeting, Podcast, Lecture, Interview, Personal notes and General change the writing instructions and headings. Podcast omits clearly bounded sponsor reads from the draft. The original recording transcript stays intact.
 
-Local AI drafts start with short takeaways and a prose summary. The app asks the local model to review its draft and checks supporting phrases against the transcript. When a passage cannot be summarized reliably, it marks the fallback as **Source excerpts**. Check commitments against the timed transcript. Overlapping speech, short replies and corrections remain difficult. Speaker labels do not establish identity.
+AI drafts list attendees, a summary, key discussion points and action items before the transcript. The app asks the local model to review its draft and checks supporting phrases against the transcript. When a passage cannot be summarized reliably, it marks the fallback as **Source excerpts**. Check commitments against the timed transcript. Overlapping speech, short replies and corrections remain difficult. Speaker labels do not establish identity.
 
 **Source excerpts** in Settings works without a summary model. It also avoids AI paraphrasing. For lower memory use, try Tiny or Base English with Fast voice analysis. Automatic transcription prefers a dedicated Vulkan GPU when available and falls back to CPU. Voice analysis uses CPU.
 

@@ -4,15 +4,25 @@ The installer includes llama.cpp for local summaries. For notes without an AI mo
 
 In **Settings → Meeting summaries**, choose **Download & use**. The app estimates fit from available memory and detected graphics hardware. These are starting points. Check a familiar recording before relying on any model.
 
-For **v0.63**, try **Qwen3 4B Instruct 2507** (2.50 GB) for multi-topic drafts. The app suggests it with at least 8 GB available memory and a detected GPU with at least 4 GB dedicated memory. These are estimates. We tested on a 16 GB GPU. Existing model selections stay in place until you change them.
+The app uses the active transcription adapter and available system RAM. It checks dedicated memory on that adapter and reserves host memory for CPU fallback. Usage by other programs can change between the estimate and loading. Existing selections stay in place.
 
-**Gemma 4 E2B** is a faster alternative. Try **Qwen 3.5 4B** for short, focused meetings. **Source excerpts** works without a summary model. Check opinions, decisions and deadlines against the timestamped transcript. A draft can miss topics even when it contains no warning.
+| Available dedicated GPU budget | Suggested model when RAM permits | Other choices |
+|---|---|---|
+| CPU or under 3.5 GB | Qwen 3.5 4B Q4_K_M, then 2B or excerpts | Gemma 4 E2B |
+| 3.5 GB and up | Qwen3 4B Instruct 2507 | Gemma 4 E4B QAT Q4_0 (5.15 GB, partial offload on 4 GB) |
+| 5.5 GB and up | Qwen 3.5 9B Q4_K_M (5.68 GB) | Gemma 4 12B QAT Q4_0 (6.98 GB, prefer 8–12 GB cards) |
+| 11 GB and up | Qwen 3.5 9B Q6_K (7.46 GB) | Gemma 4 12B UD-Q4_K_XL (7.37 GB) |
+| 14 GB and up | Qwen 3.5 9B Q8_0 (9.53 GB) | Use a smaller quantization for more headroom |
 
-On our Windows test PC, Qwen3 4B Instruct took 12.76 seconds for an 8-minute discussion and 19.57 seconds for an 18-minute discussion, including local server startup and excluding transcription. It missed the cooling discussion and presented some advice too confidently. The smaller transcript batches used for this model trade some speed for broader coverage.
+Sizes refer to text weights in decimal GB. Projectors are omitted. On startup or inference allocation failure the app closes the GPU worker before a single CPU retry. The 8,192-token context, f16 KV cache, reasoning-off flag and JSON schemas remain enabled. Verify names, dates and decisions against the timestamped transcript.
+
+## Previous release measurements
+
+On our Windows test PC, Qwen3 4B Instruct took 12.76 seconds for an 8-minute discussion and 19.57 seconds for an 18-minute discussion, including local server startup and excluding transcription. It missed the cooling discussion and presented some advice too confidently. The current pipeline uses token-budgeted chunks for all models.
 
 ## Earlier short-recording tests
 
-These measurements come from earlier development builds. LFM3 and Granite remain available to people who already have them installed. They are no longer offered as new downloads.
+These measurements come from earlier development builds. LFM3, LokalBot and Granite remain available to people who already have them installed. They are no longer offered as new downloads.
 
 | Model | Download | 2 min | 5 min | 8 min 24 s | Peak MiB | What we saw |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |

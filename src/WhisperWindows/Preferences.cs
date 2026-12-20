@@ -73,6 +73,12 @@ public partial class MainWindow
         ((RadioButton)Cleanup.Children[_settings.CleanupLevel]).IsChecked=true;
         AutoCutoff.ItemsSource=Cutoffs.Select(CutoffLabel).ToArray();
         AutoCutoff.SelectedIndex=Math.Max(0,Array.IndexOf(Cutoffs,_settings.AutoCutoffMinutes));
+        IdleTimeout.ItemsSource=IdleChoices.Select(CutoffLabel).ToArray();
+        IdleTimeout.SelectedIndex=Math.Max(0,Array.IndexOf(IdleChoices,_settings.IdleMinutes));
+        FollowCursor.IsChecked=_settings.FollowCursor;
+        CompactIndicator.IsChecked=_settings.CompactIndicator;
+        ApplyIndicator();
+        ResetIdleTimer();
         SpokenLists.IsChecked=_settings.SpokenLists;
         SmartFormat.IsChecked=_settings.SmartFormat;
         SmartEdit.IsChecked=_settings.SmartEdit;
@@ -82,17 +88,43 @@ public partial class MainWindow
         _loadingPreferences=false;
     }
 
+    internal static readonly int[] IdleChoices=[0,1,5,10,15,30,60];
+
+    private void IdleTimeout_Changed(object sender,SelectionChangedEventArgs e)
+    {
+        if(_loadingPreferences || IdleTimeout.SelectedIndex<0) return;
+        _settings.IdleMinutes=IdleChoices[IdleTimeout.SelectedIndex];
+        ResetIdleTimer();
+        if(!_layoutOnly && !SaveSettings()) SettingsMessage.Text="Could not save idle timeout.";
+    }
+
+    private void ApplyIndicator()
+    {
+        _overlay.FollowPointer=_settings.FollowCursor;
+        _overlay.Compact=_settings.CompactIndicator;
+        _overlay.Ribbon.Preset=_settings.CompactIndicator ? FeedbackTheme.TheOG : _preset;
+        _overlay.RefreshStyle();
+    }
+
+    private void Indicator_Click(object sender,RoutedEventArgs e)
+    {
+        _settings.FollowCursor=FollowCursor.IsChecked==true;
+        _settings.CompactIndicator=CompactIndicator.IsChecked==true;
+        ApplyIndicator();
+        if(!_layoutOnly && !SaveSettings()) SettingsMessage.Text="Could not save indicator options.";
+    }
+
     internal static readonly int[] Cutoffs=[0,15,30,45,60,90,120,180,240];
     internal static string CutoffLabel(int minutes)=>minutes switch
     {
-        0=>"Off",60=>"1 hour",90=>"1 hour 30 min",_ when minutes%60==0=>$"{minutes/60} hours",_=>$"{minutes} minutes"
+        0=>"Off",1=>"1 minute",60=>"1 hour",90=>"1 hour 30 min",_ when minutes%60==0=>$"{minutes/60} hours",_=>$"{minutes} minutes"
     };
 
     private void Cutoff_Changed(object sender,SelectionChangedEventArgs e)
     {
         if(_loadingPreferences || AutoCutoff.SelectedIndex<0) return;
         _settings.AutoCutoffMinutes=Cutoffs[AutoCutoff.SelectedIndex];
-        CutoffHint.Text=SaveSettings() ? "Stop recording and save notes after this time. Applies to new meetings." : "Could not save this setting.";
+        CutoffHint.Text=SaveSettings() ? "Stop and save new meetings after this time." : "Could not save this setting.";
     }
 
     private void Cleanup_Changed(object sender,RoutedEventArgs e)
@@ -184,6 +216,12 @@ public partial class MainWindow
         DictationShortcut Meeting,int Cleanup,bool Lists,bool Format,bool Edit,bool Persist,bool CountUsage,
         Dictionary<string,string> Spellings)
     {
+        public bool? QwenAsr {get;init;}
+        public bool? Parakeet {get;init;}
+        public string? Language {get;init;}
+        public int IdleMinutes {get;init;}
+        public bool FollowCursor {get;init;}
+        public bool CompactIndicator {get;init;}
         public int AutoCutoffMinutes {get;init;}
         private static readonly JsonSerializerOptions Options=new()
         {
@@ -192,15 +230,17 @@ public partial class MainWindow
         };
         internal static Portable From(UserSettings s)=>new(1,s.Appearance,ParseAnimation(s.Animation).ToString(),
             s.Shortcut,s.MeetingShortcut,s.CleanupLevel,s.SpokenLists,s.SmartFormat,s.SmartEdit,
-            s.Persist,s.CountUsage,new(s.Spellings)){AutoCutoffMinutes=s.AutoCutoffMinutes};
+            s.Persist,s.CountUsage,new(s.Spellings)){AutoCutoffMinutes=s.AutoCutoffMinutes,
+                QwenAsr=s.QwenAsr,Parakeet=s.Parakeet,Language=s.Language,IdleMinutes=s.IdleMinutes,FollowCursor=s.FollowCursor,CompactIndicator=s.CompactIndicator};
 
         internal string Export()=>JsonSerializer.Serialize(this,Options);
         internal static Portable Read(string json)
         {
             var p=JsonSerializer.Deserialize<Portable>(json,Options);
             if(p==null || p.Version!=1 || p.Appearance is not ("System" or "Dark" or "Light") ||
+                p.Language!=null && !Regex.IsMatch(p.Language,@"\A(?:auto|[a-z]{2,3})\z") ||
                 ParseAnimation(p.Animation).ToString()!=p.Animation || !p.Dictation.IsValid || !p.Meeting.IsValid ||
-                p.Dictation==p.Meeting || p.Cleanup is <0 or >3 || !Cutoffs.Contains(p.AutoCutoffMinutes) || !TextRules.Valid(p.Spellings))
+                p.Dictation==p.Meeting || p.Cleanup is <0 or >3 || !IdleChoices.Contains(p.IdleMinutes) || !Cutoffs.Contains(p.AutoCutoffMinutes) || !TextRules.Valid(p.Spellings))
                 throw new InvalidDataException("Invalid preferences.");
             return p;
         }
@@ -208,9 +248,16 @@ public partial class MainWindow
         internal void Apply(UserSettings s)
         {
             s.Appearance=Appearance; s.Animation=Animation;
+            if(QwenAsr.HasValue || Parakeet.HasValue)
+            {
+                s.QwenAsr=QwenAsr==true;
+                s.Parakeet=!s.QwenAsr && Parakeet==true;
+            }
+            if(Language!=null) s.Language=Language;
             s.TriggerVirtualKey=Dictation.Key; s.TriggerModifiers=Dictation.Modifiers;
             s.MeetingVirtualKey=Meeting.Key; s.MeetingModifiers=Meeting.Modifiers;
             s.AutoCutoffMinutes=AutoCutoffMinutes;
+            s.IdleMinutes=IdleMinutes; s.FollowCursor=FollowCursor; s.CompactIndicator=CompactIndicator;
             s.CleanupLevel=Cleanup; s.SpokenLists=Lists; s.SmartFormat=Format; s.SmartEdit=Edit;
             s.Persist=Persist; s.CountUsage=CountUsage; s.Spellings=new(Spellings);
         }
@@ -264,8 +311,9 @@ public partial class MainWindow
             BackupStatus.Text="Could not save. Preferences were kept.";
             return;
         }
-        Theme.SelectedItem=p.Appearance;
-        AnimationChoice.SelectedIndex=(int)ParseAnimation(p.Animation);
+        RefreshMeetingAsr();
+        if(_activeSpeech!=null) UpdateLanguage();
+        AnimationChoice.SelectedIndex=ThemeIndex;
         InitTextOptions();
         UpdateShortcutLabel();
         Heard.Clear(); Spelling.Clear(); LearnStatus.Text="";

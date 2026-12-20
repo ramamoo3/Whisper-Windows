@@ -16,7 +16,8 @@
     <Grid.ColumnDefinitions><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/><ColumnDefinition Width="78"/></Grid.ColumnDefinitions>
     <Ellipse x:Name="Signal" Width="8" Height="8" Fill="#FF6572" HorizontalAlignment="Left"/>
     <local:VoiceRibbon Grid.Column="1" x:Name="Ribbon" Margin="2,5,0,5"/>
-    <Grid Grid.Column="2">
+    <Grid Grid.Column="2" x:Name="Digits">
+     <Border x:Name="ReadoutWash" Background="#BD091124" CornerRadius="9" Height="19" Width="76" Visibility="Collapsed"/>
      <TextBlock x:Name="PreviousReadout" Opacity="0" FontSize="12" FontWeight="SemiBold"
        HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
      <TextBlock x:Name="Time" Text="00:00" FontSize="14" FontWeight="SemiBold"

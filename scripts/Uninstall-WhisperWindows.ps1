@@ -18,6 +18,17 @@ function Assert-WhisperPath([string]$Path) {
     }
 }
 
+# An old standalone script may omit files added by a newer installer.
+# Never execute the installed script or trust a different package list.
+function Assert-WhisperUninstaller([string]$Installed,[string]$Running) {
+    if (![IO.File]::Exists($Installed)) { return }
+    Assert-WhisperPath $Installed
+    if (![string]::Equals($Installed,$Running,[StringComparison]::OrdinalIgnoreCase) -and
+        (Get-FileHash -LiteralPath $Installed -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $Running -Algorithm SHA256).Hash) {
+        throw 'This script differs from the installed version. Use Windows Settings > Apps > Installed apps > Whisper Windows > Uninstall.'
+    }
+}
+
 function Get-WhisperPackagePaths([string]$Install, [string]$List) {
     Assert-WhisperPath $Install
     $prefix = [IO.Path]::GetFullPath($Install).TrimEnd('\') + '\'
@@ -112,6 +123,62 @@ function Get-WhisperDataPlan([string]$Data) {
             }
         } catch { $warnings += 'Could not verify some custom models. Unverified files will be kept.' }
     }
+    # Only exact meeting model assets belong to us. A damaged or partial
+    # installation must not prevent cleanup of its other verified members.
+    $qwenFiles=@{
+        'Qwen3-ASR-1.7B-Q8_0.gguf'='cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d'
+        'mmproj-Qwen3-ASR-1.7B-BF16.gguf'='bcce9cc8214aa8b853e379df109f9c809d65857e2f20e26603d600a89f0e0ec2'
+    }
+    $parakeetFiles=@{
+        'encoder.onnx'='7ba528101e57769816216e35cbb3fb4fdeaac18b01eed54cc4e97d8fc01e43b5'
+        'decoder.int8.onnx'='0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5'
+        'joiner.int8.onnx'='cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98'
+        'tokens.txt'='d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d'
+    }
+    $modelRoots=@([IO.Path]::Combine($Data,'Models'))
+    if ($config.ModelFolder -and [IO.Path]::GetFileName($config.ModelFolder) -eq 'Whisper Windows Models') {
+        $modelRoots+=$config.ModelFolder
+    }
+    foreach ($rootPath in $modelRoots) {
+        try {
+            Assert-WhisperPath $rootPath
+            if (![IO.Directory]::Exists($rootPath)) { continue }
+            $vad=[IO.Path]::Combine($rootPath,'silero_vad.onnx')
+            Assert-WhisperPath $vad
+            if ([IO.File]::Exists($vad) -and (Get-FileHash -LiteralPath $vad -Algorithm SHA256).Hash -eq 'f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31') {
+                $plan.Models+=$vad
+            }
+            foreach ($partial in [IO.Directory]::EnumerateFiles($rootPath,'silero_vad.onnx.*.download')) {
+                if ([IO.Path]::GetFileName($partial) -match '^silero_vad\.onnx\.[a-f0-9]{32}\.download$') {
+                    Assert-WhisperPath $partial
+                    $plan.Models+=$partial
+                }
+            }
+            foreach ($dir in [IO.Directory]::EnumerateDirectories($rootPath)) {
+                $modelName=[IO.Path]::GetFileName($dir)
+                if ($modelName -match '^Parakeet-v3-q4(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$parakeetFiles }
+                elseif ($modelName -match '^Qwen3-ASR-1\.7B-Q8_0(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$qwenFiles }
+                else { continue }
+                Assert-WhisperPath $dir
+                $plan.ModelDirs+=$dir
+                if ($dir.EndsWith('.download')) {
+                    foreach ($partial in [IO.Directory]::EnumerateFiles($dir,'*.download')) {
+                        if ([IO.Path]::GetFileName($partial) -match '^(.+)\.[a-f0-9]{32}\.download$' -and $meetingFiles.ContainsKey($Matches[1])) {
+                            Assert-WhisperPath $partial
+                            $plan.Models+=$partial
+                        }
+                    }
+                }
+                foreach ($key in $meetingFiles.Keys) {
+                    $member=[IO.Path]::Combine($dir,$key)
+                    Assert-WhisperPath $member
+                    if ([IO.File]::Exists($member) -and (Get-FileHash -LiteralPath $member -Algorithm SHA256).Hash -eq $meetingFiles[$key]) {
+                        $plan.Models+=$member
+                    }
+                }
+            }
+        } catch { $warnings+='Changed or linked meeting models will be kept.' }
+    }
     # Older releases kept app-owned runtime files directly under app data.
     $roots=@([IO.Path]::Combine($Data,'LocalOllama'),[IO.Path]::Combine($Data,'LocalSummaries'),
              [IO.Path]::Combine($Data,'Models','LocalSummaries'))
@@ -132,7 +199,10 @@ function Get-WhisperDataPlan([string]$Data) {
                     if (![IO.File]::Exists($manifest)) { continue }
                     $receipt = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
                     if ($id -like 'runtime-*') { if ($receipt.Tag -ne $id) { continue } }
-                    elseif ($receipt.Tag -notin @("llama.cpp $([char]183) Gemma 4 E2B","llama.cpp $([char]183) Qwen3 4B Instruct 2507","llama.cpp $([char]183) LokalBot v4 4B","llama.cpp $([char]183) Granite 4.1 8B","llama.cpp $([char]183) LFM3 1.7B","llama.cpp $([char]183) Qwen 3.5 2B","llama.cpp $([char]183) Qwen 3.5 4B","llama.cpp $([char]183) Qwen 3.5 9B",'qwen3.5:4b','granite3.3:2b','lfm3:1.7b','granite4.1:3b','granite4.1:8b','qwen3.5:9b','qwen3.5:2b','granite4:3b','phi4-mini:3.8b','gemma4:e2b','gemma','qwen2.5:3b','gemma3:1b')) { continue }
+                    elseif ($receipt.Tag -notin @("llama.cpp $([char]183) Gemma 4 E2B","llama.cpp $([char]183) Qwen3 4B Instruct 2507","llama.cpp $([char]183) LokalBot v4 4B","llama.cpp $([char]183) Granite 4.1 8B","llama.cpp $([char]183) LFM3 1.7B","llama.cpp $([char]183) Qwen 3.5 2B","llama.cpp $([char]183) Qwen 3.5 4B","llama.cpp $([char]183) Qwen 3.5 9B",
+                        "llama.cpp $([char]183) Gemma 4 E4B QAT Q4_0","llama.cpp $([char]183) Gemma 4 12B QAT Q4_0",
+                        "llama.cpp $([char]183) Qwen 3.5 9B Q6_K","llama.cpp $([char]183) Qwen 3.5 9B Q8_0",
+                        "llama.cpp $([char]183) Gemma 4 12B UD-Q4_K_XL",'qwen3.5:4b','granite3.3:2b','lfm3:1.7b','granite4.1:3b','granite4.1:8b','qwen3.5:9b','qwen3.5:2b','granite4:3b','phi4-mini:3.8b','gemma4:e2b','gemma','qwen2.5:3b','gemma3:1b')) { continue }
                     $owned = @()
                     $parents = @($folder)
                     foreach ($asset in $receipt.Files) {
@@ -277,6 +347,7 @@ try {
     $data = [IO.Path]::Combine($local,$title)
     $exe = [IO.Path]::Combine($install,'WhisperWindows.exe')
     $scriptFile = [IO.Path]::Combine($install,'Uninstall-WhisperWindows.ps1')
+    Assert-WhisperUninstaller $scriptFile $PSCommandPath
     $package = @(Get-WhisperPackagePaths $install $packageList)
     if (![IO.File]::Exists($exe) -and ![IO.File]::Exists($scriptFile)) { throw 'No Whisper Windows installation was found.' }
     if (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue) { throw 'Quit Whisper Windows from the system tray first. Save any session dictations you want to keep.' }

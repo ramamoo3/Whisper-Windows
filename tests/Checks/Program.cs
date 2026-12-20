@@ -6,6 +6,90 @@ using Whisper.net.LibraryLoader;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
+if(args is ["--wave4-assets"])
+{
+    var progress=new Progress<string>(Console.WriteLine);
+    foreach(var asset in MeetingBundle.Qwen.Files) await asset.Ensure(WaveFour.Weights,progress,default);
+    await MeetingBundle.Qwen.Verify(WaveFour.Weights,default);
+    Console.WriteLine("PASS verified Qwen model and audio projector");
+    return;
+}
+
+if(args is ["--wave4",var serverPath,var asrDevice])
+{
+    await WaveFour.Benchmark(Path.GetFullPath(serverPath),asrDevice);
+    return;
+}
+
+if(args is ["--wave3", "whisper" or "parakeet"])
+{
+    await WaveThree.Benchmark(args[1]=="parakeet");
+    return;
+}
+
+if(args is ["--wave3-assets"])
+{
+    var root=Path.GetFullPath(".local-build/w3");
+    IProgress<string> progress=new Progress<string>(Console.WriteLine);
+    await MeetingBundle.Vad.Ensure(root,progress,default);
+    await MeetingBundle.Parakeet.Install(root,progress,default);
+    Console.WriteLine("PASS verified meeting model files");
+    return;
+}
+
+if(args is ["--vad-gate"])
+{
+    WaveThree.LiveVad(Check);
+    await WaveThree.VerifyAssets(Check);
+    return;
+}
+
+if(args is ["--avx2-gate"])
+{
+    if(!System.Runtime.Intrinsics.X86.Avx2.IsSupported || !Environment.Is64BitProcess)
+        throw new PlatformNotSupportedException("Requires x64 AVX2");
+    var fixture=new ModelFile("Two speakers","1-two-speakers-en.wav",512044,
+        "f1c877dc01595e28be7147bf2fe38e5268147a868bf3fdb5c37b97f5940e21f3");
+    Check(await fixture.Valid(".local-build/"+fixture.Name,default) &&
+        await ModelFile.Segmentation.Valid("local-data/Models/"+ModelFile.Segmentation.Name,default),"AVX2 fixture and segmentation digests");
+    foreach(var voice in new[]{ModelFile.FastVoices,ModelFile.Voices})
+    {
+        Check(await voice.Valid("local-data/Models/"+voice.Name,default),"speaker model digest "+voice.Label);
+        using var detector=new SpeakerAnalysis("local-data/Models/"+voice.Name,"local-data/Models/"+ModelFile.Segmentation.Name);
+        using var wav=new AudioFileReader(".local-build/1-two-speakers-en.wav");
+        var turns=detector.Analyze(wav,0,_=>{},default,voice==ModelFile.Voices);
+        Console.WriteLine($"AVX2 {voice.Name} "+string.Join(" ",turns.Select(t=>$"{t.Start:F2}-{t.End:F2} {t.Label}")));
+        var labels=new[]{2,5,10,13}.Select(t=>SpeakerAnalysis.Match(turns,t,t+.3)).ToArray();
+        if(labels.Any(l=>!l.StartsWith("Speaker ")) || labels[0]!=labels[1] || labels[2]!=labels[3] || labels[0]==labels[2])
+            throw new Exception("Two-speaker regression");
+    }
+    return;
+}
+
+if(args is ["--wave2",var directory,var index,var weights,var device,var cache,..])
+{
+    await WaveTwo.Compare(Path.GetFullPath(directory),int.Parse(index),Path.GetFullPath(weights),device,cache=="q8_0",args.ElementAtOrDefault(6));
+    return;
+}
+
+if(args is ["--shared-parakeet",_] or ["--idle-model",_] or ["--handoff" or "--handoff-parakeet" or "--handoff-qwen",_,_,_])
+{
+    var thread=new Thread(()=>IdleCheck.Run(Path.GetFullPath(args[1]),args.Length==4?Path.GetFullPath(args[2]):null,args.Length==4?Path.GetFullPath(args[3]):null,args[0]=="--handoff-parakeet",args[0]=="--handoff-qwen",args[0]=="--shared-parakeet"));
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.Start();
+    thread.Join();
+    return;
+}
+
+if(args is ["--summary-child"]) { await Task.Delay(TimeSpan.FromSeconds(30)); return; }
+
+if(args is ["--live-llm"] or ["--live-llm",_])
+{
+    await SummaryChecks.Live(Path.GetFullPath(args.Length==2 ? args[1] : Environment.GetEnvironmentVariable("WHISPER_SUMMARY_FOLDER")
+        ?? throw new ArgumentException("Supply an installed LocalSummaries/GUID directory or set WHISPER_SUMMARY_FOLDER.")));
+    return;
+}
+
 if(args is ["--caption-perf",var backend])
 {
     var ccPath=backend=="tiny" ? await ModelFile.Speech[3].Ensure(Path.GetFullPath(".local-build/caption-test"),new Progress<string>(),default) : "local-data/Models/"+ModelFile.Speech[0].Name;
@@ -151,7 +235,7 @@ if(args.Length>=2 && args[0]=="--review-note")
     var output=Path.GetFullPath(".local-build/echo-review.md");
     await File.WriteAllTextAsync(output,"# Recording\n"+Notes.Divider+"\n"+clean);
     await Notes.Summarize(output,"",default,Notes.Template.Automatic,true);
-    Console.WriteLine($"Filtered mic turns {Notes.WithoutEcho(raw).Count(r=>r.Source=="Mic")} remaining.");
+    Console.WriteLine($"Filtered PC turns {Notes.WithoutEcho(raw).Count(r=>r.Source=="PC")} remaining.");
     return;
 }
 
@@ -260,6 +344,7 @@ static void Check(bool ok,string name)
     Console.WriteLine($"PASS {name}");
 }
 
+WaveTwo.CheckCatalog(Check);
 var releaseJson="""
 {"tag_name":"v0.63","prerelease":false,"draft":false,"assets":[{"name":"Whisper-Windows-Setup.exe","size":3,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","browser_download_url":"https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.63/Whisper-Windows-Setup.exe"}]}
 """;
@@ -350,9 +435,20 @@ foreach(string keep in new[]{"Friday, sorry, no tickets left.","Wednesday, Frida
     "Friday, sorry no, 4 PM.","Friday, sorry no,\nMonday.","Sorry, no, no. Very, very busy."})
     Check(Notes.Clean(keep)==keep,"preserve unrelated words and boundaries "+keep);
 var initial=new MainWindow.UserSettings {Folder="secret",ManagedId="owner",CleanupLevel=2,AutoCutoffMinutes=45,SmartEdit=true,Spellings=new(){{"aye ush","Ayush"}},ActivityDays=[usage]};
+Check(initial.IdleMinutes==0 && !initial.FollowCursor && !initial.CompactIndicator,"idle release and legacy indicators default off");
+initial.IdleMinutes=5;
+initial.FollowCursor=initial.CompactIndicator=true;
 var backup=MainWindow.Portable.From(initial).Export();
 var restored=new MainWindow.UserSettings {Folder="existing"};
 MainWindow.Portable.Read(backup).Apply(restored);
+Check(restored.IdleMinutes==5 && restored.CompactIndicator && restored.FollowCursor,"restore idle and indicator preferences");
+var monitorArea=new System.Drawing.Rectangle(-1920,0,1920,1040);
+foreach(var pointer in new[]{new System.Drawing.Point(-1,1039),new System.Drawing.Point(-1920,0)})
+{
+    var placement=RecordingOverlay.BesidePointer(pointer,monitorArea,184,68);
+    var bounds=new System.Drawing.Rectangle(placement,new System.Drawing.Size(184,68));
+    Check(monitorArea.Contains(bounds) && !bounds.Contains(pointer),"pointer overlay stays visible and clears cursor");
+}
 Check(!backup.Contains("secret") && !backup.Contains("owner") && !backup.Contains("ActivityDays") &&
     restored.SmartEdit && restored.AutoCutoffMinutes==45 && restored.CleanupLevel==2 && restored.Spellings["aye ush"]=="Ayush" && restored.Folder=="existing","portable preferences");
 foreach(string bad in new[]{backup.Replace("\"Version\": 1","\"Version\": 9"),backup.Replace("\"Cleanup\": 2","\"Cleanup\": 4"),
@@ -362,7 +458,7 @@ foreach(string bad in new[]{backup.Replace("\"Version\": 1","\"Version\": 9"),ba
     try { MainWindow.Portable.Read(bad); } catch(Exception e) when(e is InvalidDataException or System.Text.Json.JsonException) { rejected=true; }
     Check(rejected,"reject malformed settings");
 }
-Check(LocalSummary.Offered(null).Count()==6 && LocalSummary.Downloads.Any(d=>d.Name.Contains("Gemma 4 E2B")),"tested model list");
+Check(LocalSummary.Offered(null).Count()==10 && LocalSummary.Downloads.Any(d=>d.Name.Contains("Gemma 4 E2B")),"tested model list");
 Check(MainWindow.CaptureSources(0)==(true,true) && MainWindow.CaptureSources(1)==(true,true)
     && MainWindow.CaptureSources(2)==(false,true) && Enumerable.Range(3,3).All(x=>MainWindow.CaptureSources(x)==(true,false))
     && MainWindow.CaptureSources(6)==(true,true),"automatic audio routing for all note styles");
@@ -370,6 +466,8 @@ var sandbox=Path.GetFullPath(Path.Combine(".local-build",Guid.NewGuid().ToString
 Directory.CreateDirectory(sandbox);
 try
 {
+    await WaveThree.Checks(sandbox,Check);
+    await WaveFour.Checks(sandbox,Check);
     var savedNote=Path.Combine(sandbox,"Whisper Meeting 2026-12-12 17-12-12 "+Guid.NewGuid().ToString("N")+".md");
     File.WriteAllText(savedNote,"test");
     var selectedNote=new MainWindow.Entry(savedNote,"Meeting",true);
@@ -380,7 +478,8 @@ try
     foreach(var old in LocalSummary.Downloads.Where(m=>m.Name.Contains("Granite") || m.Name.Contains("LFM3")))
         Check(!LocalSummary.Offered(null).Contains(old) && LocalSummary.Offered(old).Contains(old) &&
             Notes.Known(old.Name)==old,"preserve installed legacy model "+old.Name);
-    Check(LocalSummary.Recommended(12,8_000_000_000).Name.EndsWith("Instruct 2507") &&
+    Check(LocalSummary.Recommended(12,8_000_000_000).Name.EndsWith("9B") &&
+        LocalSummary.Recommended(8,4_000_000_000).Name.EndsWith("Instruct 2507") &&
         LocalSummary.Offered(null).Contains(LocalSummary.Recommended(3)), "current download recommendations");
     string tag=LocalSummary.Downloads[0].Name;
     Check(LocalSummary.Recommended(6).Name.EndsWith("2B") && LocalSummary.Recommended(10).Name.EndsWith("4B") &&
@@ -433,6 +532,8 @@ try
 finally {Directory.Delete(sandbox,true);}
 
 List<SpeakerAnalysis.Turn> ranges=[new(0,2,"Speaker 1"),new(1.6,3,"Speaker 2"),new(3,5,"Speaker 1")];
+Check(SpeakerAnalysis.MatchWord(ranges,1,1.65)=="Speaker 1" && SpeakerAnalysis.MatchWord(ranges,1.6,2)=="overlap",
+    "resolve edge overlap only with a clear central voice");
 Check(SpeakerAnalysis.Match(ranges,0,1)=="Speaker 1" && SpeakerAnalysis.Match(ranges,1.6,1.9)=="overlap","speaker and simultaneous voices");
 Check(SpeakerAnalysis.Match(ranges,2.6,3.2)=="unknown" && SpeakerAnalysis.Match(ranges,7,8)=="unknown","ambiguous and unsupported times stay unknown");
 var reviewNote="# Meeting\r\n## Transcript\r\n[00:00:00] PC · Speaker 1: Hello.\r\n[00:00:02] Mic · Speaker 1: Hi.\r\n[00:00:03] PC · Speaker 1: Me again.\r\n";
@@ -496,7 +597,7 @@ var echo = """
 [00:00:07] Mic · Speaker 3: Here is a different example.
 [00:01:30] Mic · unknown: Here is a short example.
 """;
-Check(string.Join("\n",Notes.Passages(echo).Select(x=>x.Speech)) == "Here is a short\nexample.\nHere is a different example.\nHere is a short example.",
+Check(string.Join("\n",Notes.Passages(echo).Select(x=>x.Speech)) == "Here is a short example.\nHere is a different example.\nHere is a short example.",
     "strip unreliable labels, remove split-track echo, preserve different and later speech");
 var echoCase="""
 [00:00:00] Mic · Speaker 1: We use the example to compare these two choices.
@@ -508,7 +609,7 @@ var echoCase="""
 [00:01:10] Mic · Speaker 1: We use the example to compare these two choices.
 """;
 var compact=Notes.ReadableTranscript(echoCase);
-Check(!compact.Contains("[00:00:00] Mic") && compact.Contains("What about the warranty?") && compact.Contains("not approve") && compact.Contains("[00:01:10] Mic"),"new notes drop split playback echo and keep novel, negated and later mic comments");
+Check(compact.Contains("[00:00:00] Mic") && !compact.Contains("[00:00:00] PC") && !compact.Contains("[00:00:03] PC") && compact.Contains("What about the warranty?") && compact.Contains("not approve") && compact.Contains("[00:01:10] Mic"),"new notes drop split playback echo and keep novel, negated and later mic comments");
 Check(Notes.Resolve(Notes.Template.Automatic,"Many viewers had concerns about our test.")==Notes.Template.Podcast,"detect presentation context");
 Check(Notes.FollowUps(Notes.Passages("I'll look up this."),Notes.Template.Meeting)=="","vague recognition fragment isn't a commitment");
 Check(Notes.Passages("[00:00:01] PC · Speaker 1: A full\n[00:00:03] PC · Speaker 1: sentence.\n[00:00:05] PC · Speaker 2: Yes.")[0].Speech=="A full sentence.",
@@ -580,17 +681,18 @@ using(var client=new HttpClient(probe){BaseAddress=new Uri("http://localhost/")}
     }
     finally { Notes.PrivateClient.Value=null; }
 }
+await SummaryChecks.Run(folder,Check);
 var recent = new MainWindow.Dictation(new DateTime(2026,12,11,10,23,45),"Sample dictation",Guid.NewGuid());
 var savedPath = Path.Combine(folder,recent.FileName);
 try
 {
-    Check(MainWindow.LibraryEntries(folder,[recent],"Sample",2,default).Any(e=>e.Session==recent && e.Kind=="Quick dictation")
-        && !MainWindow.LibraryEntries(folder,[recent],"Sample",1,default).Any(e=>e.Session==recent),
+    Check(MainWindow.LibraryEntries(folder,[recent],"Sample",true,default).Any(e=>e.Session==recent && e.Kind=="Quick dictation")
+        && !MainWindow.LibraryEntries(folder,[recent],"Sample",false,default).Any(e=>e.Session==recent),
         "search session dictations without showing them in meetings");
     await recent.WriteAsync(folder,default);
-    Check(MainWindow.LibraryEntries(folder,[recent with {Saved=true}],"Sample",2,default)
-        .Single(e=>e.Path==savedPath).Session==null,"saved dictation appears once in Library");
-    Check(MainWindow.LibraryEntries(folder,[],"Sample",0,default).Any(e=>e.Path==savedPath),
+    Check(MainWindow.LibraryEntries(folder,[recent with {Saved=true}],"Sample",true,default)
+        .Single(e=>e.Path==savedPath).Session==null,"saved dictation appears once in History");
+    Check(MainWindow.LibraryEntries(folder,[],"Sample",true,default).Any(e=>e.Path==savedPath),
         "saved dictation is searchable after the session ends");
     Check(recent.FileName.StartsWith("Whisper Dictation 2026-12-11 10-23-45 ") &&
         await File.ReadAllTextAsync(savedPath) == recent.Transcript, "save recent text with its original timestamp");
@@ -638,13 +740,15 @@ if (args is ["--import",var inputPath])
     }
     var hash=AudioDigest(full);
     var timer=System.Diagnostics.Stopwatch.StartNew();
-    var loaded=SpeechDevice.Load("local-data/Models/"+ModelFile.Speech[0].Name,SpeechDevice.Discover(),SpeechDevice.Auto.Id,default);
-    using var engine=loaded.Model;
-    Console.WriteLine(loaded.Active.Name+" "+loaded.Active.Backend);
     using(var imported=new Meeting(full))
     {
         File.WriteAllText(file,"# Meeting\n"+Notes.Divider);
-        bool failed=await imported.Transcribe(engine,"local-data/Models/"+ModelFile.FastVoices.Name,file,new Progress<string>(),default,2);
+        var turns=imported.AnalyzeSpeakers("local-data/Models/"+ModelFile.FastVoices.Name,new Progress<string>(),default,2,default,false);
+        var loaded=SpeechDevice.Load("local-data/Models/"+ModelFile.Speech[0].Name,SpeechDevice.Discover(),SpeechDevice.Auto.Id,default);
+        using var engine=loaded.Model;
+        Console.WriteLine(loaded.Active.Name+" "+loaded.Active.Backend);
+        using var asr=new WhisperSpeech(engine,"auto",turns.Turns[0]!=null);
+        bool failed=await imported.Recognize(asr,".local-build/w3/silero_vad.onnx",turns,file,new Progress<string>(),default,null,0);
         Check(!failed,"speaker model available during import");
     }
     var transcript=File.ReadAllText(file);
@@ -662,12 +766,14 @@ if (args is ["--podcast",var testWave])
     var raw=new byte[sourceAudio.Length];
     sourceAudio.ReadExactly(raw);
     RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Cpu];
-    using var testFactory=WhisperFactory.FromPath("local-data/Models/"+ModelFile.Speech[0].Name);
     File.WriteAllText(file,"# Meeting\n"+Notes.Divider);
     using var replay=new Meeting(folder,null,()=>new Fake(sourceAudio.WaveFormat,raw));
     await replay.Stop();
     var timer=System.Diagnostics.Stopwatch.StartNew();
-    var failed=await replay.Transcribe(testFactory,"local-data/Models/"+ModelFile.Voices.Name,file,new Progress<string>(),default,2);
+    var turns=replay.AnalyzeSpeakers("local-data/Models/"+ModelFile.Voices.Name,new Progress<string>(),default,2,default,false);
+    using var testFactory=WhisperFactory.FromPath("local-data/Models/"+ModelFile.Speech[0].Name);
+    using var asr=new WhisperSpeech(testFactory,"auto",turns.Turns[0]!=null);
+    var failed=await replay.Recognize(asr,".local-build/w3/silero_vad.onnx",turns,file,new Progress<string>(),default,null,0);
     var podcastNote=File.ReadAllText(file);
     Console.WriteLine(podcastNote);
     Console.WriteLine(timer.Elapsed);
@@ -693,12 +799,14 @@ audio.Position=0;
 var pc = new WdlResamplingSampleProvider(audio,48000).ToStereo().ToWaveProvider();
 var stereo = Read(pc);
 RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Cpu];
-using var factory = WhisperFactory.FromPath(args[0]);
 File.WriteAllText(file,"# Meeting\n"+Notes.Divider);
 using (var session = new Meeting(folder,new Fake(mic.WaveFormat,delayed),()=>new Fake(pc.WaveFormat,stereo)))
 {
     await session.Stop();
-    await session.Transcribe(factory,args[1],file,new Progress<string>(),default);
+    var turns=session.AnalyzeSpeakers(args[1],new Progress<string>(),default,0,default,false);
+    using var factory=WhisperFactory.FromPath(args[0]);
+    using var asr=new WhisperSpeech(factory,SpeechLanguage.Resolve(args[0],"auto"),turns.Turns[0]!=null);
+    await session.Recognize(asr,".local-build/w3/silero_vad.onnx",turns,file,new Progress<string>(),default,null,0);
 }
 var result = File.ReadAllText(file);
 Console.WriteLine(result);
@@ -741,6 +849,8 @@ sealed class TruncatedReply : HttpMessageHandler
     internal bool EndSeen;
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
     {
+        if(request.RequestUri!.AbsolutePath=="/tokenize")
+            return SummaryChecks.Tokens(100);
         Calls++;
         EndSeen|=(await request.Content!.ReadAsStringAsync(token)).Contains("ticket 99");
         return new HttpResponseMessage(System.Net.HttpStatusCode.OK)

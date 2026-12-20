@@ -19,7 +19,7 @@ public partial class MainWindow
         NoteToolbar.Tag=width<860 ? "Compact" : "Full";
         LibraryPersist.Content=width<860 ? "Auto-save" : "Auto-save new dictations";
         NotesFolderButton.Content=width<610 ? "Folder" : width<660 ? "Open folder" : "Open notes folder";
-        ReviewSpeakers.Content=width<550 ? "" : width<610 ? "Speakers" : "Edit speakers";
+        ReviewSpeakers.Content=width<610 ? "Speakers" : "Edit speakers";
     }
 
     private void InitNotes()
@@ -31,10 +31,10 @@ public partial class MainWindow
         AudioPath.Text = Path.Combine(_data,"Temp");
         UpdateStorageHint();
         InitTextOptions();
-        Theme.ItemsSource = new[] { "System","Light","Dark" };
-        Theme.SelectedItem = _settings.Appearance;
-        SpeechPicker.ItemsSource = ModelFile.Speech;
-        SpeechPicker.SelectedItem = ModelFile.Speech.FirstOrDefault(m => m.Name == _settings.Speech) ?? ModelFile.Speech[0];
+        HardwareGuide.IsExpanded=false;
+        ShowHardwareGuide();
+        SpeechPicker.ItemsSource = SpeechChoice.All;
+        SpeechPicker.SelectedItem = SpeechChoice.Find(_settings.Speech);
         InitSummaries();
     }
 
@@ -86,9 +86,9 @@ public partial class MainWindow
             LibraryStatus.Text = "Auto-save preference changed for this session only.";
     }
 
-    private void Theme_Changed(object sender,SelectionChangedEventArgs e)
+    private void ApplyAppearance(string value)
     {
-        if (_layoutOnly || Theme.SelectedItem is not string value) return;
+        if (_layoutOnly) return;
 #pragma warning disable WPF0001
         System.Windows.Application.Current.ThemeMode = value switch
         {
@@ -96,10 +96,6 @@ public partial class MainWindow
             _ => System.Windows.ThemeMode.System
         };
 #pragma warning restore WPF0001
-        ApplyGlass();
-        if (_settings.Appearance == value) return;
-        _settings.Appearance = value;
-        SaveSettings();
     }
 
     private void ApplyGlass()
@@ -132,10 +128,23 @@ public partial class MainWindow
         }
     }
 
+    private void SectionPicker_Changed(object sender,SelectionChangedEventArgs e)
+    {
+        if(sender is not System.Windows.Controls.ComboBox {SelectedIndex: >0} picker) return;
+        var target=picker.SelectedIndex switch
+        {
+            2=>InputSection, 3=>SpeechSection, 4=>DeviceSection, 5=>CleanupSection,
+            6=>MeetingSection, 7=>StorageSection, 8=>BackupSection, _=>null
+        };
+        picker.SelectedIndex=0;
+        double offset=target==null ? 0 : target.TranslatePoint(new System.Windows.Point(),SettingsPage).Y+SettingsPage.VerticalOffset-16;
+        SettingsPage.ScrollToVerticalOffset(Math.Max(0,offset));
+    }
+
     private void Switch_Click(object sender,RoutedEventArgs e)
     {
         if(_speechDownload!=null) { _speechDownload.Cancel(); return; }
-        if (_state is State.Ready or State.SetupError && SpeechPicker.SelectedItem is ModelFile model)
+        if (_state is State.Ready or State.SetupError && SpeechPicker.SelectedItem is SpeechChoice model)
             _modelTask = LoadModelAsync(model);
     }
 
@@ -169,12 +178,32 @@ public partial class MainWindow
         var free=Notes.FreeGB();
         SuggestionDetail.Text=model==null ? (option.Excerpts ? "Save timestamped quotes without AI." : "Save only the transcript.") :
             $"{model.Description} {(model.Fits(free)?"Likely to fit":"Low memory")} · {model.EstimatedGB:0.0} GB estimated, {free:0.0} GB available.";
+        InstallHint.ToolTip=DownloadHint;
         InstallHint.Text=DifferentSummary && _installed!=null ? "Applying this choice removes the previous summary model after setup succeeds." :
             model==null ? (LocalSummary.Recommended(free,GpuCapacity).Fits(free)
-                ? "Suggested · "+LocalSummary.Recommended(free,GpuCapacity).Name : "Low memory · Try source excerpts") : DownloadHint;
+                ? "Suggested · "+LocalSummary.Recommended(free,GpuCapacity).Name : "Low memory · Try source excerpts") : "";
     }
 
-    private ulong GpuCapacity=>DevicePicker.Items.OfType<SpeechDevice>().Where(d=>d.Dedicated).Select(d=>d.Bytes).DefaultIfEmpty().Max();
+    internal static string AsrRecommendation(ulong gpu,double ram)=>gpu>=6_000_000_000 && ram>=6
+        ? "Qwen3-ASR is a good fit for the selected GPU."
+        : ram>=16 ? "Qwen3-ASR can run on CPU with slower transcription." : "Try Parakeet for European languages or Whisper for wider coverage.";
+
+    private string AsrAdvice(int choice)
+    {
+        string detail=choice switch {
+            1=>"25 European languages · CPU · 698 MB.",
+            2=>"30 languages + 22 Chinese dialects · strong accent coverage · 2.8 GB download · 4–5 GB VRAM recommended.",
+            _=>"One speech model handles all three tasks."
+        };
+        if(choice==0) return detail;
+        if(choice==1 && PrimaryParakeet) return "Parakeet already handles dictation and captions. One copy is loaded.";
+        return detail+(choice==2 ? " "+AsrRecommendation(GpuCapacity,Notes.FreeGB()) : " Only one speech model runs at a time.");
+    }
+
+    private SpeechDevice? _setupDevice;
+    private SpeechDevice? SummaryDevice => _activeSpeech ?? _setupDevice;
+    private ulong GpuCapacity => SummaryDevice?.CurrentBudget() ?? 0;
+    private string SummaryBackend => SummaryDevice is {Index:>=0} active ? active.Backend : "none";
 
     private void Browse_Click(object sender,RoutedEventArgs e)
     {
@@ -193,7 +222,7 @@ public partial class MainWindow
 
     private void UpdateStorageHint() => StorageHint.Text = _settings.Persist
         ? "New dictations and meeting notes are saved here as Markdown files."
-        : "Quick dictations stay in this session. Choose Save in Library to keep one.";
+        : "Quick dictations stay in this session. Choose Save in History to keep one.";
 
     private void OpenNotes_Click(object sender,RoutedEventArgs e) => OpenStorageFolder(Folder, LibraryStatus);
 
@@ -265,7 +294,15 @@ public partial class MainWindow
         HomePage.Visibility = SettingsPage.Visibility = Visibility.Collapsed;
         DictionaryPage.Visibility=KeysPage.Visibility=DocsPage.Visibility=AnalyticsPage.Visibility=Visibility.Collapsed;
         bool history=sender==HistoryNav;
-        LibraryFilter.Visibility=history ? Visibility.Collapsed : Visibility.Visible;
+        _search?.Cancel();
+        Files.ItemsSource=null;
+        ClearPreview();
+        LibraryStatus.Text="";
+        LibraryResults.Visibility=LibraryEmpty.Visibility=Visibility.Collapsed;
+        LibraryPersist.Visibility=history ? Visibility.Visible : Visibility.Collapsed;
+        EmptyAction.Content=history ? "View recent dictations" : "Go to Record";
+        Query.ToolTip=history ? "Search dictations" : "Search meeting notes";
+        System.Windows.Automation.AutomationProperties.SetName(Files,history ? "Dictations" : "Meeting notes");
         Query.Clear();
         LibraryPage.Visibility = Visibility.Visible;
         PageTitle.Text = history ? "History" : "Library";
@@ -285,15 +322,10 @@ public partial class MainWindow
             ? $"{time:MMM d} · {time:t}" : Title;
     }
 
-    private void LibraryFilter_Changed(object sender,SelectionChangedEventArgs e)
-    {
-        if (IsLoaded && LibraryPage.IsVisible) Search();
-    }
-
-    internal static List<Entry> LibraryEntries(string folder,Dictation[] session,string query,int filter,CancellationToken token)
+    internal static List<Entry> LibraryEntries(string folder,Dictation[] session,string query,bool history,CancellationToken token)
     {
         var result = new List<Entry>();
-        if (filter != 1)
+        if (history)
             foreach (var item in session.Where(d=>!d.Saved))
             {
                 var title = $"Dictation {item.Recorded:yyyy-MM-dd HH-mm-ss}";
@@ -312,7 +344,7 @@ public partial class MainWindow
                 if (split <= 8 || !Guid.TryParseExact(name[(split+1)..],"N",out _)) continue;
                 var title = name[8..split];
                 bool meeting = title.StartsWith("Meeting ",StringComparison.Ordinal);
-                if (filter == 1 && !meeting || filter == 2 && !title.StartsWith("Dictation ",StringComparison.Ordinal)) continue;
+                if (history ? !title.StartsWith("Dictation ",StringComparison.Ordinal) : !meeting) continue;
                 if (pendingPaths.Contains(path)) continue;
                 if (!title.Contains(query,StringComparison.OrdinalIgnoreCase) &&
                     !File.ReadLines(path).Any(line =>
@@ -342,18 +374,19 @@ public partial class MainWindow
             await Task.Delay(200,token);
             var session = _history.ToArray();
             bool history=HistoryNav.IsChecked==true;
-            var filter = history ? 2 : LibraryFilter.SelectedIndex;
-            var entries = await Task.Run(() => LibraryEntries(folder,session,query,filter,token),token);
+            var entries = await Task.Run(() => LibraryEntries(folder,session,query,history,token),token);
             token.ThrowIfCancellationRequested();
             var selected = (Files.SelectedItem as Entry)?.Path;
             Files.ItemsSource = entries;
             LibraryResults.Visibility = entries.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             LibraryEmpty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            EmptyTitle.Text = history && query.Length==0 ? "No dictations yet" : query.Length == 0 && filter == 0 ? "Your library is empty" : "No matching notes";
-            EmptyHelp.Text = history ? "Search saved dictations and the last 50 from this session. Enable auto-save to keep new ones after quitting." : query.Length == 0 && filter == 0 ? "Select Save on a recent dictation to keep it here. Auto-save applies to new dictations only."
-                : "Try another word or select All notes.";
-            LibraryStatus.Text = entries.Count switch { 0 => "", 1 => "1 note", _ => $"{entries.Count} notes · newest first" };
-            if (entries.Any(e=>e.Session!=null)) LibraryStatus.Text += " · Session only · Last 50 dictations, cleared on quit. Save to keep one.";
+            string kind=history ? "dictation" : "meeting";
+            EmptyTitle.Text=query.Length==0 ? $"No {kind}s yet" : $"No matching {kind}s";
+            EmptyHelp.Text=query.Length>0 ? "Try another search." : history
+                ? "Find saved dictations and the last 50 from this session. Enable auto-save to keep new ones after quitting."
+                : "Record a meeting or import audio to see its transcript and notes here.";
+            LibraryStatus.Text=entries.Count switch { 0=>"", 1=>$"1 {kind}", _=>$"{entries.Count} {kind}s · newest first" };
+            if (entries.Any(e=>e.Session!=null)) LibraryStatus.Text += " · Save session items before quitting.";
             if (entries.Count > 0) Files.SelectedIndex = Math.Max(0,entries.FindIndex(entry=>entry.Path==selected));
             else ClearPreview();
         }

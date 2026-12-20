@@ -5,8 +5,28 @@ using Whisper.net.Logger;
 
 namespace WhisperWindows;
 
-internal record SpeechDevice(string Id, string Name, int Index, bool Dedicated, ulong Bytes, string Backend)
+internal record SpeechDevice(string Id, string Name, int Index, bool Dedicated, ulong Bytes, string Backend,ulong? Available=null)
 {
+    internal ulong Budget => Index>=0 && Dedicated ? Math.Min(Bytes,Available??Bytes) : 0;
+
+    // Match the live registry by backend name. Ordinals can change between launches.
+    internal ulong CurrentBudget()
+    {
+        if(Index<0 || !Dedicated || RuntimeOptions.LoadedLibrary!=RuntimeLibrary.Vulkan) return 0;
+        try
+        {
+            for(nuint i=0,n=ggml_backend_dev_count();i<n;i++)
+            {
+                var device=ggml_backend_dev_get(i);
+                if(device==IntPtr.Zero || Marshal.PtrToStringUTF8(ggml_backend_dev_name(device))!=Backend) continue;
+                ggml_backend_dev_memory(device,out var free,out var total);
+                return Math.Min(Bytes,Math.Min(free,total));
+            }
+        }
+        catch(Exception ex) when(ex is EntryPointNotFoundException or DllNotFoundException) { }
+        return 0;
+    }
+
     internal static readonly SpeechDevice Auto = new("auto","Automatic · prefer dedicated GPU",-1,false,0,"");
     internal static readonly SpeechDevice Cpu = new("cpu","CPU only",-1,false,0,"CPU");
     public override string ToString() => Index < 0 ? Name :
@@ -44,10 +64,10 @@ internal record SpeechDevice(string Id, string Name, int Index, bool Dedicated, 
                     if (type is not (1 or 2)) continue;
                     string backend = Marshal.PtrToStringUTF8(ggml_backend_dev_name(device)) ?? $"Vulkan{index}";
                     string name = Marshal.PtrToStringUTF8(ggml_backend_dev_description(device)) ?? backend;
-                    ggml_backend_dev_memory(device,out _,out var total);
+                    ggml_backend_dev_memory(device,out var free,out var total);
                     // Store a description, since driver updates can reorder the cards.
                     int duplicate = devices.Count(d => d.Name == name);
-                    devices.Add(new($"gpu:{name}:{duplicate}",name,index++,type == 1,total,backend));
+                    devices.Add(new($"gpu:{name}:{duplicate}",name,index++,type == 1,total,backend,free));
                 }
             }
             catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)

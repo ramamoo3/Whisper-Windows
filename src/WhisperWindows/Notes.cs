@@ -58,17 +58,32 @@ internal static partial class Notes
         public string CatalogLabel => Tier.Length==0 ? ToString() : $"{Tier} · {this}";
         public string Download => $"{Size/1e9:0.00} GB";
         public override string ToString() => $"{Name} · {Download}";
-        public double EstimatedGB => Size/1e9 * 1.3 + 3;
+        public double EstimatedGB => Size/1e9 * 1.3 + (Size>=5_000_000_000 ? 3.5 : 3);
         public bool Fits(double free) => EstimatedGB < free;
     }
 
     internal static Choice? Known(string? tag)=>LocalSummary.Downloads.FirstOrDefault(m=>m.Name==tag);
 
+    internal static readonly AsyncLocal<bool> RetryOnCpu=new();
+    internal sealed class BackendFailure(Exception cause) : Exception("GPU backend failed.",cause);
+
     private static async Task<JsonElement> Post(string endpoint,object request,CancellationToken token)
     {
-        using var response = await Client.PostAsJsonAsync(endpoint,request,token);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<JsonElement>(token);
+        try
+        {
+            using var response = await Client.PostAsJsonAsync(endpoint,request,token);
+            if(RetryOnCpu.Value && !response.IsSuccessStatusCode &&
+                ((int)response.StatusCode>=500 || Regex.IsMatch(await response.Content.ReadAsStringAsync(token),
+                    @"(?i)out of (device )?memory|out_of_device_memory|failed to allocate|\bOOM\b")))
+                throw new BackendFailure(new HttpRequestException("Server could not allocate memory."));
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<JsonElement>(token);
+        }
+        catch(Exception ex) when(RetryOnCpu.Value && !token.IsCancellationRequested &&
+            ex is HttpRequestException {StatusCode:null} or HttpIOException)
+        {
+            throw new BackendFailure(ex);
+        }
     }
 
     private static readonly Regex TrackLine = new(
@@ -121,13 +136,74 @@ internal static partial class Notes
             var source=TrackLine.Match(line).Groups["source"];
             lines[row.Index]=line[..(source.Index+source.Length)]+" · "+name+line[line.IndexOf(':',source.Index)..];
         }
-        return string.Join("\n",lines);
+        var updated=string.Join("\n",lines);
+        if(!all || selected.Label is "" or "unknown" or "overlap") return updated;
+        // Update only generated label fields in an intact draft. Never rewrite
+        // personal notes, edited summaries, transcript speech or another track.
+        return RefreshLabels(updated,selected.Source+" · "+selected.Label,selected.Source+" · "+name);
     }
 
-    internal sealed record Passage(string Time,string Source,string Speech);
-    internal static List<Passage> Passages(string transcript)
+    private static string RefreshLabels(string note,string before,string after)
     {
-        var rows=WithoutEcho(transcript).ToArray();
+        var divider=Regex.Match(note,@"(?m)^## Transcript\r?$");
+        if(!divider.Success) return note;
+        int left=note.LastIndexOf(DraftStart,divider.Index,StringComparison.Ordinal);
+        if(left<0) return note;
+        int hash=left+DraftStart.Length;
+        int body=hash+64;
+        if(body>=divider.Index || !note.AsSpan(body).StartsWith(" -->")) return note;
+        string newline=note.AsSpan(body+4).StartsWith("\r\n") ? "\r\n" : "\n";
+        body+=4+newline.Length;
+        int right=note.IndexOf(newline+"<!-- /whisper-draft -->",body,StringComparison.Ordinal);
+        if(right<body || right>=divider.Index) return note;
+        var draft=note[body..right].Replace("\r\n","\n");
+        if(Digest(draft)!=note.Substring(hash,64)) return note;
+        var fields=draft.Split('\n');
+        for(int i=0;i<fields.Length;i++)
+        {
+            if(i==2 && fields[0]=="## Attendees")
+                fields[i]=string.Join(", ",fields[i].Split(", ").Select(x=>x==before?after:x).Distinct());
+            else fields[i]=Regex.Replace(fields[i],@"(?<=Owner: |\d\d:\d\d:\d\d )"+Regex.Escape(before)+@"(?= · | \[|; |\]|$)",_=>after);
+        }
+        var revised=string.Join("\n",fields);
+        return note[..hash]+Digest(revised)+" -->"+newline+revised.Replace("\n",newline)+note[right..];
+    }
+
+    internal sealed record Passage(string Time,string Source,string Speech,string Speaker="S_UNKNOWN",string Id="");
+    internal static List<Passage> Passages(string transcript) => Passages(transcript,new Speakers());
+
+    // Session-local only. Never serialize the display labels or the original rows.
+    private sealed class Speakers
+    {
+        readonly Dictionary<(string Source,string Label),string> ids=new();
+        readonly Dictionary<string,string> labels=new();
+        Regex? names;
+
+        public void Register(Turn[] rows)
+        {
+            var manual=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var row in rows)
+            {
+                if(row.Speaker is "" or "unknown" or "overlap") continue;
+                if(ids.TryAdd((row.Source,row.Speaker),"S"+(ids.Count+1)))
+                    labels[ids[(row.Source,row.Speaker)]]=row.Source+" · "+row.Speaker;
+                if(!Regex.IsMatch(row.Speaker,@"^Speaker \d+$")) manual.Add(row.Speaker.Trim().Normalize());
+            }
+            if(manual.Count>0)
+                names=new Regex(@"(?<![\p{L}\p{N}])(?:"+string.Join("|",manual.OrderByDescending(x=>x.Length).Select(Regex.Escape))+@")(?![\p{L}\p{N}])",
+                    RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+        }
+        public string Id(Turn row) => row.Speaker=="overlap" ? "S_OVERLAP" :
+            ids.GetValueOrDefault((row.Source,row.Speaker),"S_UNKNOWN");
+        public string Display(string id) => labels.GetValueOrDefault(id,id);
+        public string Redact(string text) => names?.Replace(text.Normalize(),"…") ?? text;
+    }
+
+    private static List<Passage> Passages(string transcript,Speakers speakers)
+    {
+        var parsed=ParseTurns(transcript);
+        speakers.Register(parsed); // Include names from suppressed echoes and sponsor reads.
+        var rows=WithoutEcho(parsed).ToArray();
         var result = new List<Passage>();
         for (int index=0; index<rows.Length; index++)
         {
@@ -144,7 +220,7 @@ internal static partial class Notes
                 speech += " " + next.Speech;
                 index++;
             }
-            result.Add(new Passage(row.Stamp,row.Source,speech));
+            result.Add(new Passage(row.Stamp,row.Source,speech,speakers.Id(row)));
         }
         return result;
     }
@@ -196,11 +272,16 @@ internal static partial class Notes
             throw new InvalidOperationException("Select a downloaded model in Settings.");
         var summary=await Task.Run(async ()=>
         {
-            var source=Passages(transcript);
+            var speakers=new Speakers();
+            var source=Passages(transcript,speakers);
             var kind=Resolve(template,string.Join(" ",source.Select(x=>x.Speech)));
             if(kind==Template.Podcast) source=FilterAds(source);
-            return await Compose(source,kind,model,excerpts,token,progress);
+            return await Compose(source,kind,speakers,excerpts,token,progress);
         },token);
+        // Cancellation during inference may save only local excerpts. Never commit
+        // generated prose after cancellation or overwrite concurrent edits.
+        if(token.IsCancellationRequested && !excerpts && summary.Contains("\n## Source excerpts\n",StringComparison.Ordinal))
+            token=CancellationToken.None;
         var temp = path + "." + Guid.NewGuid() + ".tmp";
         try
         {

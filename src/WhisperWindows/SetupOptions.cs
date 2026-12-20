@@ -1,11 +1,80 @@
 using System.IO;
 using System.Windows;
 using Microsoft.Win32;
+using Whisper.net;
 
 namespace WhisperWindows;
 
+internal static class SpeechLanguage
+{
+    internal static bool EnglishOnly(string? file)=>file?.Contains(".en.",StringComparison.OrdinalIgnoreCase)==true ||
+        file?.Contains(".en-",StringComparison.OrdinalIgnoreCase)==true;
+
+    internal static string Resolve(string? file,string? requested)=>EnglishOnly(file) ? "en" :
+        string.IsNullOrWhiteSpace(requested) ? "auto" : requested.Trim().ToLowerInvariant();
+
+    internal static WhisperProcessorBuilder Builder(WhisperFactory model,string language)=>
+        language=="auto" ? model.CreateBuilder().WithLanguageDetection() : model.CreateBuilder().WithLanguage(language);
+}
+
 public partial class MainWindow
 {
+    private bool PrimaryParakeet=>_settings.Speech==MeetingBundle.Parakeet.Name;
+    private string RecognitionLanguage=>SpeechLanguage.Resolve(_settings.Speech,_settings.Language);
+    private bool _settingLanguage;
+    private void UpdateLanguage()
+    {
+        _settingLanguage=true;
+        try
+        {
+            var codes=WhisperFactory.GetSupportedLanguages().Order().Prepend("auto").ToArray();
+            if(!codes.Contains(PickerLanguage)) _settings.Language="auto";
+            LanguagePicker.ItemsSource=codes;
+            LanguagePicker.SelectedItem=PickerLanguage;
+        }
+        finally { _settingLanguage=false; }
+    }
+
+    private void Language_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if(_settingLanguage || _layoutOnly || LanguagePicker.SelectedItem is not string code ||
+            !_settings.QwenAsr && SpeechLanguage.EnglishOnly(_settings.Speech)) return;
+        _settings.Language=code;
+        if(!SaveSettings()) SettingsMessage.Text="Language changed for this session only.";
+    }
+
+    private static readonly string[] MeetingChoices=["Same as dictation","Parakeet v3 Q4 · fast CPU","Qwen3-ASR 1.7B Q8_0"];
+    private bool _settingMeeting;
+    private string PickerLanguage=>_settings.QwenAsr ? SpeechLanguage.Resolve(null,_settings.Language) :
+        PrimaryParakeet ? "auto" : RecognitionLanguage;
+
+    private void RefreshMeetingAsr()
+    {
+        _settingMeeting=true;
+        try
+        {
+            MeetingAsr.SelectedIndex=_settings.QwenAsr ? 2 : _settings.Parakeet ? 1 : 0;
+            AsrHint.Text=AsrAdvice(MeetingAsr.SelectedIndex);
+            if(_activeSpeech!=null) UpdateLanguage();
+        }
+        finally { _settingMeeting=false; }
+    }
+
+    private void MeetingAsr_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if(_settingMeeting || MeetingAsr.SelectedIndex<0) return;
+        _settings.Parakeet=MeetingAsr.SelectedIndex==1;
+        _settings.QwenAsr=MeetingAsr.SelectedIndex==2;
+        RefreshMeetingAsr();
+        UpdateControls();
+        if(!_layoutOnly && !SaveSettings()) SettingsMessage.Text="Meeting model changed for this session only.";
+    }
+
+    private void TourAsr_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if(TourAsr.SelectedIndex>=0) TourAsrHint.Text=AsrAdvice(TourAsr.SelectedIndex);
+    }
+
     internal static string SummaryFolder(string models) => Path.Combine(models,"LocalSummaries");
     private string PrivateRoot => SummaryFolder(Models);
     private string SummaryRoot(string? tag,string? id)
@@ -95,7 +164,7 @@ public partial class MainWindow
     }
 
     internal static async Task Relocate(string source,string target,IEnumerable<ModelFile> models,Func<bool> commit,CancellationToken token,
-        string? summaryRoot=null,string? id=null,string? tag=null)
+        string? summaryRoot=null,string? id=null,string? tag=null,MeetingBundle? bundle=null)
     {
         LocalSummary.CheckPath(source);
         LocalSummary.CheckPath(target);
@@ -105,6 +174,8 @@ public partial class MainWindow
         var originals=new List<string>();
         var copied=false;
         var destination=SummaryFolder(target);
+        MeetingBundle[] bundles=bundle==null ? [MeetingBundle.Parakeet,MeetingBundle.Qwen] : [bundle];
+        var installed=new List<(MeetingBundle Bundle,string Original,string Copy)>();
         try
         {
             foreach(var model in models)
@@ -125,6 +196,13 @@ public partial class MainWindow
                 if(!await model.Valid(to,token)) throw new IOException("Could not verify the copied model.");
                 originals.Add(from);
             }
+            foreach(var candidate in bundles)
+            {
+                var original=Path.Combine(source,candidate.Name);
+                if(!Directory.Exists(original)) continue;
+                await candidate.Verify(original,token);
+                installed.Add((candidate,original,await candidate.Install(target,null,token,original)));
+            }
             if(summaryRoot!=null && id!=null && LocalSummary.IsLlama(tag) &&
                 !summaryRoot.Equals(destination,StringComparison.OrdinalIgnoreCase))
             {
@@ -136,16 +214,18 @@ public partial class MainWindow
         }
         catch
         {
+            foreach(var item in installed) await item.Bundle.Prune(item.Copy);
             if(copied) await LocalSummary.RemoveAsync(destination,id!,tag!);
             foreach(var path in created) File.Delete(path);
             throw;
         }
+        foreach(var item in installed) await item.Bundle.Prune(item.Original);
         var removed=!copied || await LocalSummary.RemoveAsync(summaryRoot!,id!,tag!);
         foreach(var path in originals) File.Delete(path);
         if(!removed) throw new IOException("Models moved. The previous summary folder was changed or locked and was kept.");
     }
 
-    private async Task Configure(string? folder,ModelFile? speech,Notes.Choice? choice,bool excerpts,bool tour)
+    private async Task Configure(string? folder,SpeechChoice? speech,Notes.Choice? choice,bool excerpts,bool tour)
     {
         if(_setupCancel!=null || _closing) return;
         var before=_state;
@@ -168,6 +248,7 @@ public partial class MainWindow
             if(tour && TourNotes.SelectedIndex<0) throw new IOException("Choose a Notes option on the recording step.");
             if(folder!=null && !folder.Equals(Models,StringComparison.OrdinalIgnoreCase))
             {
+                await _releasing;
                 if(_model!=null)
                 {
                     var loaded=_model;
@@ -176,7 +257,7 @@ public partial class MainWindow
                     await Task.Run(loaded.Dispose);
                 }
                 label.Text="Moving and verifying models and llama.cpp…";
-                await Relocate(Models,folder,[..ModelFile.Speech,ModelFile.FastVoices,ModelFile.Voices,ModelFile.Segmentation],()=>
+                await Relocate(Models,folder,[..ModelFile.Speech,ModelFile.FastVoices,ModelFile.Voices,ModelFile.Segmentation,MeetingBundle.Vad],()=>
                 {
                     var old=_settings.ModelFolder;
                     _settings.ModelFolder=folder;
@@ -198,7 +279,11 @@ public partial class MainWindow
                 if(choice!=null && existing==null)
                 {
                     label.Text="Preparing private download…";
-                    staged=await Task.Run(()=>LocalSummary.InstallLlama(PrivateRoot,choice.Name,progress,token),token);
+                    var backend=SummaryBackend;
+                    bool restore=_model!=null;
+                    if(restore) await ReleaseSpeech();
+                    try { staged=await Task.Run(()=>LocalSummary.InstallLlama(PrivateRoot,choice.Name,progress,token,backend),token); }
+                    finally { if(restore) await RestoreSpeech(); }
                 }
                 token.ThrowIfCancellationRequested();
                 var name=existing?.Name ?? choice?.Name;
@@ -221,6 +306,9 @@ public partial class MainWindow
                 UpdateStorageHint();
                 NoteStyle.SelectedIndex=TourNotes.SelectedIndex;
                 VoiceMode.SelectedIndex=TourVoice.SelectedIndex;
+                _settings.Parakeet=TourAsr.SelectedIndex==1;
+                _settings.QwenAsr=TourAsr.SelectedIndex==2;
+                RefreshMeetingAsr();
                 StartupCheckbox.IsChecked=TourStartup.IsChecked;
                 if(_settings.StartAtLogin!=TourStartup.IsChecked) throw new IOException("Could not update launch at sign-in.");
                 if(!SaveSettings()) throw new IOException("Could not save preferences.");

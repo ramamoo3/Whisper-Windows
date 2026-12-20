@@ -112,24 +112,24 @@ public partial class MainWindow
             session.EnableCaptions(true);
             _floating.PlaceCaptions(panel);
             panel.Show();
-            _captionWorker=RunCaptions(session,_model,panel,cancel.Token);
+            _captionWorker=RunCaptions(session,_model,panel,cancel.Token,RecognitionLanguage);
         }
         catch(Exception) { panel.Close(); MeetingStatus.Text="Live captions unavailable. Recording continues."; }
     }
 
     // 384 audio tokens cover the complete six-second ring plus a margin.
-    internal static WhisperProcessor CreateCaptionProcessor(WhisperFactory model) =>
-        model.CreateBuilder().WithLanguage("en").WithAudioContextSize(384).WithNoContext()
+    internal static WhisperProcessor CreateCaptionProcessor(WhisperFactory model,string language="auto") =>
+        SpeechLanguage.Builder(model,language).WithAudioContextSize(384).WithNoContext()
             .WithThreads(Math.Clamp(Environment.ProcessorCount/3,1,4)).Build();
 
-    private static async Task RunCaptions(Meeting session,WhisperFactory model,CaptionWindow panel,CancellationToken token)
+    private static async Task RunCaptions(Meeting session,IDisposable model,CaptionWindow panel,CancellationToken token,string language)
     {
         try
         {
             var history=new CaptionHistory();
             await Task.Run(async ()=>
             {
-                using var processor=CreateCaptionProcessor(model);
+                using var processor=model is WhisperFactory whisper ? CreateCaptionProcessor(whisper,language) : null;
                 using var cadence=new PeriodicTimer(TimeSpan.FromSeconds(3));
                 int slow=0;
                 while(await cadence.WaitForNextTickAsync(token))
@@ -139,8 +139,11 @@ public partial class MainWindow
                     string text="";
                     if(audio.Length>3200 && audio.Any(s=>Math.Abs(s)>.006))
                     {
-                        await foreach(var segment in processor.ProcessAsync(audio,token))
-                            text+=" "+segment.Text.Trim();
+                        if(model is ParakeetSpeech parakeet)
+                            text=string.Join(" ",(await parakeet.Decode(audio,token)).Select(s=>s.Text));
+                        else
+                            await foreach(var segment in processor!.ProcessAsync(audio,token))
+                                text+=" "+segment.Text.Trim();
                     }
                     if(watch.Elapsed.TotalSeconds>6)
                     {

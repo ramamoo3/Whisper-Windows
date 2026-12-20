@@ -10,6 +10,15 @@ function Assert-FileState([string]$File,[bool]$Expected) {
     if ([IO.File]::Exists($File) -ne $Expected) { throw "Incorrect file state: $File" }
 }
 try {
+    $current=Join-Path $root 'installed.ps1'
+    $other=Join-Path $root 'standalone.ps1'
+    [IO.File]::WriteAllText($current,'current')
+    [IO.File]::WriteAllText($other,'stale')
+    try { Assert-WhisperUninstaller $current $other; throw 'Accepted stale script' }
+    catch { if($_.Exception.Message -notlike 'This script differs*'){ throw } }
+    [IO.File]::Copy($current,$other,$true)
+    Assert-WhisperUninstaller $current $other
+    'PASS mismatched standalone script blocked'
     for ($mask=0; $mask -lt 8; $mask++) {
         $install=Join-Path $root "case$mask\App"
         $data=Join-Path $root "case$mask\Data"
@@ -38,8 +47,29 @@ try {
         if ($mask -band 2) {
             $parent=if($mask -band 4){$custom}else{Join-Path $data 'Models'}
             $private=Join-Path $parent ('LocalSummaries\'+[guid]::NewGuid().ToString('N'))
-            $tag=if($mask -eq 7){"llama.cpp $([char]183) Qwen3 4B Instruct 2507"}else{"llama.cpp $([char]183) LFM3 1.7B"}
+            $tag=if($mask -eq 6){"llama.cpp $([char]183) Gemma 4 12B QAT Q4_0"}elseif($mask -eq 7){"llama.cpp $([char]183) Qwen3 4B Instruct 2507"}else{"llama.cpp $([char]183) LFM3 1.7B"}
         }
+        $asr=Join-Path $custom 'Parakeet-v3-q4'
+        [void][IO.Directory]::CreateDirectory($asr)
+        $stage=Join-Path $custom ('Parakeet-v3-q4.'+[guid]::NewGuid().ToString('N')+'.download')
+        [void][IO.Directory]::CreateDirectory($stage)
+        $incomplete=Join-Path $stage ('encoder.onnx.'+[guid]::NewGuid().ToString('N')+'.download')
+        $notOwned=Join-Path $stage ('personal.'+[guid]::NewGuid().ToString('N')+'.download')
+        $vadPartial=Join-Path $custom ('silero_vad.onnx.'+[guid]::NewGuid().ToString('N')+'.download')
+        foreach ($item in $incomplete,$notOwned,$vadPartial) { [IO.File]::WriteAllText($item,'partial') }
+        $qwen=Join-Path $custom 'Qwen3-ASR-1.7B-Q8_0'
+        $qstage=$qwen+'.'+[guid]::NewGuid().ToString('N')+'.download'
+        [void][IO.Directory]::CreateDirectory($qwen)
+        [void][IO.Directory]::CreateDirectory($qstage)
+        $changedProjector=Join-Path $qwen 'mmproj-Qwen3-ASR-1.7B-BF16.gguf'
+        $projectorPartial=Join-Path $qstage ('mmproj-Qwen3-ASR-1.7B-BF16.gguf.'+[guid]::NewGuid().ToString('N')+'.download')
+        [IO.File]::WriteAllText($changedProjector,'personal')
+        [IO.File]::WriteAllText($projectorPartial,'unfinished')
+        $changed=Join-Path $asr 'encoder.onnx'
+        [IO.File]::WriteAllText($changed,'changed')
+        $tokenFixture=Join-Path $base 'w3\Parakeet-v3-q4\tokens.txt'
+        $installedTokens=Join-Path $asr 'tokens.txt'
+        if ([IO.File]::Exists($tokenFixture)) { [IO.File]::Copy($tokenFixture,$installedTokens) }
         $unverified = Join-Path $custom 'ggml-base.en.bin'
         [void][IO.Directory]::CreateDirectory($custom)
         [IO.File]::WriteAllText($unverified,'personal')
@@ -59,6 +89,13 @@ try {
         Remove-WhisperContent $plan $selection $package $install $data
         foreach ($file in $exe,$dll,$settings,$tokens,$voice,$fast,$seg,$partial) { Assert-FileState $file $false }
         Assert-FileState $unverified $true
+        Assert-FileState $incomplete $false
+        Assert-FileState $vadPartial $false
+        Assert-FileState $notOwned $true
+        Assert-FileState $changedProjector $true
+        Assert-FileState $projectorPartial $false
+        Assert-FileState $changed $true
+        Assert-FileState $installedTokens $false
         Assert-FileState $blob $false
         Assert-FileState $receipt $false
         foreach ($file in $others) { Assert-FileState $file $true }

@@ -56,9 +56,9 @@ public partial class MainWindow
             .Where(r=>r.Source==row.Source && r.Label.Length>0).Select(r=>r.Label)
             .Append("unknown").Append("overlap").Distinct().ToArray();
         SpeakerName.Text=row.Label;
-        AllTurns.IsChecked=false;
+        AllTurns.IsChecked=row.Label is not ("" or "unknown" or "overlap");
         AllTurns.IsEnabled=row.Label is not ("" or "unknown" or "overlap");
-        AllTurns.Content=AllTurns.IsEnabled ? $"All {row.Label} turns on {row.Source}" : "This turn only";
+        AllTurns.Content=AllTurns.IsEnabled ? $"Rename all matching turns on {row.Source}" : "This turn only";
     }
 
     private async void ApplyLabel_Click(object sender,RoutedEventArgs e)
@@ -67,29 +67,17 @@ public partial class MainWindow
             Files.SelectedItem is not Entry {Meeting:true} entry ||
             ReviewTurns.SelectedItem is not Notes.ReviewLine row) return;
         int index=ReviewTurns.SelectedIndex;
-        var temp=entry.Path+"."+Guid.NewGuid()+".tmp";
-        _savingLabel=true;
-        UpdateControls();
         try
         {
             var updated=Notes.Relabel(snapshot,row,SpeakerName.Text.Trim(),AllTurns.IsChecked==true);
-            try
-            {
-                await File.WriteAllTextAsync(temp,updated,_shutdown.Token);
-                if (snapshot!=await File.ReadAllTextAsync(entry.Path,_shutdown.Token))
-                    throw new IOException("Note changed. Reopen it before editing.");
-                _shutdown.Token.ThrowIfCancellationRequested();
-                File.Move(temp,entry.Path,true);
-            }
-            finally { File.Delete(temp); }
+            await SaveNoteEdit(entry,snapshot,updated);
             if (ReferenceEquals(entry,Files.SelectedItem))
             {
                 if (_reviewSnapshot==snapshot) ShowTurns(updated,index);
                 else ShowNote(updated,true);
-                LibraryStatus.Text="Saved speaker labels. Transcript wording and highlights are unchanged.";
+                LibraryStatus.Text="Speaker saved. Edited summaries stay unchanged.";
             }
         }
         catch (Exception ex) { LibraryStatus.Text=ex.Message; }
-        finally { _savingLabel=false; UpdateControls(); }
     }
 }

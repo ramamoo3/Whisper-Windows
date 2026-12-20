@@ -259,6 +259,23 @@ internal sealed class SpeakerAnalysis : IDisposable
         return label;
     }
 
+    // Word edges can straddle another voice. Only resolve a fringe overlap
+    // when a single identified voice covers the entire central 80% alone.
+    internal static string MatchWord(List<Turn> turns,double start,double end)
+    {
+        string label=Match(turns,start,end);
+        if(label!="overlap" || end-start<.25) return label;
+        double margin=(end-start)*.10;
+        var center=Match(turns,start+margin,end-margin);
+        if(!center.StartsWith("Speaker ",StringComparison.Ordinal)) return label;
+        for(int i=FirstCandidate(turns,start);i<turns.Count && turns[i].Start<end;i++)
+        {
+            var turn=turns[i];
+            if(turn.Label==center && turn.Start<=start+margin && turn.End>=end-margin) return center;
+        }
+        return label;
+    }
+
     internal static string Match(List<Turn> turns,double start,double end)
     {
         if (end<=start) return "unknown";

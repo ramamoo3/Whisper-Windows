@@ -1,6 +1,6 @@
 # Whisper Windows
 
-Turn speech into text in the app you’re using, or record a meeting and come back to searchable notes. Whisper Windows runs English transcription, speaker detection and optional AI summaries on your PC. Once your models are downloaded, you can work offline.
+Turn speech into text in the app you’re using, or record a meeting and come back to searchable notes. Whisper Windows runs multilingual Whisper transcription, speaker detection and optional AI summaries on your PC. Once your models are downloaded, you can work offline.
 
 **[Download v0.63 for Windows 11 x64](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.63/Whisper-Windows-Setup.exe)** · [Release notes](https://github.com/ramamoo3/Whisper-Windows/releases/tag/v0.63) · [Getting started](#getting-started) · [Screenshots](#screenshots)
 
@@ -19,7 +19,7 @@ Turn speech into text in the app you’re using, or record a meeting and come ba
 | **Live captions** | Open **CC** on the floating timer and scroll back up to three minutes. Move the bar, follow transcription and summary progress, or open the saved folder when done. |
 | **Recording limits** | Set an optional auto-cutoff from 15 minutes to four hours. The timer counts down the last minute, then stops and saves the meeting. |
 | **Meeting notes** | Get a timestamped transcript with optional speaker labels. Choose source excerpts or generate takeaways, a summary and possible action items locally with bundled llama.cpp. |
-| **History and Library** | Search saved Markdown notes and recent dictations. Copy, save, auto-save or delete selected items. Regenerate a summary from a saved transcript. |
+| **History and Library** | History searches recent and saved dictations. Library searches meeting notes and imported transcripts and lets you regenerate summaries. |
 | **Reading mode** | Open a distraction-free view, rename speakers and correct selected words. **Replace & learn** adds the correction to your Dictionary. |
 | **Models and performance** | Use a supported Vulkan GPU or CPU, see suggestions for your PC and switch models. Choose where to store notes and models. |
 | **Personalization** | Pick light, dark or system appearance and seven visual themes. Customize shortcuts with conflict warnings. Change the mic or cleanup level from the tray. |
@@ -28,7 +28,7 @@ Turn speech into text in the app you’re using, or record a meeting and come ba
 ## Getting started
 
 1. **[Download the installer](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.63/Whisper-Windows-Setup.exe)** and run it on Windows 11 x64. Setup adds Whisper Windows to Start. If upgrading manually, save session-only dictations and quit from the tray first.
-2. **Choose a speech model** in the tour. Start with **Base English** (141 MiB) on a laptop or **Large v3 Turbo** (547 MiB) for more detail. Set your folders and shortcuts. Choose **Transcript only** to skip the optional summary download.
+2. **Choose a speech model** in the tour. Start with **Base English** (141 MiB) on a laptop or **Large v3 Turbo** (547 MiB) for multilingual recognition. Choose auto or a spoken language code under **Settings → Speech recognition**. Set your folders and shortcuts. Choose **Transcript only** to skip the optional summary download.
 3. **Try dictation** when you see **Ready to dictate**. Click a text field, hold **Win + Ctrl + .** (period), speak and release. If the app can’t confirm where to paste, use **Ctrl + V**.
 4. **Try a meeting** with everyone’s permission. Check the audio sources under **Notes**, then press **Win + Ctrl + ,** (comma) to start. Press again to stop. Open **Library** to read the result.
 
@@ -46,7 +46,7 @@ The installer is about 192 MB and includes .NET and llama.cpp. Models download s
 
 [![Library showing a sample meeting with takeaways, summary, action items and speaker turns](docs/images/library.png)](docs/images/library.png)
 
-**Settings → General → Visual theme** lets you preview all seven styles without turning on the microphone.
+**Settings → General → App and recorder theme** lets you preview all seven styles without turning on the microphone.
 
 [![Animated previews of Default, Snow Globe, Aurora, Cyberpunk, Psychedelic, Point Cloud and The OG](docs/images/themes.gif)](docs/images/themes.gif)
 
@@ -70,6 +70,8 @@ The installer is about 192 MB and includes .NET and llama.cpp. Models download s
 | Interview, Lecture or Personal notes | Microphone only |
 
 PC audio can include notification sounds. Headphones help prevent microphone echo. **Voice analysis** estimates speaker changes. Auto reuses an installed model or downloads Fast on first use. Choose Detailed for more analysis or Off to skip labels. Live captions may lag behind speech, especially on CPU. The final transcript is processed separately.
+
+**Speech recognition in the development build** lets you share Whisper or Parakeet across dictation, captions, meetings and imports. Under **Settings → Speech recognition**, choose your model and leave **Meetings and imports** on **Same as dictation**. Parakeet runs on CPU and covers 25 European languages. You can [choose a separate model for completed recordings](docs/Meetings.md#recording-preferences), including Qwen3-ASR.
 
 **Local summaries** are optional. Try **Qwen3 4B Instruct 2507** (2.50 GB) for multi-topic discussions or **Gemma 4 E2B** for faster drafts. On a slower PC, try **Tiny English** or **Base English** with **Source excerpts**. Review speaker labels, names, dates and commitments against the transcript. AI drafts can miss topics or present opinions as facts.
 

@@ -55,7 +55,7 @@ public partial class MainWindow : Window
     private bool _allowClose;
     private Task? _modelTask;
     private Task? _processing;
-    private WhisperFactory? _model;
+    private IDisposable? _model;
     private Capture? _capture;
     private Task<PasteTarget?>? _pasteTarget;
     private State _state = State.Preparing;
@@ -105,6 +105,8 @@ public partial class MainWindow : Window
         LibraryTemplate.ItemsSource=NoteStyle.ItemsSource=Notes.Templates;
         NoteStyle.SelectedIndex=Math.Clamp(_settings.Template,0,Notes.Templates.Length-1);
         LibraryTemplate.SelectedIndex=NoteStyle.SelectedIndex;
+        MeetingAsr.ItemsSource=TourAsr.ItemsSource=MeetingChoices;
+        RefreshMeetingAsr();
         VoiceMode.ItemsSource=new[]{"Auto","Fast","Detailed","Off"};
         VoiceMode.SelectedIndex=_settings.DetectSpeakers ? Math.Clamp(_settings.VoiceMode,0,3) : 3;
         if(!_settings.MeetingMic && !_settings.MeetingPC)
@@ -118,16 +120,12 @@ public partial class MainWindow : Window
         if(layoutOnly)
         {
             _activeSpeech=SpeechDevice.Cpu;
-            Theme.ItemsSource=new[]{"System","Light","Dark"};
-#pragma warning disable WPF0001
-            Theme.SelectedItem=System.Windows.Application.Current.ThemeMode.ToString();
-#pragma warning restore WPF0001
             InitTextOptions();
             _tray=null!;
             _trayIcon=null!;
             _trayCopy=null!;
             _trayMenu=null!;
-            SpeechPicker.ItemsSource=ModelFile.Speech;
+            SpeechPicker.ItemsSource=SpeechChoice.All;
             SpeechPicker.SelectedIndex=0;
             InitSummaries();
             SetActivePage(false);
@@ -135,6 +133,7 @@ public partial class MainWindow : Window
             UpdateShortcutLabel();
             return;
         }
+        _idleTimer.Tick+=(_,_)=>ReleaseIdleModel();
         InitNotes();
         HistoryList.ItemsSource = _history.Take(5).ToArray();
         VersionText.Text = "Version " + Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0].Replace("-preview.", " Preview ");
@@ -177,12 +176,24 @@ public partial class MainWindow : Window
         Loaded += FirstLoad;
     }
 
-    private void FirstLoad(object sender, RoutedEventArgs e)
+    private async void FirstLoad(object sender, RoutedEventArgs e)
     {
         Loaded -= FirstLoad;
         _=AppRelease.RemoveOldInstallers(Path.Combine(_data,"Temp"));
         ApplyGlass();
-        if (!_settings.TourSeen) OpenTour();
+        if (!_settings.TourSeen)
+        {
+            // Before the first speech load, use the same device preference and
+            // candidate order as the factory. A failed probe stays CPU-safe.
+            try
+            {
+                var preference=_settings.Device??SpeechDevice.Auto.Id;
+                var devices=await Task.Run(()=>SpeechDevice.Discover(preference==SpeechDevice.Cpu.Id));
+                _setupDevice=SpeechDevice.Candidates(devices,preference).First();
+            }
+            catch(Exception) { _setupDevice=SpeechDevice.Cpu; }
+            if(!_closing) OpenTour();
+        }
         else _modelTask = LoadModelAsync();
     }
 
@@ -290,12 +301,13 @@ public partial class MainWindow : Window
     private void SetStatus(State state, string title, string detail)
     {
         _state = state;
+        ResetIdleTimer();
         RefreshAnimationState();
         UpdateControls();
         StateBadge.Text = state switch
         {
             State.Meeting => "Meeting · recording", State.Preparing => "Setting up", State.SetupError => "Setup needed", State.Recording => "Recording",
-            State.Processing => "Processing", _ => _backendLabel
+            State.Processing => "Processing", _ => _sleeping ? "Idle" : _backendLabel
         };
         StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,
             state is State.Recording or State.Meeting ? "SystemFillColorCriticalBrush" : "AccentFillColorDefaultBrush");
@@ -433,10 +445,13 @@ public partial class MainWindow : Window
             }
 
             var token = _shutdown.Token;
+            await WakeSpeech(token);
             var speechClock=Stopwatch.StartNew();
             var transcript = await Task.Run(async () =>
             {
-                using var processor = _model!.CreateBuilder().WithLanguage("en").Build();
+                if(_model is ParakeetSpeech parakeet)
+                    return await parakeet.Dictate(capture.Audio,Path.Combine(Models,MeetingBundle.Vad.Name),token);
+                using var processor = SpeechLanguage.Builder((WhisperFactory)_model!,RecognitionLanguage).Build();
                 var text = new StringBuilder();
                 await foreach (var segment in processor.ProcessAsync(capture.Audio, token)) text.Append(segment.Text);
                 return text.ToString().Trim();
@@ -815,6 +830,7 @@ public partial class MainWindow : Window
         }
         _answer?.TrySetResult(false);
         _closing = true;
+        _idleTimer.Stop();
         CloseIndicator();
         _animationClock.Stop();
         CancelShortcutChange();
@@ -831,6 +847,7 @@ public partial class MainWindow : Window
         await _cleanupTask;
         if (_modelTask is not null) await _modelTask;
         if (_meetingTask != null) await _meetingTask;
+        await _releasing;
         _model?.Dispose();
         if (_windowSource is not null)
         {
@@ -907,6 +924,9 @@ public partial class MainWindow : Window
         public bool TourSeen { get; set; }
         public string? Folder { get; set; }
         public string? Speech { get; set; }
+        public string Language {get;set;}="auto";
+        public bool Parakeet {get;set;}
+        public bool QwenAsr {get;set;}
         public string Device { get; set; } = "auto";
         public string? Summary { get; set; }
         public string Animation { get; set; } = "Default";
@@ -917,6 +937,9 @@ public partial class MainWindow : Window
         public bool SpokenLists { get; set; }
         public bool SmartFormat { get; set; }
         public bool SmartEdit { get; set; }
+        public int IdleMinutes {get;set;}
+        public bool FollowCursor {get;set;}
+        public bool CompactIndicator {get;set;}
         public int AutoCutoffMinutes {get;set;}
         public int CleanupLevel { get; set; }
         public Dictionary<string,string> Spellings { get; set; } = [];

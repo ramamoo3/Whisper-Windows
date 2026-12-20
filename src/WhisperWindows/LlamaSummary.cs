@@ -11,12 +11,13 @@ namespace WhisperWindows;
 
 internal static partial class LocalSummary
 {
+    internal const int ContextSize = 8192;
     internal const string Instruct = "Qwen3 4B Instruct 2507";
     private static ModelFile Qwen(string size,long bytes,string hash,string revision) =>
         new($"Qwen 3.5 {size}B","summary.gguf",bytes,hash,
             $"https://huggingface.co/unsloth/Qwen3.5-{size}B-GGUF/resolve/{revision}/Qwen3.5-{size}B-Q4_K_M.gguf");
 
-    private static readonly ModelFile[] Weights=[
+    internal static readonly ModelFile[] Weights=[
         Qwen("2",1280835840,"aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223","f6d5376be1edb4d416d56da11e5397a961aca8ae"),
         Qwen("4",2740937888,"00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4","e87f176479d0855a907a41277aca2f8ee7a09523"),
         Qwen("9",5680522464,"03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8","3885219b6810b007914f3a7950a8d1b469d598a5"),
@@ -29,7 +30,17 @@ internal static partial class LocalSummary
         new("Granite 4.1 8B","summary.gguf",5347914400,"ed902ac9eb6adce5a90c6a08c8ea201b50e23fdc5976d1cd0362006afac5309e",
             "https://huggingface.co/ibm-granite/granite-4.1-8b-GGUF/resolve/865b82c2e7970d82e3731278c88c57ae7138359c/granite-4.1-8b-Q4_K_M.gguf"),
         new(Instruct,"summary.gguf",2497281120,"3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
-            "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf")
+            "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
+        new("Gemma 4 E4B QAT Q4_0","summary.gguf",5154941280,"676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+            "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf"),
+        new("Gemma 4 12B QAT Q4_0","summary.gguf",6975879296,"93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+            "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/29d097773436b69ff9feafd636ab4cf873786537/gemma-4-12b-it-qat-q4_0.gguf"),
+        new("Qwen 3.5 9B Q6_K","summary.gguf",7458301152,"91898433cf5ce0a8f45516a4cc3e9343b6e01d052d01f684309098c66a326c59",
+            "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q6_K.gguf"),
+        new("Qwen 3.5 9B Q8_0","summary.gguf",9527502048,"809626574d0cb43d4becfa56169980da2bb448f2299270f7be443cb89d0a6ae4",
+            "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q8_0.gguf"),
+        new("Gemma 4 12B UD-Q4_K_XL","summary.gguf",7366423360,"90fd944d227e9d9b68e7e2c7d5b57b79d4c66ed521b0919fbbd932cf834f6f8e",
+            "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/fc034cfff751157913579611efad8462ac1be606/gemma-4-12b-it-UD-Q4_K_XL.gguf")
     ];
     internal static readonly Notes.Choice[] Downloads=Weights.Select((w,i)=>new Notes.Choice(
         "llama.cpp · "+w.Label,w.Size,i switch {
@@ -40,13 +51,22 @@ internal static partial class LocalSummary
             5=>"Meeting-tuned model. Review causal claims and disagreements.",
             6=>"High memory use. May return excerpts instead of a full recap.",
             7=>"Try for meeting drafts. Check opinions, implied reasons and missing topics against the transcript.",
+            8=>"Text-only QAT. On a 4 GB card some layers will run on CPU.",
+            9=>"Text-only QAT. Prefer 8–12 GB graphics memory and at least 13 GB available RAM.",
+            10 or 11 or 12=>"Higher precision or larger weights. Prefer 12–16 GB graphics memory.",
             _=>"CPU only. Try short clips. Longer replies may be incomplete."
-        },Tier:i switch {0=>"Light",2 or 6=>"Heavy",3=>"CPU",_=>"Medium"})).ToArray();
+        },Tier:i switch {3 or 5 or 6=>"Advanced / Legacy",2 or 9=>"Mid",>=10=>"Powerful",_=>"Light"})).ToArray();
     // Keep existing installations usable and eligible for verified cleanup.
     internal static IEnumerable<Notes.Choice> Offered(Notes.Choice? installed) =>
-        Downloads.Where((choice,i)=>i is not (3 or 6) || choice==installed);
-    internal static Notes.Choice Recommended(double free,ulong gpu=0) =>
-        Downloads[free>=8 && gpu>=4_000_000_000 ? 7 : free>=7 ? 1 : 0];
+        Downloads.Where(choice=>choice.Tier!="Advanced / Legacy" || choice==installed);
+    internal static Notes.Choice Recommended(double free,ulong gpu=0)
+    {
+        // Keep host RAM for CPU fallback even when the GPU could hold the file.
+        foreach(var (index,minimum) in new (int,ulong)[]{
+            (11,14_000_000_000),(10,11_000_000_000),(2,5_500_000_000),(7,3_500_000_000),(1,0)})
+            if(gpu>=minimum && Downloads[index].Fits(free)) return Downloads[index];
+        return Downloads[0];
+    }
     internal static bool IsLlama(string? tag)=>Downloads.Any(x=>x.Name==tag);
 
     internal static async Task CopyLlama(string source,string target,string id,string tag,CancellationToken token)
@@ -96,7 +116,43 @@ internal static partial class LocalSummary
         }
     }
 
-    internal static async Task<string> InstallLlama(string root,string tag,IProgress<string> progress,CancellationToken token)
+    internal static void ExtractServer(string path,CancellationToken token)
+    {
+        using(var zip=typeof(LocalSummary).Assembly.GetManifestResourceStream("llama.zip")
+            ?? throw new IOException("Reinstall Whisper Windows to restore llama.cpp."))
+        using(var archive=new ZipArchive(zip,ZipArchiveMode.Read))
+        foreach(var item in archive.Entries)
+        {
+            token.ThrowIfCancellationRequested();
+            if(item.Name.EndsWith("-impl.dll") && item.Name!="llama-server-impl.dll") continue;
+            if(item.FullName!=item.Name || !(item.Name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)
+                || item.Name=="llama-server.exe" || item.Name.StartsWith("LICENSE"))) continue;
+            item.ExtractToFile(Path.Combine(path,item.Name));
+        }
+        if(!File.Exists(Path.Combine(path,"llama-server.exe"))) throw new IOException("Missing llama.cpp server.");
+        if(!File.Exists(Path.Combine(path,"mtmd.dll"))) throw new IOException("Missing llama.cpp audio support.");
+    }
+
+    // Reuse the installed server when possible. Excerpts-only users and older
+    // installs can run the same embedded archive without modifying any receipt.
+    internal static async Task WithServer(string? installed,Func<string,Task> action,CancellationToken token)
+    {
+        if(installed!=null && File.Exists(Path.Combine(installed,"mtmd.dll")) &&
+            File.Exists(Path.Combine(installed,"llama-server.exe")))
+        {
+            await action(installed);
+            return;
+        }
+        string path=Directory.CreateTempSubdirectory("WhisperASR-").FullName;
+        try
+        {
+            ExtractServer(path,token);
+            await action(path);
+        }
+        finally { Discard(path); }
+    }
+
+    internal static async Task<string> InstallLlama(string root,string tag,IProgress<string> progress,CancellationToken token,string? backend=null)
     {
         var index=Array.FindIndex(Downloads,x=>x.Name==tag);
         if(index<0) throw new InvalidDataException("Choose a listed llama.cpp model.");
@@ -106,29 +162,18 @@ internal static partial class LocalSummary
         Directory.CreateDirectory(path);
         try
         {
-            using(var zip=typeof(LocalSummary).Assembly.GetManifestResourceStream("llama.zip")
-                ?? throw new IOException("Reinstall Whisper Windows to restore llama.cpp."))
-            using(var archive=new ZipArchive(zip,ZipArchiveMode.Read))
-            foreach(var item in archive.Entries)
-            {
-                token.ThrowIfCancellationRequested();
-                if(item.Name.EndsWith("-impl.dll") && item.Name!="llama-server-impl.dll") continue;
-                if(item.FullName!=item.Name || !(item.Name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)
-                    || item.Name=="llama-server.exe" || item.Name.StartsWith("LICENSE"))) continue;
-                item.ExtractToFile(Path.Combine(path,item.Name));
-            }
-            if(!File.Exists(Path.Combine(path,"llama-server.exe"))) throw new IOException("Missing llama.cpp server.");
+            ExtractServer(path,token);
             await Weights[index].Ensure(path,progress,token);
             progress.Report("Checking llama.cpp and the new model…");
             if(!Downloads[index].Fits(Notes.FreeGB())) throw new IOException("Low available RAM. Close other apps or choose a smaller model.");
-            await RunLlama(path,tag,()=>Task.CompletedTask,token);
+            await RunLlama(path,tag,()=>Task.CompletedTask,token,new ServerOptions(backend));
             token.ThrowIfCancellationRequested();
             Record(root,id,tag);
             return id;
         }
         catch
         {
-            for(int attempt=Downloads.Single(x=>x.Name==tag).Tier=="CPU"?1:0;;attempt++)
+            for(int attempt=0;;attempt++)
             {
                 try { Discard(path); break; }
                 catch(Exception ex) when(attempt<4 && ex is IOException or UnauthorizedAccessException)
@@ -145,9 +190,48 @@ internal static partial class LocalSummary
         catch(System.ComponentModel.Win32Exception) when(child.HasExited) { }
     }
 
-    private static async Task RunLlama(string path,string tag,Func<Task> action,CancellationToken token)
+    internal sealed class ServerLifetime : IAsyncDisposable
     {
-        for(int attempt=Downloads.Single(x=>x.Name==tag).Tier=="CPU"?1:0;attempt<2;attempt++)
+        internal Process Child { get; }
+        private readonly CancellationTokenRegistration cancellation;
+
+        internal ServerLifetime(ProcessStartInfo info,CancellationToken token)
+        {
+            Child=Process.Start(info) ?? throw new IOException("Could not start llama.cpp.");
+            cancellation=token.Register(()=>Stop(Child));
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            using var child=Child;
+            await cancellation.DisposeAsync();
+            Stop(child);
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    internal sealed record ServerOptions(string? Device=null,bool TestQ8=false,string? TestWeights=null,
+        Action<Process,bool>? Started=null,Action<string>? Diagnostic=null);
+
+    private static readonly SemaphoreSlim ServerSlot=new(1,1);
+
+    internal static Task RunLlama(string path,string tag,Func<Task> action,CancellationToken token,ServerOptions? options=null)=>
+        Host(path,options?.TestWeights??Path.Combine(path,"summary.gguf"),null,tag==Downloads[3].Name,
+            (_,_,_)=>action(),token,options);
+
+    internal static async Task Host(string path,string model,string? projector,bool forceCpu,
+        Func<HttpClient,string,bool,Task> action,CancellationToken token,ServerOptions? options)
+    {
+        await ServerSlot.WaitAsync(token);
+        try { await RunWorker(path,model,projector,forceCpu,action,token,options); }
+        finally { ServerSlot.Release(); }
+    }
+
+    private static async Task RunWorker(string path,string model,string? projector,bool forceCpu,
+        Func<HttpClient,string,bool,Task> action,CancellationToken token,ServerOptions? options)
+    {
+        bool cpu=forceCpu || options?.Device=="none";
+        for(int attempt=cpu?1:0;attempt<2;attempt++)
         {
             token.ThrowIfCancellationRequested();
             using var listener=new TcpListener(IPAddress.Loopback,0);
@@ -160,17 +244,43 @@ internal static partial class LocalSummary
                 {WorkingDirectory=path,UseShellExecute=false,CreateNoWindow=true};
             foreach(var name in info.Environment.Keys.Where(x=>x.StartsWith("LLAMA_ARG_",StringComparison.OrdinalIgnoreCase)).ToArray())
                 info.Environment.Remove(name);
-            foreach(var arg in new[]{"--model",Path.Combine(path,"summary.gguf"),"--host","127.0.0.1","--port",port.ToString(),
+            foreach(var arg in new[]{"--model",model,"--host","127.0.0.1","--port",port.ToString(),
                 "--alias",alias,"--api-key",key,"--offline","--no-webui","--no-slots","--parallel","1",
-                "--ctx-size","8192","--cache-ram","0","--reasoning","off","--threads",Math.Clamp(Environment.ProcessorCount/2,1,8).ToString()})
+                "--ctx-size",ContextSize.ToString(System.Globalization.CultureInfo.InvariantCulture),"--cache-ram","0","--threads",Math.Clamp(Environment.ProcessorCount/2,1,8).ToString()})
                 info.ArgumentList.Add(arg);
-            if(attempt==1) { info.ArgumentList.Add("--device"); info.ArgumentList.Add("none"); }
+            if(projector==null)
+            {
+                info.ArgumentList.Add("--reasoning");
+                info.ArgumentList.Add("off");
+            }
+            else
+            {
+                info.ArgumentList.Add("--mmproj");
+                info.ArgumentList.Add(projector);
+                if(attempt==1) info.ArgumentList.Add("--no-mmproj-offload");
+            }
+            if(attempt==1 || options?.Device!=null)
+            {
+                info.ArgumentList.Add("--device");
+                info.ArgumentList.Add(attempt==1?"none":options!.Device!);
+            }
+            if(options?.TestQ8==true)
+                foreach(var flag in new[]{"-ctk","q8_0","-ctv","q8_0"}) info.ArgumentList.Add(flag);
+            info.RedirectStandardError=options?.Diagnostic!=null;
             using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false})
                 {BaseAddress=new Uri($"http://127.0.0.1:{port}/v1/"),Timeout=TimeSpan.FromMinutes(6)};
             client.DefaultRequestHeaders.Authorization=new("Bearer",key);
-            using var child=Process.Start(info) ?? throw new IOException("Could not start llama.cpp.");
-            using var cancel=token.Register(()=>Stop(child));
+            await using var server=new ServerLifetime(info,token);
+            var child=server.Child;
+            if(options?.Diagnostic is {} diagnostic)
+            {
+                child.ErrorDataReceived+=(_,e)=>{ if(e.Data is string line) diagnostic(line); };
+                child.BeginErrorReadLine();
+            }
+            options?.Started?.Invoke(child,attempt==1);
             var previous=Notes.PrivateClient.Value;
+            var previousRetry=Notes.RetryOnCpu.Value;
+            bool generating=false;
             try
             {
                 using var startup=CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -193,18 +303,25 @@ internal static partial class LocalSummary
                 }
                 if(!ready || child.HasExited) continue;
                 Notes.PrivateClient.Value=client;
-                await action();
+                Notes.RetryOnCpu.Value=attempt==0;
+                generating=true;
+                await action(client,alias,attempt==1);
                 return;
+            }
+            catch(Exception ex) when(attempt==0 && !token.IsCancellationRequested &&
+                (ex is Notes.BackendFailure || !generating && ex is HttpRequestException or OperationCanceledException or JsonException))
+            {
+                // The await-using scope drains the GPU worker before the CPU attempt.
+                continue;
             }
             finally
             {
+                Notes.RetryOnCpu.Value=previousRetry;
                 Notes.PrivateClient.Value=previous;
-                await cancel.DisposeAsync();
-                Stop(child);
-                await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
             }
         }
         token.ThrowIfCancellationRequested();
-        throw new IOException("llama.cpp could not load the model. Try a smaller model or source excerpts.");
+        throw new IOException(projector==null ? "llama.cpp could not load the model. Try a smaller model or source excerpts." :
+            "Qwen3-ASR could not load. Check the model and audio projector, or select Whisper in Settings.");
     }
 }

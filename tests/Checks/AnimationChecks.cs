@@ -19,6 +19,15 @@ static class AnimationChecks
             Meeting.Peak([..BitConverter.GetBytes(float.NaN),..BitConverter.GetBytes(-.125f)],stereo)!=.5f)
             throw new Exception("Meter failed PCM, silence or stereo float test");
         var page=new MainWindow(true);
+        var compact=new RecordingOverlay { Compact=true };
+        compact.ConfigureFrame();
+        compact.Scene.Measure(new Size(92,34));
+        compact.Scene.Arrange(new Rect(0,0,92,34));
+        if(compact.Scene.Width!=92 || compact.Scene.Height!=34 || compact.Signal.Visibility!=Visibility.Collapsed ||
+            compact.Ribbon.ActualWidth<80 || compact.Digits.ActualWidth<80) throw new Exception("Compact indicator must overlay the waveform");
+        compact.Compact=false;
+        compact.ConfigureFrame();
+        if(compact.Scene.Width!=158 || Grid.GetColumnSpan(compact.Ribbon)!=1) throw new Exception("Restore standard indicator");
         var views=new List<(VoiceRibbon art,RecordingOverlay overlay,MeetingIndicator indicator)>();
         var panel=new StackPanel { Background=new SolidColorBrush(Color.FromRgb(17,19,28)) };
         var size=new Size(820,88*Enum.GetValues<FeedbackTheme>().Length);
