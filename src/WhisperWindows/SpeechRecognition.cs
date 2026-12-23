@@ -18,9 +18,10 @@ internal sealed class WhisperSpeech : ISpeechRecognizer
 {
     public bool PreserveShortContext=>true;
     private readonly WhisperProcessor processor;
-    internal WhisperSpeech(WhisperFactory factory,string language,bool timed)
+    internal WhisperSpeech(WhisperFactory factory,string language,bool timed,string? prompt=null)
     {
         var builder=SpeechLanguage.Builder(factory,language);
+        if(!string.IsNullOrEmpty(prompt)) builder.WithPrompt(prompt);
         if(timed) builder.WithTokenTimestamps();
         processor=builder.Build();
     }

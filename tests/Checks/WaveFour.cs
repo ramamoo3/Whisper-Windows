@@ -50,7 +50,8 @@ internal static class WaveFour
                 "private runtime includes audio support");
             return Task.CompletedTask;
         },default);
-        check(!Directory.Exists(runtime),"temporary ASR runtime cleanup");
+        check(runtime==Path.Combine(AppContext.BaseDirectory,"llama") && !File.Exists(Path.Combine(seed,"llama-server.exe")),
+            "ASR reuses the packaged runtime without copying files into the model folder");
         var settings=new MainWindow.UserSettings{Parakeet=true};
         check(!settings.QwenAsr,"existing Parakeet choice survives migration");
         MainWindow.Portable.Read(MainWindow.Portable.From(new(){QwenAsr=true}).Export()).Apply(settings);

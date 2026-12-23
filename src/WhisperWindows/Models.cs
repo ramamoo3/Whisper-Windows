@@ -1,4 +1,6 @@
 using System.IO;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Net.Http;
 using Whisper.net;
@@ -7,6 +9,7 @@ namespace WhisperWindows;
 
 internal record ModelFile(string Label, string Name, long Size, string Hash, string? Url = null, string? Role = null)
 {
+    internal const string WhisperRevision = "5359861c739e955e79d9a303bcbc70fb988958b1";
     internal static readonly ModelFile[] Speech = [
         new("Large v3 Turbo · 547 MiB", "ggml-large-v3-turbo-q5_0.bin",574041195,"394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"),
         new("Small English · 465 MiB","ggml-small.en.bin",487614201,"c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d"),
@@ -21,8 +24,10 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx");
     internal static readonly ModelFile Segmentation = new("Speaker turns · 5.7 MiB","pyannote-segmentation-3.0.onnx",5992913,
         "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
-        "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/main/model.onnx");
-    private static readonly HttpClient Downloads = new();
+        "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx");
+    private static readonly HttpClient Downloads = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    internal string DownloadUrl => Url ?? $"https://huggingface.co/ggerganov/whisper.cpp/resolve/{WhisperRevision}/{Name}";
 
     internal async Task<bool> Valid(string path, CancellationToken token)
     {
@@ -37,46 +42,117 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
         LocalSummary.CheckPath(folder);
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, Name);
+        var part = path + ".part";
         LocalSummary.CheckPath(path);
-        if (await Valid(path, token)) return path;
-        if(File.Exists(path)) throw new IOException($"An unverified file already exists at {path}. Move it before downloading.");
-        var temp = path + "." + Guid.NewGuid().ToString("N") + ".download";
-        LocalSummary.CheckPath(temp);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(30));
-        token = timeout.Token;
-        bool created=false;
-        try
+        LocalSummary.CheckPath(part);
+        if (await Valid(path, token))
         {
-            if(new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace<Size)
-                throw new IOException($"Free at least {Size/1e9:0.00} GB on the model drive. The old model stays until setup succeeds.");
-            using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            using var input = await Downloads.GetStreamAsync(Url ?? "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + Name, token);
-            await using (var output = new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072,true))
+            try { if (File.Exists(part)) File.Delete(part); } catch (IOException) { }
+            return path;
+        }
+        if (File.Exists(path)) throw new IOException($"An unverified file already exists at {path}. Move it before downloading.");
+        await DownloadResumableAsync(Downloads, DownloadUrl, part, Size, Hash, Label, progress, token);
+        token.ThrowIfCancellationRequested();
+        File.Move(part, path);
+        return path;
+    }
+
+    // Resumes deterministic .part files via HTTP Range requests and verifies full-file SHA-256
+    // before moving into place. Transient drops keep .part; corrupt completed files are deleted.
+    internal static async Task DownloadResumableAsync(
+        HttpClient client, string url, string partPath, long expectedSize, string expectedHash,
+        string label, IProgress<string> progress, CancellationToken token)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            long existing = 0;
+            if (File.Exists(partPath))
             {
-                created=true;
+                existing = new FileInfo(partPath).Length;
+                if (existing > expectedSize)
+                {
+                    File.Delete(partPath);
+                    existing = 0;
+                }
+                else if (existing == expectedSize)
+                {
+                    await using (var check = File.OpenRead(partPath))
+                    {
+                        if (Convert.ToHexString(await SHA256.HashDataAsync(check, token)).Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                            return;
+                    }
+                    File.Delete(partPath);
+                    existing = 0;
+                }
+            }
+
+            long needed = Math.Max(0, expectedSize - existing);
+            var root = Path.GetPathRoot(partPath);
+            if (!string.IsNullOrEmpty(root) && new DriveInfo(root).AvailableFreeSpace < needed)
+                throw new IOException($"Free at least {needed / 1e9:0.00} GB on the model drive. The old model stays until setup succeeds.");
+
+            using var stall = CancellationTokenSource.CreateLinkedTokenSource(token);
+            stall.CancelAfter(TimeSpan.FromMinutes(3));
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (existing > 0) request.Headers.Range = new RangeHeaderValue(existing, null);
+
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stall.Token);
+            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && existing > 0 && attempt == 0)
+            {
+                File.Delete(partPath);
+                continue;
+            }
+            response.EnsureSuccessStatusCode();
+
+            bool append = existing > 0 &&
+                response.StatusCode == HttpStatusCode.PartialContent &&
+                response.Content.Headers.ContentRange?.From == existing;
+            if (!append) existing = 0;
+
+            await using (var input = await response.Content.ReadAsStreamAsync(stall.Token))
+            await using (var output = new FileStream(
+                partPath, append ? FileMode.Open : FileMode.Create, FileAccess.Write, FileShare.None, 131072, true))
+            {
+                if (append) output.Seek(existing, SeekOrigin.Begin);
                 var buffer = new byte[131072];
                 long percent = -1;
-                int count;
-                while ((count = await input.ReadAsync(buffer,token)) > 0)
+                while (true)
                 {
-                    if (output.Position + count > Size) throw new InvalidDataException("Unexpected download size.");
-                    hash.AppendData(buffer,0,count);
-                    await output.WriteAsync(buffer.AsMemory(0,count), token);
-                    if (percent != output.Position * 100 / Size)
+                    stall.CancelAfter(TimeSpan.FromMinutes(3));
+                    int count = await input.ReadAsync(buffer, stall.Token);
+                    if (count == 0) break;
+                    if (output.Position + count > expectedSize)
                     {
-                        percent = output.Position * 100 / Size;
-                        progress.Report($"Downloading {Label} · {percent}%");
+                        output.Dispose();
+                        File.Delete(partPath);
+                        throw new InvalidDataException("Unexpected download size.");
+                    }
+                    await output.WriteAsync(buffer.AsMemory(0, count), token);
+                    long nextPercent = output.Position * 100 / expectedSize;
+                    if (percent != nextPercent)
+                    {
+                        percent = nextPercent;
+                        progress.Report($"Downloading {label} · {percent}%");
                     }
                 }
             }
-            if (new FileInfo(temp).Length!=Size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(Hash,StringComparison.OrdinalIgnoreCase))
+
+            if (new FileInfo(partPath).Length != expectedSize)
+                throw new IOException("Download ended early. Retry to resume from where it stopped.");
+            bool invalid = false;
+            await using (var verify = File.OpenRead(partPath))
+            {
+                var actual = Convert.ToHexString(await SHA256.HashDataAsync(verify, token));
+                invalid = !actual.Equals(expectedHash, StringComparison.OrdinalIgnoreCase);
+            }
+            if (invalid)
+            {
+                File.Delete(partPath);
                 throw new InvalidDataException("Model integrity check failed. Retry the download.");
-            token.ThrowIfCancellationRequested();
-            File.Move(temp,path);
-            return path;
+            }
+            return;
         }
-        finally { if(created && File.Exists(temp)) File.Delete(temp); }
+        throw new IOException("Could not resume the download. Retry.");
     }
 
     internal static async Task PruneSpeech(string folder,ModelFile selected,CancellationToken token)
@@ -86,6 +162,10 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
             var old=Path.Combine(folder,other.Name);
             LocalSummary.CheckPath(old);
             if(await other.Valid(old,token)) File.Delete(old);
+            var part=old+".part";
+            LocalSummary.CheckPath(part);
+            if(File.Exists(part))
+                try { File.Delete(part); } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
         }
     }
 }
@@ -242,6 +322,7 @@ public partial class MainWindow
     private string _backendLabel = "Ready";
     private bool _settingDevice;
     private bool _initialLoad = true;
+    private bool _legacyMigrated;
     private CancellationTokenSource? _speechDownload;
 
     private void Device_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
@@ -266,11 +347,20 @@ public partial class MainWindow
         try
         {
             await _releasing;
-            if(_initialLoad && _settings.ManagedId is string id && LocalSummary.IsLlama(_settings.Summary) && ActiveRoot!=PrivateRoot)
+            if(!_legacyMigrated && _settings.ManagedId is string id && LocalSummary.IsLlama(_settings.Summary) && ActiveRoot!=PrivateRoot)
             {
-                ModelDetail.Text="Moving llama.cpp into the model folder…";
-                await Relocate(Models,Models,[],()=>true,token,ActiveRoot,id,_settings.Summary);
-                PrivatePath.Text="Private summary downloads · "+ActiveRoot;
+                _legacyMigrated=true;
+                try
+                {
+                    ModelDetail.Text="Moving llama.cpp into the model folder…";
+                    await Relocate(Models,Models,[],()=>true,token,ActiveRoot,id,_settings.Summary);
+                    PrivatePath.Text="Private summary downloads · "+ActiveRoot;
+                }
+                catch(OperationCanceledException) when(_closing) { throw; }
+                catch(Exception ex)
+                {
+                    MoveStatus.Text="Legacy summary folder was kept in place: "+ex.Message;
+                }
             }
             bool existed=File.Exists(candidate);
             string path;
@@ -292,44 +382,60 @@ public partial class MainWindow
                 DevicePicker.SelectedItem = devices.FirstOrDefault(d => d.Id == preference) ?? SpeechDevice.Auto;
             }
             finally { _settingDevice = false; }
+            var existingModel = _model;
+            _model = null;
+            bool canFallback = (previous != selected || preference != original.Device) &&
+                Path.Exists(Path.Combine(Models, previous.Name));
             var result = await Task.Run(() =>
             {
-                _model?.Dispose();
-                _model = null;
-                try { return selected.Load(path,devices,preference,token); }
-                catch (Exception) when (!token.IsCancellationRequested && previous != selected &&
-                    Path.Exists(Path.Combine(Models,previous.Name)))
+                existingModel?.Dispose();
+                try { return (Loaded: ((IDisposable Model, SpeechDevice Active, string Warning)?)selected.Load(path,devices,preference,token), Fallback: (IDisposable?)null, Error: (Exception?)null); }
+                catch (Exception ex) when (!token.IsCancellationRequested && canFallback)
                 {
-                    _model = previous.Load(Path.Combine(Models,previous.Name),devices,_settings.Device ?? SpeechDevice.Auto.Id,token).Model;
-                    throw;
+                    IDisposable? restored = null;
+                    try { restored = previous.Load(Path.Combine(Models,previous.Name),devices,original.Device,token).Model; }
+                    catch (Exception) { }
+                    return (Loaded: ((IDisposable Model, SpeechDevice Active, string Warning)?)null, Fallback: restored, Error: ex);
                 }
             },token);
-            _model = result.Model;
+            if (token.IsCancellationRequested || _closing)
+            {
+                result.Loaded?.Model.Dispose();
+                result.Fallback?.Dispose();
+                return;
+            }
+            if (result.Error != null || result.Loaded is not { } loaded)
+            {
+                _model = result.Fallback;
+                throw result.Error ?? new IOException("Could not load speech model.");
+            }
+            _model = loaded.Model;
             _sleeping=false;
-            bool retryGpuOnRestart=_settings.Device==SpeechDevice.Cpu.Id && preference==SpeechDevice.Auto.Id && result.Active.Index<0;
+            bool retryGpuOnRestart=_settings.Device==SpeechDevice.Cpu.Id && preference==SpeechDevice.Auto.Id && loaded.Active.Index<0;
             _settings.Device = preference;
             _settings.Speech = selected.Name;
             if(!SaveSettings())
             {
                 (_settings.Device,_settings.Speech)=original;
-                _model.Dispose();
+                var failed = _model;
                 _model=null;
-                if(Path.Exists(Path.Combine(Models,previous.Name)))
+                await Task.Run(() => failed.Dispose());
+                if(canFallback && !token.IsCancellationRequested)
                     _model=await Task.Run(()=>previous.Load(Path.Combine(Models,previous.Name),devices,original.Device,token).Model,token);
                 throw new IOException("Could not save the new speech model. Check folder permissions.");
             }
             downloaded=false;
             SpeechPicker.SelectedItem = selected;
-            _activeSpeech=result.Active;
+            _activeSpeech=loaded.Active;
             RefreshMeetingAsr();
             _speechCosts.Clear();
             ShowHardwareGuide();
-            _backendLabel = result.Active.Index >= 0 ? "GPU" : "CPU";
-            DeviceStatus.Text = result.Active.Index >= 0
-                ? $"{result.Warning}Active GPU · {result.Active.Name} ({result.Active.Backend})"
-                : result.Warning.Length > 0 ? result.Warning : "Active device · CPU";
+            _backendLabel = loaded.Active.Index >= 0 ? "GPU" : "CPU";
+            DeviceStatus.Text = loaded.Active.Index >= 0
+                ? $"{loaded.Warning}Active GPU · {loaded.Active.Name} ({loaded.Active.Backend})"
+                : loaded.Warning.Length > 0 ? loaded.Warning : "Active device · CPU";
             if (retryGpuOnRestart) DeviceStatus.Text="CPU session · Quit from the tray and reopen to scan for a GPU.";
-            ModelDetail.Text = $"{selected.Label} · {result.Active.Backend}";
+            ModelDetail.Text = $"{selected.Label} · {loaded.Active.Backend}";
             if(selected.Whisper==null)
             {
                 _backendLabel="CPU";
@@ -344,7 +450,7 @@ public partial class MainWindow
                 { ModelDetail.Text+=" · Previous model could not be removed. Check the model folder."; }
             }
             _initialLoad = false;
-            SetStatus(State.Ready,"Ready to dictate",result.Warning.Length > 0
+            SetStatus(State.Ready,"Ready to dictate",loaded.Warning.Length > 0
                 ? DeviceStatus.Text : "Hold your shortcut in a text field, then release to transcribe.");
         }
         catch (OperationCanceledException) when (_closing) { }

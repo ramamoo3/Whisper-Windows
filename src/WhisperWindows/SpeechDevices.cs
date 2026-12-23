@@ -34,22 +34,38 @@ internal record SpeechDevice(string Id, string Name, int Index, bool Dedicated, 
 
     // Use the device registry from the loaded Whisper.net 1.9.1 backend itself.
     // Its GPU ordinals include both GPU (1) and integrated GPU (2), skipping CPU.
-    [DllImport("ggml-whisper.dll")] private static extern nuint ggml_backend_dev_count();
-    [DllImport("ggml-whisper.dll")] private static extern IntPtr ggml_backend_dev_get(nuint i);
-    [DllImport("ggml-base-whisper.dll")] private static extern int ggml_backend_dev_type(IntPtr device);
-    [DllImport("ggml-base-whisper.dll")] private static extern IntPtr ggml_backend_dev_name(IntPtr device);
-    [DllImport("ggml-base-whisper.dll")] private static extern IntPtr ggml_backend_dev_description(IntPtr device);
-    [DllImport("ggml-base-whisper.dll")] private static extern void ggml_backend_dev_memory(IntPtr device,out nuint free,out nuint total);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
+    [DllImport("ggml-whisper.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern nuint ggml_backend_dev_count();
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
+    [DllImport("ggml-whisper.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr ggml_backend_dev_get(nuint i);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
+    [DllImport("ggml-base-whisper.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int ggml_backend_dev_type(IntPtr device);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
+    [DllImport("ggml-base-whisper.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr ggml_backend_dev_name(IntPtr device);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
+    [DllImport("ggml-base-whisper.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr ggml_backend_dev_description(IntPtr device);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
+    [DllImport("ggml-base-whisper.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern void ggml_backend_dev_memory(IntPtr device,out nuint free,out nuint total);
 
     internal static List<SpeechDevice> Discover(bool cpuOnly=false)
     {
-        if (cpuOnly)
+        if (cpuOnly && RuntimeOptions.LoadedLibrary != RuntimeLibrary.Vulkan)
         {
             if (RuntimeOptions.LoadedLibrary==null) RuntimeOptions.RuntimeLibraryOrder=[RuntimeLibrary.Cpu];
             return [Auto,Cpu];
         }
-        RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu];
-        _ = WhisperFactory.GetRuntimeInfo();
+        if (!cpuOnly)
+        {
+            RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu];
+            try { _ = WhisperFactory.GetRuntimeInfo(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { return [Auto, Cpu]; }
+        }
         var devices = new List<SpeechDevice> { Auto };
         if (RuntimeOptions.LoadedLibrary == RuntimeLibrary.Vulkan)
         {
@@ -70,7 +86,7 @@ internal record SpeechDevice(string Id, string Name, int Index, bool Dedicated, 
                     devices.Add(new($"gpu:{name}:{duplicate}",name,index++,type == 1,total,backend,free));
                 }
             }
-            catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+            catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException or BadImageFormatException or ExternalException or InvalidOperationException)
             {
                 devices.RemoveAll(d => d.Index >= 0);
             }
@@ -111,19 +127,19 @@ internal record SpeechDevice(string Id, string Name, int Index, bool Dedicated, 
 
             // The Vulkan library alone is not proof of offload. Require the
             // native model allocation message for this specific device.
-            bool allocated = false;
+            int allocated = 0;
             using var logger = LogProvider.AddLogger((_,line) =>
             {
                 if (line != null && line.Contains("whisper_model_load:") && line.Contains(device.Backend+" total size ="))
-                    allocated = true;
+                    Volatile.Write(ref allocated, 1);
             });
             try
             {
                 var model = WhisperFactory.FromPath(path,options);
-                if (allocated) return (model,device,warning);
+                if (Volatile.Read(ref allocated) != 0) return (model,device,warning);
                 model.Dispose();
             }
-            catch (WhisperModelLoadException) { }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException) { }
             warning = $"Could not load Whisper on {device.Name}. ";
         }
         throw new InvalidOperationException("No transcription device available.");

@@ -16,11 +16,12 @@ internal sealed class SpeakerAnalysis : IDisposable
 
     internal SpeakerAnalysis(string voices,string segmentation)
     {
+        int threads = Math.Clamp(Environment.ProcessorCount/2,2,6);
         var config = new OfflineSpeakerDiarizationConfig();
         config.Segmentation.Pyannote.Model = segmentation;
-        config.Segmentation.NumThreads = 2;
+        config.Segmentation.NumThreads = threads;
         config.Embedding.Model = voices;
-        config.Embedding.NumThreads = 2;
+        config.Embedding.NumThreads = threads;
         config.MinDurationOff = .1f;
         config.MinDurationOn = .12f;
         segmenter = new(config);
@@ -38,6 +39,7 @@ internal sealed class SpeakerAnalysis : IDisposable
     {
         var samples = new List<Sample>();
         var audio = new float[Rate*10];
+        var clean = new float[Rate*10];
         int margin=detailed?3:1,step=10-2*margin;
         int used=0;
         for (int offset=0; ; offset+=step)
@@ -52,13 +54,14 @@ internal sealed class SpeakerAnalysis : IDisposable
             bool last=used<audio.Length;
             if (used==0) break;
             if (last) Array.Clear(audio,used,audio.Length-used);
+            for (int k = 0; k < used; k++)
+                if (!float.IsFinite(audio[k])) audio[k] = 0f;
             if (audio.AsSpan().ContainsAnyExceptInRange(-.002f,.002f))
             {
                 var spans=segmenter.Process(audio);
                 foreach(var group in spans.GroupBy(t=>t.Speaker))
                 {
                     var parts=new List<(double Start,double End)>();
-                    var clean=new float[used];
                     int count=0;
                     foreach(var span in group)
                     {
@@ -72,10 +75,12 @@ internal sealed class SpeakerAnalysis : IDisposable
                         foreach(var other in spans.Where(t=>t.Speaker!=group.Key && t.End>span.Start && t.Start<span.End).OrderBy(t=>t.Start))
                         {
                             int stop=Math.Min(b,(int)(other.Start*Rate));
-                            if (stop>a) { Array.Copy(audio,a,clean,count,stop-a); count+=stop-a; }
+                            int copyLen = Math.Min(stop - a, used - count);
+                            if (copyLen>0) { Array.Copy(audio,a,clean,count,copyLen); count+=copyLen; }
                             a=Math.Max(a,(int)(other.End*Rate));
                         }
-                        if (b>a) { Array.Copy(audio,a,clean,count,b-a); count+=b-a; }
+                        int tailLen = Math.Min(b - a, used - count);
+                        if (tailLen>0) { Array.Copy(audio,a,clean,count,tailLen); count+=tailLen; }
                     }
                     if (parts.Count==0) continue;
                     float[]? vector=null;
@@ -204,14 +209,19 @@ internal sealed class SpeakerAnalysis : IDisposable
                 var label="unknown";
                 if (s.Vector!=null && references.Count>0)
                 {
-                    var ranked=references.Select(g=>(Group:g,Score:TensorDot(s.Vector,g.Center)))
-                        .OrderByDescending(x=>x.Score).ToArray();
-                    var first=ranked[0];
-                    if (first.Score>=.32f && (ranked.Length==1 || first.Score-ranked[1].Score>=.07f)
-                        && assigned.Add(first.Group))
+                    Group? bestGroup=null;
+                    float bestScore=float.NegativeInfinity, secondScore=float.NegativeInfinity;
+                    foreach(var g in references)
                     {
-                        if (!labels.TryGetValue(first.Group,out var name))
-                            labels[first.Group]=name="Speaker "+(labels.Count+1);
+                        float score=TensorDot(s.Vector,g.Center);
+                        if(score>bestScore) { secondScore=bestScore; bestScore=score; bestGroup=g; }
+                        else if(score>secondScore) { secondScore=score; }
+                    }
+                    if (bestGroup!=null && bestScore>=.32f && (references.Count==1 || bestScore-secondScore>=.07f)
+                        && assigned.Add(bestGroup))
+                    {
+                        if (!labels.TryGetValue(bestGroup,out var name))
+                            labels[bestGroup]=name="Speaker "+(labels.Count+1);
                         label=name;
                     }
                 }
@@ -234,7 +244,7 @@ internal sealed class SpeakerAnalysis : IDisposable
         int lo=0,hi=turns.Count;
         while(lo<hi)
         {
-            int mid=(lo+hi)/2;
+            int mid=lo+(hi-lo)/2;
             if (turns[mid].Start<start-10) lo=mid+1; else hi=mid;
         }
         return lo;
@@ -244,19 +254,28 @@ internal sealed class SpeakerAnalysis : IDisposable
     // evidence inside this utterance, never across an unresolved turn.
     internal static string InPause(List<Turn> turns,double time,double start,double end)
     {
-        string label="unknown";
-        double distance=1.65;
+        string bestLabel="unknown";
+        double bestGap=1.65;
+        double competingGap=double.PositiveInfinity;
         for(int i=FirstCandidate(turns,time-1.65);i<turns.Count && turns[i].Start<Math.Min(end,time+1.65);i++)
         {
             var t=turns[i];
             if (t.End<=start) continue;
             double gap=Math.Max(0,Math.Max(t.Start-time,time-t.End));
             if (gap==0) return Match(turns,time-.02,time+.02);
-            if (label!="unknown" && label!=t.Label && Math.Abs(gap-distance)<.25) return "unknown";
-            if (gap<distance) { distance=gap; label=t.Label; }
-            else if (gap==distance && label!=t.Label) return "unknown";
+            if (gap>=1.65) continue;
+            if (gap<bestGap)
+            {
+                if (bestLabel!="unknown" && t.Label!=bestLabel) competingGap=bestGap;
+                bestGap=gap;
+                bestLabel=t.Label;
+            }
+            else if (t.Label!=bestLabel && gap<competingGap)
+            {
+                competingGap=gap;
+            }
         }
-        return label;
+        return bestLabel=="unknown" || competingGap-bestGap<.25 ? "unknown" : bestLabel;
     }
 
     // Word edges can straddle another voice. Only resolve a fringe overlap
@@ -291,8 +310,8 @@ internal sealed class SpeakerAnalysis : IDisposable
             if (a<until-.02) return "overlap";
             if (label!=null && t.Label!=label) mixed=true;
             label=t.Label;
-            until=b;
-            covered+=b-a;
+            covered+=Math.Max(0,b-Math.Max(a,until));
+            until=Math.Max(until,b);
         }
         return mixed || covered<.5*(end-start) ? "unknown" : label??"unknown";
     }

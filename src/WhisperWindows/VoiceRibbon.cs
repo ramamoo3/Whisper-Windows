@@ -13,6 +13,7 @@ public sealed partial class VoiceRibbon : FrameworkElement
     private static readonly Media.Brush[] Dark = Palette(0x58DBF9,0xD6A3FF);
     private RibbonPhase _phase;
     private double _seconds;
+    private double _completion;
     private double _lastSample;
     private bool _motion;
     internal bool LightTheme { get; set; }
@@ -40,7 +41,9 @@ public sealed partial class VoiceRibbon : FrameworkElement
 
     internal void Update(RibbonPhase phase, double seconds, double level, bool motion, double completion=0)
     {
-        if (Preset!=FeedbackTheme.Default && (_phase!=phase || seconds<_seconds)) Reset();
+        if (Preset!=FeedbackTheme.Default ? (_phase!=phase || seconds<_seconds) :
+            (phase==RibbonPhase.Listening && (_phase!=RibbonPhase.Listening || seconds<_seconds)))
+            Reset();
         // Fast attack and softer decay keep the art from jittering on syllables.
         if (Preset == FeedbackTheme.TheOG)
             (_original ??= new OriginalRibbon()).Update(phase,seconds,completion,motion ? level : .33,motion);
@@ -50,8 +53,11 @@ public sealed partial class VoiceRibbon : FrameworkElement
             _energy = !motion ? .35 : _phase!=phase || seconds<=_seconds ? target :
                 _energy+(target-_energy)*(1-Math.Exp((target>_energy?28:9)*(_seconds-seconds)));
         }
+        bool staticUnchanged = !motion && !_motion && _phase == phase && _completion == Math.Clamp(completion, 0, 1)
+            && Preset != FeedbackTheme.Default && Math.Abs(_energy - Math.Clamp(level, 0, 1)) < 0.001 && Math.Abs(_seconds - seconds) < 0.001;
         _phase = phase;
         _seconds = seconds;
+        _completion = Math.Clamp(completion, 0, 1);
         _motion = motion;
         // The bars carry the last half-second of actual microphone levels.
         if (phase == RibbonPhase.Listening && seconds - _lastSample >= .05)
@@ -60,7 +66,7 @@ public sealed partial class VoiceRibbon : FrameworkElement
             _levels[^1] = level;
             _lastSample = seconds;
         }
-        InvalidateVisual();
+        if (!staticUnchanged) InvalidateVisual();
     }
 
     protected override void OnRender(Media.DrawingContext drawing)

@@ -62,21 +62,26 @@ internal readonly record struct DictationShortcut(int Key, ShortcutModifiers Mod
 
     internal static string GetKeyLabel(int key)
     {
-        if (key == DefaultKey) return ".";
-        if (key == MeetingKey) return ",";
         if (key is >= 0x30 and <= 0x39 or >= 0x41 and <= 0x5A) return ((char)key).ToString();
         if (key is >= 0x70 and <= 0x7A) return $"F{key - 0x6F}";
         if (key is >= 0x60 and <= 0x69) return $"Num {key - 0x60}";
+        uint ch = MapVirtualKey((uint)key, 2) & 0xFFFF;
+        if (ch is >= 0x21 and <= 0x7E) return ((char)ch).ToString();
         var scan = MapVirtualKey((uint)key, 4);
-        var name = new StringBuilder(64);
-        var flags = (int)((scan & 0xff) << 16) | (scan > 0xff ? 1 << 24 : 0);
-        if (GetKeyNameText(flags, name, name.Capacity) > 0) return name.ToString();
-        return key == 0xBE ? "." : KeyInterop.KeyFromVirtualKey(key).ToString();
+        if (scan != 0)
+        {
+            var name = new StringBuilder(64);
+            var flags = (int)((scan & 0xff) << 16) | (scan > 0xff ? 1 << 24 : 0);
+            if (GetKeyNameText(flags, name, name.Capacity) > 0) return name.ToString();
+        }
+        return key == DefaultKey ? "." : key == MeetingKey ? "," : KeyInterop.KeyFromVirtualKey(key).ToString();
     }
 
-    [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW", ExactSpelling = true)]
     private static extern uint MapVirtualKey(uint code, uint mapType);
 
-    [DllImport("user32.dll", EntryPoint = "GetKeyNameTextW", CharSet = CharSet.Unicode)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", EntryPoint = "GetKeyNameTextW", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int GetKeyNameText(int flags, StringBuilder text, int size);
 }

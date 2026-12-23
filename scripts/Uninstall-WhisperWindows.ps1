@@ -1,7 +1,11 @@
 # Per-user removal. Build-Setup embeds the package file list below.
 # No administrator access, wildcard deletes, recursive deletes or external model library operations.
+param([switch]$Silent)
 $packageList = @'
 __WHISPER_PACKAGE_FILES__
+'@
+$runtimeHashes = @'
+__WHISPER_RUNTIME_HASHES__
 '@
 
 function Assert-WhisperPath([string]$Path) {
@@ -21,15 +25,17 @@ function Assert-WhisperPath([string]$Path) {
 # An old standalone script may omit files added by a newer installer.
 # Never execute the installed script or trust a different package list.
 function Assert-WhisperUninstaller([string]$Installed,[string]$Running) {
-    if (![IO.File]::Exists($Installed)) { return }
     Assert-WhisperPath $Installed
+    if (![IO.File]::Exists($Installed)) {
+        throw 'The installed uninstaller is missing. Back up the app folder outside Programs before reinstalling.'
+    }
     if (![string]::Equals($Installed,$Running,[StringComparison]::OrdinalIgnoreCase) -and
         (Get-FileHash -LiteralPath $Installed -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $Running -Algorithm SHA256).Hash) {
         throw 'This script differs from the installed version. Use Windows Settings > Apps > Installed apps > Whisper Windows > Uninstall.'
     }
 }
 
-function Get-WhisperPackagePaths([string]$Install, [string]$List) {
+function Get-WhisperPackagePaths([string]$Install, [string]$List, [switch]$IncludeMissing) {
     Assert-WhisperPath $Install
     $prefix = [IO.Path]::GetFullPath($Install).TrimEnd('\') + '\'
     foreach ($relative in ($List -split '\r?\n')) {
@@ -38,8 +44,27 @@ function Get-WhisperPackagePaths([string]$Install, [string]$List) {
             $relative -match '(^|[\\/])\.\.?([\\/]|$)|:') { throw 'Use the packaged uninstaller.' }
         $file = [IO.Path]::GetFullPath([IO.Path]::Combine($prefix,$relative))
         if (!$file.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected package path.' }
-        if ([IO.File]::Exists($file)) { Assert-WhisperPath $file; $file }
+        if ($IncludeMissing -or [IO.File]::Exists($file)) { Assert-WhisperPath $file; $file }
     }
+}
+
+function Get-WhisperInstallPlan([string]$Install, [string]$List, [string]$Runtime) {
+    # Also plan missing paths so a retry can remove empty package directories.
+    $paths = @{}
+    foreach ($path in Get-WhisperPackagePaths $Install $List -IncludeMissing) { $paths[$path] = [IO.File]::Exists($path) }
+    if (!$paths.ContainsKey([IO.Path]::Combine($Install,'WhisperWindows.exe')) -or
+        $paths.ContainsKey([IO.Path]::Combine($Install,'Uninstall-WhisperWindows.ps1'))) {
+        throw 'Invalid application file list. Use the packaged uninstaller.'
+    }
+    # Cover older lists that predate the loose runtime. Never infer ownership
+    # from the extension or from membership in the llama directory.
+    foreach ($line in ($Runtime -split '\r?\n')) {
+        if ($line -notmatch '^([0-9a-f]{64}) (LICENSE|llama\\[^\\/:]+)$') { throw 'Invalid runtime file list.' }
+        $digest = $Matches[1]
+        $path = Get-WhisperPackagePaths $Install $Matches[2] -IncludeMissing
+        $paths[$path] = [IO.File]::Exists($path) -and (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash -eq $digest
+    }
+    return @{ Files = @($paths.Keys | Where-Object { $paths[$_] }); Paths = @($paths.Keys) }
 }
 
 function Get-WhisperDataPlan([string]$Data) {
@@ -60,10 +85,18 @@ function Get-WhisperDataPlan([string]$Data) {
             }
         } catch { $warnings += 'Custom notes location unavailable or unsafe. Its files will be kept.' }
     }
-    $plan = @{ Meeting=@(); Dictation=@(); Audio=@(); Models=@(); ModelDirs=@(); Settings=@(); Folders=$folders }
-    foreach ($name in 'settings.json','settings.json.tmp') {
+    $plan = @{ Meeting=@(); Dictation=@(); Audio=@(); AudioMetadata=@(); Models=@(); ModelDirs=@(); Settings=@(); Folders=$folders }
+    foreach ($name in 'settings.json','settings.json.tmp','settings.lastgood.json','settings.json.corrupt.bak','logs\app.log','logs\app.log.old') {
         $file = [IO.Path]::Combine($Data,$name)
         if ([IO.File]::Exists($file)) { Assert-WhisperPath $file; $plan.Settings += $file }
+    }
+    if ([IO.Directory]::Exists($Data)) {
+        foreach ($file in [IO.Directory]::EnumerateFiles($Data,'settings.*.tmp')) {
+            if ([IO.Path]::GetFileName($file) -match '^settings(\.lastgood)?\.json\.[a-f0-9]{32}\.tmp$') {
+                Assert-WhisperPath $file
+                $plan.Settings += $file
+            }
+        }
     }
     foreach ($folder in $folders) {
         try {
@@ -84,12 +117,14 @@ function Get-WhisperDataPlan([string]$Data) {
         foreach ($file in [IO.Directory]::EnumerateFiles($folder)) {
             $name = [IO.Path]::GetFileName($file)
             if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { continue }
-            if ($sub -eq 'Models' -and $name -match '^(ggml-(large-v3-turbo-q5_0|small\.en|base\.en|tiny\.en)\.bin|wespeaker_en_voxceleb_resnet34\.onnx|3dspeaker_speech_campplus_sv_en_voxceleb_16k\.onnx|pyannote-segmentation-3\.0\.onnx)((\.[a-f0-9]{32})?\.download)?$') {
+            if ($sub -eq 'Models' -and $name -match '^(ggml-(large-v3-turbo-q5_0|small\.en|base\.en|tiny\.en)\.bin|wespeaker_en_voxceleb_resnet34\.onnx|3dspeaker_speech_campplus_sv_en_voxceleb_16k\.onnx|pyannote-segmentation-3\.0\.onnx)((\.[a-f0-9]{32})?\.download|\.part)?$') {
                 $plan.Models += $file
             }
             if ($sub -eq 'Temp' -and $name -cmatch '^WhisperUpdate-[a-f0-9]{32}\.exe$') { $plan.Models += $file }
             if ($sub -eq 'Temp' -and $name -match '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\.pcm$') {
                 $plan.Audio += $file
+                $meta = $file + '.meta.json'
+                if ([IO.File]::Exists($meta)) { Assert-WhisperPath $meta; $plan.AudioMetadata += $meta }
             }
         }
     }
@@ -116,6 +151,7 @@ function Get-WhisperDataPlan([string]$Data) {
                 }
                 foreach ($name in $hashes.Keys) {
                     $file = [IO.Path]::Combine($config.ModelFolder,$name)
+                    if ([IO.File]::Exists($file+'.part')) { Assert-WhisperPath ($file+'.part'); $plan.Models += ($file+'.part') }
                     if (![IO.File]::Exists($file)) { continue }
                     Assert-WhisperPath $file
                     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $hashes[$name]) { $plan.Models += $file }
@@ -145,6 +181,7 @@ function Get-WhisperDataPlan([string]$Data) {
             if (![IO.Directory]::Exists($rootPath)) { continue }
             $vad=[IO.Path]::Combine($rootPath,'silero_vad.onnx')
             Assert-WhisperPath $vad
+            if ([IO.File]::Exists($vad+'.part')) { Assert-WhisperPath ($vad+'.part'); $plan.Models += ($vad+'.part') }
             if ([IO.File]::Exists($vad) -and (Get-FileHash -LiteralPath $vad -Algorithm SHA256).Hash -eq 'f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31') {
                 $plan.Models+=$vad
             }
@@ -172,6 +209,10 @@ function Get-WhisperDataPlan([string]$Data) {
                 foreach ($key in $meetingFiles.Keys) {
                     $member=[IO.Path]::Combine($dir,$key)
                     Assert-WhisperPath $member
+                    if ($dir.EndsWith('.download') -and [IO.File]::Exists($member+'.part')) {
+                        Assert-WhisperPath ($member+'.part')
+                        $plan.Models+=($member+'.part')
+                    }
                     if ([IO.File]::Exists($member) -and (Get-FileHash -LiteralPath $member -Algorithm SHA256).Hash -eq $meetingFiles[$key]) {
                         $plan.Models+=$member
                     }
@@ -210,6 +251,9 @@ function Get-WhisperDataPlan([string]$Data) {
                         if (!$file -or $file -is [array]) { throw 'Invalid file' }
                         $item = [IO.FileInfo]::new($file)
                         if ($item.Length -ne $asset.Size -or $item.LastWriteTimeUtc.Ticks -ne $asset.Modified) { throw 'Changed file' }
+                        if ($asset.PSObject.Properties['Sha256'] -and $asset.Sha256) {
+                            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $asset.Sha256) { throw 'Changed file' }
+                        }
                         $owned += $file
                         $dir = $item.DirectoryName
                         while ($dir -and $dir.StartsWith($folder+'\',[StringComparison]::OrdinalIgnoreCase)) {
@@ -240,10 +284,11 @@ function Remove-WhisperEmptyDirectory([string]$Path) {
     if (![IO.Directory]::GetFileSystemEntries($Path).Length) { [IO.Directory]::Delete($Path,$false) }
 }
 
-function Remove-WhisperContent($Plan,[string[]]$Selected,[string[]]$Package,[string]$Install,[string]$Data) {
+function Remove-WhisperContent($Plan,[string[]]$Selected,[string[]]$Package,[string]$Install,[string]$Data,[string[]]$DirectoryPaths=$Package) {
     foreach ($kind in 'Meeting','Dictation','Audio') {
         if ($Selected -contains $kind) { Remove-WhisperFiles $Plan[$kind] }
     }
+    if ($Selected -contains 'Audio') { Remove-WhisperFiles $Plan.AudioMetadata }
     Remove-WhisperFiles $Plan.Models
     foreach ($dir in ($Plan.ModelDirs | Sort-Object Length -Descending)) { Remove-WhisperEmptyDirectory $dir }
     # Retry only packaged files, never user data or models. Keep the uninstaller
@@ -261,7 +306,7 @@ function Remove-WhisperContent($Plan,[string[]]$Selected,[string[]]$Package,[str
     }
     Remove-WhisperFiles $Plan.Settings
     $dirs = @{}
-    foreach ($file in $Package) {
+    foreach ($file in $DirectoryPaths) {
         $dir = [IO.Path]::GetDirectoryName($file)
         while ($dir -and $dir.StartsWith($Install+'\',[StringComparison]::OrdinalIgnoreCase)) {
             $dirs[$dir] = $true
@@ -269,7 +314,7 @@ function Remove-WhisperContent($Plan,[string[]]$Selected,[string[]]$Package,[str
         }
     }
     foreach ($dir in ($dirs.Keys | Sort-Object Length -Descending)) { Remove-WhisperEmptyDirectory $dir }
-    foreach ($sub in 'Models','Temp','Notes') { Remove-WhisperEmptyDirectory ([IO.Path]::Combine($Data,$sub)) }
+    foreach ($sub in 'Models','Temp','Notes','logs') { Remove-WhisperEmptyDirectory ([IO.Path]::Combine($Data,$sub)) }
     Remove-WhisperEmptyDirectory $Data
 }
 
@@ -305,7 +350,7 @@ function Confirm-WhisperRemoval($Plan) {
     $details.Multiline = $true
     $details.ScrollBars = 'Vertical'
     $details.Lines = @('Notes folders checked (other folders are left alone):') + $Plan.Folders + $Plan.Warnings +
-        @('','Only recognized files listed below can be deleted:') + $Plan.Meeting + $Plan.Dictation + $Plan.Audio
+        @('','Recordings include their recovery metadata. Personal files:') + $Plan.Meeting + $Plan.Dictation + $Plan.Audio + $Plan.AudioMetadata
     $form.Controls.Add($details)
     $cancel = [Windows.Forms.Button]::new()
     $cancel.Text = 'Cancel'
@@ -334,54 +379,82 @@ function Confirm-WhisperRemoval($Plan) {
 # Dot sourcing loads the same planning and removal functions for isolated tests.
 if ($MyInvocation.InvocationName -eq '.') { return }
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms
-[Windows.Forms.Application]::EnableVisualStyles()
+if (!$Silent) {
+    Add-Type -AssemblyName System.Windows.Forms
+    [Windows.Forms.Application]::EnableVisualStyles()
+}
 $title = 'Whisper Windows'
 $mutex = [Threading.Mutex]::new($false,'Local\WhisperWindows.Setup')
 $locked = $false
+$exitCode = 0
 try {
-    $locked = $mutex.WaitOne(0)
+    try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (!$locked) { throw 'Setup is already running.' }
     $local = [Environment]::GetFolderPath('LocalApplicationData')
     $install = [IO.Path]::Combine($local,'Programs',$title)
     $data = [IO.Path]::Combine($local,$title)
     $exe = [IO.Path]::Combine($install,'WhisperWindows.exe')
     $scriptFile = [IO.Path]::Combine($install,'Uninstall-WhisperWindows.ps1')
-    Assert-WhisperUninstaller $scriptFile $PSCommandPath
-    $package = @(Get-WhisperPackagePaths $install $packageList)
     if (![IO.File]::Exists($exe) -and ![IO.File]::Exists($scriptFile)) { throw 'No Whisper Windows installation was found.' }
+    Assert-WhisperUninstaller $scriptFile $PSCommandPath
+    if ($Silent -and (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue)) {
+        $evt = $null
+        if ([Threading.EventWaitHandle]::TryOpenExisting('Local\WhisperWindows.Shutdown',[ref]$evt)) {
+            try { [void]$evt.Set() } finally { $evt.Dispose() }
+            for ($i=0; $i -lt 30 -and (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue); $i++) {
+                Start-Sleep -Milliseconds 200
+            }
+        }
+    }
     if (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue) { throw 'Quit Whisper Windows from the system tray first. Save any session dictations you want to keep.' }
     $plan = Get-WhisperDataPlan $data
-    $answer = Confirm-WhisperRemoval $plan
+    $answer = if ($Silent) { @{ Delete = @() } } else { Confirm-WhisperRemoval $plan }
     if (!$answer) { return }
     if (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue) { throw 'Quit Whisper Windows before uninstalling.' }
+    $package = Get-WhisperInstallPlan $install $packageList $runtimeHashes
     Set-Location -LiteralPath $local
     [Environment]::CurrentDirectory = $local
-    Remove-WhisperContent $plan $answer.Delete $package $install $data
-    $link = [IO.Path]::Combine([Environment]::GetFolderPath('Programs'),"$title.lnk")
-    if ([IO.File]::Exists($link)) {
-        $shell = New-Object -ComObject WScript.Shell
-        if ($shell.CreateShortcut($link).TargetPath -eq $exe) { Remove-WhisperFiles @($link) }
+    Remove-WhisperContent $plan $answer.Delete $package.Files $install $data $package.Paths
+    $shell = $null
+    foreach ($entry in @(
+        @{ Link = [IO.Path]::Combine([Environment]::GetFolderPath('Programs'),"$title.lnk"); Strict = $true },
+        @{ Link = [IO.Path]::Combine([Environment]::GetFolderPath('DesktopDirectory'),"$title.lnk"); Strict = $false }
+    )) {
+        try {
+            if ([IO.File]::Exists($entry.Link) -and !([IO.File]::GetAttributes($entry.Link) -band [IO.FileAttributes]::ReparsePoint)) {
+                if ($null -eq $shell) { $shell = New-Object -ComObject WScript.Shell }
+                if ($shell.CreateShortcut($entry.Link).TargetPath -ieq $exe) {
+                    if ($entry.Strict) { Remove-WhisperFiles @($entry.Link) }
+                    else { [IO.File]::Delete($entry.Link) }
+                }
+            }
+        } catch { if ($entry.Strict) { throw } }
     }
     $run = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run',$true)
     if ($run) {
         try { if (([string]$run.GetValue($title)).Trim('"') -eq $exe) { $run.DeleteValue($title,$false) } }
         finally { $run.Dispose() }
     }
+    # Retain the registered retry path while any packaged file is locked.
+    Remove-WhisperFiles @($scriptFile)
     $key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\WhisperWindows'
     if ([Microsoft.Win32.Registry]::GetValue("HKEY_CURRENT_USER\$key",'InstallLocation','') -eq $install) {
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($key,$false)
     }
-    Remove-WhisperFiles @($scriptFile)
     Remove-WhisperEmptyDirectory $install
-    $message = 'Whisper Windows was removed. Unselected personal files and unrelated files were left in place.'
-    if ([IO.Directory]::Exists($install)) {
-        $message += "`n`nFiles or folders remain here. Review them before reinstalling.`n$install"
+    if (!$Silent) {
+        $message = 'Whisper Windows was removed. Unselected personal files and unrelated files were left in place.'
+        if ([IO.Directory]::Exists($install)) {
+            $message += "`n`nFiles or folders remain here. Review them before reinstalling.`n$install"
+        }
+        [void][Windows.Forms.MessageBox]::Show($message,$title)
     }
-    [void][Windows.Forms.MessageBox]::Show($message,$title)
 } catch {
-    [void][Windows.Forms.MessageBox]::Show("Uninstall did not finish.`n$($_.Exception.Message)",$title,'OK','Warning')
+    $exitCode = 1
+    if ($Silent) { [Console]::Error.WriteLine($_.Exception.Message) }
+    else { [void][Windows.Forms.MessageBox]::Show("Uninstall did not finish.`n$($_.Exception.Message)",$title,'OK','Warning') }
 } finally {
     if ($locked) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
 }
+if ($exitCode) { exit $exitCode }

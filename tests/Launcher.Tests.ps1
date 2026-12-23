@@ -28,7 +28,8 @@ foreach ($run in 1,2) {
     } until ($child.MainWindowTitle -eq 'Whisper Windows Setup' -and $first.MainWindowHandle -eq [IntPtr]::Zero)
     $ready=$timer.ElapsedMilliseconds
     if (!$duplicate.WaitForExit(5000) -or $duplicate.ExitCode -ne 0) {throw 'Duplicate setup'}
-    if ($child.Count -ne 1 -or !$child.Path.StartsWith("$env:TEMP\WhisperSetup-")) {throw 'Unexpected child'}
+    $tempLong=(Get-Item -LiteralPath $env:TEMP).FullName.TrimEnd('\')
+    if ($child.Count -ne 1 -or !$child.Path.StartsWith("$tempLong\WhisperSetup-",[StringComparison]::OrdinalIgnoreCase)) {throw 'Unexpected child'}
     $hostFolder=Split-Path $child.Path
     if (![SetupProbe]::PostMessage($child.MainWindowHandle,16,0,0)) {throw 'Could not dismiss setup'}
     if (!$first.WaitForExit(10000) -or $first.ExitCode -ne 0 -or (Test-Path -LiteralPath $hostFolder)) {throw 'Cleanup failed'}

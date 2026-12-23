@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 
 namespace WhisperWindows;
 
@@ -110,46 +111,45 @@ internal static partial class LocalSummary
         }
         catch
         {
-            foreach(var file in written) File.Delete(file);
-            if(!Directory.EnumerateFileSystemEntries(to).Any()) Directory.Delete(to);
+            foreach(var file in written)
+                try { File.Delete(file); } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
+            try { if(Directory.Exists(to) && !Directory.EnumerateFileSystemEntries(to).Any()) Directory.Delete(to); }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
             throw;
         }
     }
 
-    internal static void ExtractServer(string path,CancellationToken token)
+    private static string BundledServer()
     {
-        using(var zip=typeof(LocalSummary).Assembly.GetManifestResourceStream("llama.zip")
-            ?? throw new IOException("Reinstall Whisper Windows to restore llama.cpp."))
-        using(var archive=new ZipArchive(zip,ZipArchiveMode.Read))
-        foreach(var item in archive.Entries)
+        var bundled=Path.Combine(AppContext.BaseDirectory,"llama");
+        CheckPath(bundled);
+        foreach(var name in new[]{"llama-server.exe","mtmd.dll"})
         {
-            token.ThrowIfCancellationRequested();
-            if(item.Name.EndsWith("-impl.dll") && item.Name!="llama-server-impl.dll") continue;
-            if(item.FullName!=item.Name || !(item.Name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)
-                || item.Name=="llama-server.exe" || item.Name.StartsWith("LICENSE"))) continue;
-            item.ExtractToFile(Path.Combine(path,item.Name));
+            var file=Path.Combine(bundled,name);
+            if(!File.Exists(file)) throw new IOException("Reinstall Whisper Windows to restore llama.cpp.");
+            CheckPath(file);
         }
-        if(!File.Exists(Path.Combine(path,"llama-server.exe"))) throw new IOException("Missing llama.cpp server.");
-        if(!File.Exists(Path.Combine(path,"mtmd.dll"))) throw new IOException("Missing llama.cpp audio support.");
+        return bundled;
     }
 
-    // Reuse the installed server when possible. Excerpts-only users and older
-    // installs can run the same embedded archive without modifying any receipt.
-    internal static async Task WithServer(string? installed,Func<string,Task> action,CancellationToken token)
+    internal static void ExtractServer(string path,CancellationToken token)
     {
-        if(installed!=null && File.Exists(Path.Combine(installed,"mtmd.dll")) &&
-            File.Exists(Path.Combine(installed,"llama-server.exe")))
+        foreach(var file in Directory.EnumerateFiles(BundledServer()))
         {
-            await action(installed);
-            return;
+            token.ThrowIfCancellationRequested();
+            var name=Path.GetFileName(file);
+            if(!IsLlamaRuntimeFile(name)) continue;
+            CheckPath(file);
+            File.Copy(file,Path.Combine(path,name));
         }
-        string path=Directory.CreateTempSubdirectory("WhisperASR-").FullName;
-        try
-        {
-            ExtractServer(path,token);
-            await action(path);
-        }
-        finally { Discard(path); }
+    }
+
+    // Qwen ASR can use the packaged server even without a summary model.
+    internal static Task WithServer(string? installed,Func<string,Task> action,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return action(installed!=null && File.Exists(Path.Combine(installed,"mtmd.dll")) &&
+            File.Exists(Path.Combine(installed,"llama-server.exe")) ? installed : BundledServer());
     }
 
     internal static async Task<string> InstallLlama(string root,string tag,IProgress<string> progress,CancellationToken token,string? backend=null)
@@ -173,11 +173,13 @@ internal static partial class LocalSummary
         }
         catch
         {
-            for(int attempt=0;;attempt++)
+            for(int attempt=0;attempt<5;attempt++)
             {
                 try { Discard(path); break; }
-                catch(Exception ex) when(attempt<4 && ex is IOException or UnauthorizedAccessException)
-                { await Task.Delay(300); }
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+                {
+                    if(attempt<4) await Task.Delay(300);
+                }
             }
             throw;
         }
@@ -187,8 +189,87 @@ internal static partial class LocalSummary
     {
         try { if(!child.HasExited) child.Kill(entireProcessTree:true); }
         catch(InvalidOperationException) { }
-        catch(System.ComponentModel.Win32Exception) when(child.HasExited) { }
+        catch(System.ComponentModel.Win32Exception) { }
     }
+
+    internal sealed class KillOnCloseJob : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public KillOnCloseJob() : base(true) { }
+        protected override bool ReleaseHandle() => CloseHandle(handle);
+
+        internal static KillOnCloseJob? TryAttach(Process child)
+        {
+            KillOnCloseJob? job = null;
+            try
+            {
+                job = CreateJobObjectW(IntPtr.Zero, null);
+                if (job.IsInvalid) { job.Dispose(); return null; }
+                var info = new JobObjectExtendedLimitInformation
+                {
+                    BasicLimitInformation = new JobObjectBasicLimitInformation { LimitFlags = 0x00002000 } // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                };
+                int length = Marshal.SizeOf<JobObjectExtendedLimitInformation>();
+                if (!SetInformationJobObject(job, 9, ref info, (uint)length) ||
+                    !AssignProcessToJobObject(job, child.Handle))
+                {
+                    job.Dispose();
+                    return null;
+                }
+                return job;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                job?.Dispose();
+                return null;
+            }
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectBasicLimitInformation
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public nuint MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public nuint Affinity;
+        public uint PriorityClass, SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+        public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectExtendedLimitInformation
+    {
+        public JobObjectBasicLimitInformation BasicLimitInformation;
+        public IoCounters IoInfo;
+        public nuint ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern KillOnCloseJob CreateJobObjectW(IntPtr attributes, string? name);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetInformationJobObject(KillOnCloseJob job, int infoClass, ref JobObjectExtendedLimitInformation info, uint length);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(KillOnCloseJob job, IntPtr process);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    private static bool IsLlamaRuntimeFile(string name) =>
+        !(name.EndsWith("-impl.dll",StringComparison.OrdinalIgnoreCase) && !name.Equals("llama-server-impl.dll",StringComparison.OrdinalIgnoreCase)) &&
+        (name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase) || name=="llama-server.exe" || name.StartsWith("LICENSE"));
 
     internal sealed class ServerLifetime : IAsyncDisposable
     {
@@ -238,14 +319,17 @@ internal static partial class LocalSummary
             listener.Start();
             var port=((IPEndPoint)listener.LocalEndpoint).Port;
             listener.Stop();
-            var key=Guid.NewGuid().ToString("N");
-            var alias=Guid.NewGuid().ToString("N");
+            var key=RandomNumberGenerator.GetHexString(32);
+            var alias=RandomNumberGenerator.GetHexString(32);
             var info=new ProcessStartInfo(Path.Combine(path,"llama-server.exe"))
                 {WorkingDirectory=path,UseShellExecute=false,CreateNoWindow=true};
-            foreach(var name in info.Environment.Keys.Where(x=>x.StartsWith("LLAMA_ARG_",StringComparison.OrdinalIgnoreCase)).ToArray())
+            foreach(var name in info.Environment.Keys.Where(x=>
+                x.StartsWith("LLAMA_",StringComparison.OrdinalIgnoreCase) ||
+                x.StartsWith("HF_",StringComparison.OrdinalIgnoreCase)).ToArray())
                 info.Environment.Remove(name);
+            info.Environment["LLAMA_API_KEY"]=key;
             foreach(var arg in new[]{"--model",model,"--host","127.0.0.1","--port",port.ToString(),
-                "--alias",alias,"--api-key",key,"--offline","--no-webui","--no-slots","--parallel","1",
+                "--alias",alias,"--offline","--no-webui","--no-slots","--parallel","1",
                 "--ctx-size",ContextSize.ToString(System.Globalization.CultureInfo.InvariantCulture),"--cache-ram","0","--threads",Math.Clamp(Environment.ProcessorCount/2,1,8).ToString()})
                 info.ArgumentList.Add(arg);
             if(projector==null)
@@ -272,6 +356,7 @@ internal static partial class LocalSummary
             client.DefaultRequestHeaders.Authorization=new("Bearer",key);
             await using var server=new ServerLifetime(info,token);
             var child=server.Child;
+            using var job=KillOnCloseJob.TryAttach(child);
             if(options?.Diagnostic is {} diagnostic)
             {
                 child.ErrorDataReceived+=(_,e)=>{ if(e.Data is string line) diagnostic(line); };
@@ -286,21 +371,27 @@ internal static partial class LocalSummary
                 using var startup=CancellationTokenSource.CreateLinkedTokenSource(token);
                 startup.CancelAfter(TimeSpan.FromMinutes(2));
                 bool ready=false;
-                while(!child.HasExited)
+                try
                 {
-                    try
+                    while(!child.HasExited)
                     {
-                        using var response=await client.GetAsync("models",startup.Token);
-                        if(response.IsSuccessStatusCode)
+                        try
                         {
-                            using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(startup.Token));
-                            if(json.RootElement.GetProperty("data").EnumerateArray().Any(m=>m.GetProperty("id").GetString()==alias))
-                            { ready=true;break; }
+                            using var response=await client.GetAsync("models",startup.Token);
+                            if(response.IsSuccessStatusCode)
+                            {
+                                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(startup.Token));
+                                if(json.RootElement.TryGetProperty("data",out var data) && data.ValueKind==JsonValueKind.Array &&
+                                    data.EnumerateArray().Any(m=>m.TryGetProperty("id",out var idProp) && idProp.GetString()==alias))
+                                { ready=true;break; }
+                            }
                         }
+                        catch(HttpRequestException) {}
+                        catch(JsonException) {}
+                        await Task.Delay(250,startup.Token);
                     }
-                    catch(HttpRequestException ex) when(ex.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionRefused }) {}
-                    await Task.Delay(250,startup.Token);
                 }
+                catch(OperationCanceledException) when(!token.IsCancellationRequested) { }
                 if(!ready || child.HasExited) continue;
                 Notes.PrivateClient.Value=client;
                 Notes.RetryOnCpu.Value=attempt==0;

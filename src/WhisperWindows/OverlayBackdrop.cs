@@ -15,14 +15,34 @@ internal static class OverlayBackdrop
     private const int DesktopAcrylic = 3;
     private const int AccentPolicyAttribute = 19;
 
-    public static bool Apply(IntPtr window, bool lightTheme)
+    public static bool Apply(IntPtr window, bool lightTheme, uint? tintOverride = null, bool blur = true)
     {
-        var modernWindows = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
+        var win11Corners = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+        var modernBackdrop = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
         SetAttribute(window, DisableSystemTransitions, 1); // This overlay animates its own visible bounds.
-        if (modernWindows)
+        if (win11Corners)
         {
-            SetAttribute(window, WindowCorners, 2); // DWMWCP_ROUND
+            // Vector capsule pills (Studio, Halo, Island) render their own rounded silhouette with
+            // per-pixel alpha, so disable DWM's 8px rounded frame/shadow box behind them.
+            SetAttribute(window, WindowCorners, blur ? 2 : 1); // DWMWCP_ROUND : DWMWCP_DONOTROUND
             SetAttribute(window, BorderColor, unchecked((int)0xFFFFFFFE)); // Suppress the native frame outline.
+        }
+
+        if (!blur)
+        {
+            TryApplyAccent(window, default);
+            if (modernBackdrop) SetAttribute(window, SystemBackdrop, NoBackdrop);
+            if (SystemParameters.HighContrast)
+            {
+                var opaque = default(Margins);
+                DwmExtendFrameIntoClientArea(window, in opaque);
+                RefreshFrame(window);
+                return false;
+            }
+            var sheet = new Margins(-1, -1, -1, -1);
+            bool ok = DwmExtendFrameIntoClientArea(window, in sheet) >= 0;
+            RefreshFrame(window);
+            return ok;
         }
 
         if (TransparencyAllowed())
@@ -32,20 +52,31 @@ internal static class OverlayBackdrop
             {
                 // The system backdrop can turn solid on an inactive HWND. Try the window's blur
                 // accent first so the overlay can keep its glass without taking keyboard focus.
-                if (modernWindows) SetAttribute(window, SystemBackdrop, NoBackdrop);
-                var tint = lightTheme ? 0x70FFF8F5u : 0x64291E19u; // AABBGGRR
-                if (TryApplyAccent(window, new AccentPolicy(4, modernWindows ? 2 : 0, tint, 0)))
+                if (modernBackdrop) SetAttribute(window, SystemBackdrop, NoBackdrop);
+                var tint = tintOverride ?? (lightTheme ? 0x62FBF9F6u : 0x58241C16u); // AABBGGRR neutral cool glass
+                if (TryApplyAccent(window, new AccentPolicy(4, win11Corners ? 2 : 0, tint, 0)))
+                {
+                    RefreshFrame(window);
                     return true;
-                if (modernWindows && SetAttribute(window, SystemBackdrop, DesktopAcrylic)) return true;
+                }
+                if (modernBackdrop && SetAttribute(window, SystemBackdrop, DesktopAcrylic))
+                {
+                    RefreshFrame(window);
+                    return true;
+                }
             }
         }
 
         TryApplyAccent(window, default);
-        if (modernWindows) SetAttribute(window, SystemBackdrop, NoBackdrop);
+        if (modernBackdrop) SetAttribute(window, SystemBackdrop, NoBackdrop);
         var normal = default(Margins);
         DwmExtendFrameIntoClientArea(window, in normal);
+        RefreshFrame(window);
         return false;
     }
+
+    private static void RefreshFrame(IntPtr window) =>
+        SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, 0x0037); // NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED
 
     internal static bool ApplyWindow(IntPtr handle, bool dark)
     {
@@ -95,15 +126,23 @@ internal static class OverlayBackdrop
     private static bool SetAttribute(IntPtr window, int attribute, int value) =>
         DwmSetWindowAttribute(window, attribute, in value, sizeof(int)) >= 0;
 
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("user32.dll")]
     private static extern bool SetWindowCompositionAttribute(IntPtr window, in CompositionAttribute attribute);
 
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, in int value, int size);
 
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("dwmapi.dll")]
     private static extern int DwmExtendFrameIntoClientArea(IntPtr window, in Margins margins);
 
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll")]
     private static extern bool GetSystemPowerStatus(out PowerStatus status);
 

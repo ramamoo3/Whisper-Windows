@@ -8,15 +8,29 @@ namespace WhisperWindows;
 
 // A bounded second copy only while CC is open. The capture callback never waits
 // for resampling, inference, the UI or a slow reader.
-internal sealed class CaptionAudio(WaveFormat format)
+internal sealed class CaptionAudio(WaveFormat format, Stopwatch? clock = null)
 {
     private readonly byte[] ring=new byte[checked(format.AverageBytesPerSecond*6)];
     private int cursor,count;
+    private long lastWriteMs;
+    private long windowStartMs;
+
     internal void Push(byte[] data,int length)
     {
         if(!Monitor.TryEnter(ring)) return;
         try
         {
+            if(clock != null && length > 0)
+            {
+                long nowMs = clock.ElapsedMilliseconds;
+                if(count == 0) windowStartMs = nowMs;
+                else if(lastWriteMs > 0 && nowMs - lastWriteMs > 200)
+                {
+                    int gapBytes = (int)Math.Min(ring.Length, ((nowMs - lastWriteMs) * format.AverageBytesPerSecond / 1000) / format.BlockAlign * format.BlockAlign);
+                    if(gapBytes > 0) WriteZeros(gapBytes);
+                }
+                lastWriteMs = nowMs;
+            }
             int size=Math.Min(length,ring.Length);
             int first=Math.Min(size,ring.Length-cursor);
             Buffer.BlockCopy(data,length-size,ring,cursor,first);
@@ -27,25 +41,52 @@ internal sealed class CaptionAudio(WaveFormat format)
         finally { Monitor.Exit(ring); }
     }
 
+    private void WriteZeros(int length)
+    {
+        int size = Math.Min(length, ring.Length);
+        int first = Math.Min(size, ring.Length - cursor);
+        Array.Clear(ring, cursor, first);
+        if (size > first) Array.Clear(ring, 0, size - first);
+        count = Math.Min(count + size, ring.Length);
+        cursor = (cursor + size) % ring.Length;
+    }
+
     internal int Mix(float[] mix)
     {
         byte[] copy;
+        int leadSamples = 0;
         lock(ring)
         {
             if(count==0) return 0;
+            if(clock != null && windowStartMs > 0)
+            {
+                long ageMs = Math.Clamp(clock.ElapsedMilliseconds - windowStartMs, 0, 6000);
+                double audioMs = count * 1000.0 / Math.Max(1, format.AverageBytesPerSecond);
+                double leadMs = Math.Max(0, ageMs - audioMs);
+                leadSamples = Math.Clamp((int)(leadMs * 16), 0, mix.Length);
+            }
             copy=new byte[count];
             int start=(cursor-count+ring.Length)%ring.Length;
             int first=Math.Min(count,ring.Length-start);
             Buffer.BlockCopy(ring,start,copy,0,first);
             if(count>first) Buffer.BlockCopy(ring,0,copy,first,count-first);
             count=0;
+            lastWriteMs=0;
+            windowStartMs=0;
         }
         using var raw=new RawSourceWaveStream(copy,0,copy.Length,format);
         var mono=Meeting.Mono(raw.ToSampleProvider(),format);
         var samples=new float[mix.Length];
-        int n=mono.Read(samples,0,samples.Length);
-        for(int i=0;i<n;i++) mix[i]=Math.Clamp(mix[i]+samples[i],-1,1);
-        return n;
+        int total=0;
+        while(total<samples.Length)
+        {
+            int read=mono.Read(samples,total,samples.Length-total);
+            if(read==0) break;
+            total+=read;
+        }
+        int offset = Math.Min(leadSamples, Math.Max(0, mix.Length - total));
+        for(int i=0;i<total && offset+i<mix.Length;i++) mix[offset+i]=Math.Clamp(mix[offset+i]+samples[i],-1,1);
+        return Math.Min(mix.Length, offset + total);
     }
 }
 
@@ -99,37 +140,55 @@ public partial class MainWindow
         if(!_captionWorker.IsCompleted) { MeetingStatus.Text="Captions are stopping. Try again in a moment."; return; }
         var panel=new CaptionWindow {Owner=_floating,Icon=Icon};
         var cancel=CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
-        _captions=panel;
+        bool started=false;
         panel.Closed+=(_,_)=>
         {
-            _captions=null;
-            cancel.Cancel();
+            if(ReferenceEquals(_captions,panel)) _captions=null;
+            try { cancel.Cancel(); } catch(ObjectDisposedException) { }
             session.EnableCaptions(false);
-            cancel.Dispose();
         };
         try
         {
             session.EnableCaptions(true);
             _floating.PlaceCaptions(panel);
+            _captions=panel;
             panel.Show();
-            _captionWorker=RunCaptions(session,_model,panel,cancel.Token,RecognitionLanguage);
+            _captionWorker=RunCaptions(session,_model,panel,cancel,RecognitionLanguage,TextRules.BuildWhisperPrompt(_settings.Spellings));
+            started=true;
         }
-        catch(Exception) { panel.Close(); MeetingStatus.Text="Live captions unavailable. Recording continues."; }
+        catch(Exception)
+        {
+            if(!started)
+            {
+                if(ReferenceEquals(_captions,panel)) _captions=null;
+                session.EnableCaptions(false);
+                try { panel.Close(); } catch(Exception) { }
+                try { cancel.Cancel(); } catch(ObjectDisposedException) { }
+                cancel.Dispose();
+            }
+            MeetingStatus.Text="Live captions unavailable. Recording continues.";
+        }
     }
 
     // 384 audio tokens cover the complete six-second ring plus a margin.
-    internal static WhisperProcessor CreateCaptionProcessor(WhisperFactory model,string language="auto") =>
-        SpeechLanguage.Builder(model,language).WithAudioContextSize(384).WithNoContext()
-            .WithThreads(Math.Clamp(Environment.ProcessorCount/3,1,4)).Build();
-
-    private static async Task RunCaptions(Meeting session,IDisposable model,CaptionWindow panel,CancellationToken token,string language)
+    internal static WhisperProcessor CreateCaptionProcessor(WhisperFactory model, string language="auto", string? prompt = null)
     {
+        var builder = SpeechLanguage.Builder(model,language).WithAudioContextSize(384).WithNoContext()
+            .WithThreads(Math.Clamp(Environment.ProcessorCount/3,1,4));
+        if (!string.IsNullOrEmpty(prompt)) builder.WithPrompt(prompt);
+        return builder.Build();
+    }
+
+    private static async Task RunCaptions(Meeting session,IDisposable model,CaptionWindow panel,CancellationTokenSource cancel,string language,string? prompt)
+    {
+        var token=cancel.Token;
         try
         {
             var history=new CaptionHistory();
             await Task.Run(async ()=>
             {
-                using var processor=model is WhisperFactory whisper ? CreateCaptionProcessor(whisper,language) : null;
+                using var processor=model is WhisperFactory whisper ? CreateCaptionProcessor(whisper,language,prompt) : null;
+                await panel.Dispatcher.InvokeAsync(()=>{ if(!token.IsCancellationRequested) panel.Publish(""); });
                 using var cadence=new PeriodicTimer(TimeSpan.FromSeconds(3));
                 int slow=0;
                 while(await cadence.WaitForNextTickAsync(token))
@@ -137,7 +196,7 @@ public partial class MainWindow
                     var watch=Stopwatch.StartNew();
                     var audio=session.CaptionChunk();
                     string text="";
-                    if(audio.Length>3200 && audio.Any(s=>Math.Abs(s)>.006))
+                    if(audio.Length>3200 && audio.AsSpan().ContainsAnyExceptInRange(-.002f,.002f))
                     {
                         if(model is ParakeetSpeech parakeet)
                             text=string.Join(" ",(await parakeet.Decode(audio,token)).Select(s=>s.Text));
@@ -150,12 +209,12 @@ public partial class MainWindow
                         if(++slow>=2)
                         {
                             session.EnableCaptions(false);
-                            await panel.Dispatcher.InvokeAsync(()=>panel.Publish("Captions paused because this model cannot keep up. Try Tiny English for your next recording. Your meeting is still recording."));
+                            await panel.Dispatcher.InvokeAsync(()=>{ if(!token.IsCancellationRequested) panel.Publish("Captions paused because this model cannot keep up. Try Tiny English for your next recording. Your meeting is still recording."); });
                             return;
                         }
                     }
                     else slow=0;
-                    if(history.Add(session.Elapsed,text.Trim()))
+                    if(history.Add(session.Elapsed,TextRules.CollapseRepeatedSentences(text.Trim())))
                     {
                         var snapshot=history.ToString();
                         await panel.Dispatcher.InvokeAsync(()=>{ if(!token.IsCancellationRequested) panel.Publish(snapshot); });
@@ -164,6 +223,14 @@ public partial class MainWindow
             },token);
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested) { }
-        catch(Exception) { if(!token.IsCancellationRequested) { session.EnableCaptions(false); panel.Publish("Captions unavailable. Recording continues. Close and reopen CC to retry."); } }
+        catch(Exception)
+        {
+            if(!token.IsCancellationRequested)
+            {
+                session.EnableCaptions(false);
+                await panel.Dispatcher.InvokeAsync(()=>{ if(!token.IsCancellationRequested) panel.Publish("Captions unavailable. Recording continues. Close and reopen CC to retry."); });
+            }
+        }
+        finally { cancel.Dispose(); }
     }
 }

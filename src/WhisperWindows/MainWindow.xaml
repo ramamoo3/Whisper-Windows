@@ -18,10 +18,38 @@
    <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}"/>
    <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}"/>
    <Setter Property="BorderThickness" Value="1"/>
-   <Setter Property="CornerRadius" Value="6"/>
+   <Setter Property="CornerRadius" Value="8"/>
    <Setter Property="Padding" Value="9,4"/>
    <Setter Property="Margin" Value="12,0,0,0"/>
    <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style x:Key="StyleTile" TargetType="RadioButton">
+   <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="RadioButton">
+      <Grid Margin="2">
+       <Border x:Name="Wash" CornerRadius="8" Background="Transparent"/>
+       <Border x:Name="Ring" CornerRadius="8" BorderThickness="1" BorderBrush="Transparent" Opacity="0.48"/>
+       <ContentPresenter Margin="4,5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Grid>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Wash" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/></Trigger>
+       <Trigger Property="IsChecked" Value="True">
+        <Setter TargetName="Wash" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+        <Setter TargetName="Wash" Property="Opacity" Value="0.14"/>
+        <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+       </Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True">
+        <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+        <Setter TargetName="Ring" Property="Opacity" Value="1"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
   </Style>
   <Style x:Key="Level" TargetType="RadioButton">
    <Setter Property="GroupName" Value="CleanupLevel"/>
@@ -29,7 +57,7 @@
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="RadioButton">
-      <Border x:Name="Tile" CornerRadius="6" Margin="2" Padding="6,7" BorderThickness="1" BorderBrush="Transparent" Background="Transparent">
+      <Border x:Name="Tile" CornerRadius="7" Margin="2" Padding="6,7" BorderThickness="1" BorderBrush="Transparent" Background="Transparent">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
@@ -79,7 +107,7 @@
     <Setter.Value>
      <ControlTemplate TargetType="Button">
       <Border x:Name="ActionSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-              BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
@@ -136,8 +164,8 @@
     <Setter.Value>
      <ControlTemplate TargetType="Button">
       <Grid Background="Transparent">
-       <Ellipse x:Name="Ring" Fill="#23F24555" Stroke="#80EF485A" StrokeThickness="1"/>
-       <Ellipse x:Name="Disc" Margin="7" Stroke="#70FFFFFF" StrokeThickness="1">
+       <Ellipse x:Name="Ring" Fill="#1DF24555" Stroke="#50EF485A" StrokeThickness="1"/>
+       <Ellipse x:Name="Disc" Margin="7" Stroke="#55FFFFFF" StrokeThickness="1">
         <Ellipse.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0.65,1">
          <GradientStop Color="#FF6464"/><GradientStop Color="#DA234A" Offset="1"/>
         </LinearGradientBrush></Ellipse.Fill>
@@ -163,7 +191,7 @@
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="RadioButton">
-      <Border x:Name="Surface" Background="Transparent" BorderThickness="1" CornerRadius="9">
+      <Border x:Name="Surface" Background="Transparent" BorderThickness="1" CornerRadius="8">
        <Grid>
         <Border x:Name="Marker" Width="3" Height="16" HorizontalAlignment="Left" CornerRadius="2"
          Background="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed"/>
@@ -193,7 +221,7 @@
     <Setter.Value>
      <ControlTemplate TargetType="TextBox">
       <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-              BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7">
+              BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
        <ScrollViewer x:Name="PART_ContentHost" Margin="6,0" VerticalAlignment="Center"
                      HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
       </Border>
@@ -273,7 +301,7 @@
   </DockPanel>
   <Grid Grid.Column="1" Margin="22,0,18,0">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-   <TextBlock x:Name="PageTitle" Text="Dictation" FontSize="30" FontWeight="SemiBold" Margin="0,21,0,18"/>
+   <TextBlock x:Name="PageTitle" Text="Record" FontSize="30" FontWeight="SemiBold" Margin="0,21,0,18"/>
    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
     <Grid Visibility="{Binding Visibility,ElementName=SettingsPage}" Margin="0,0,6,0">
      <ComboBox x:Name="SectionPicker" Width="192" SelectedIndex="0" SelectionChanged="SectionPicker_Changed"
@@ -538,7 +566,7 @@
        </DataTemplate>
       </ListBox.ItemTemplate>
      </ListBox>
-     <Border Grid.Column="1" Margin="12,0,0,0" Visibility="{Binding Visibility,ElementName=Preview}" CornerRadius="10" BorderThickness="1"
+     <Border Grid.Column="1" Margin="12,0,0,0" Visibility="{Binding Visibility,ElementName=Preview}" CornerRadius="14" BorderThickness="1"
              Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
       <RichTextBox x:Name="Preview" IsReadOnly="True" IsDocumentEnabled="False" VerticalScrollBarVisibility="Auto" Padding="18,14" Background="Transparent" BorderThickness="0" IsUndoEnabled="False" AutomationProperties.Name="Note contents">
        <RichTextBox.Template><ControlTemplate TargetType="RichTextBox"><ScrollViewer x:Name="PART_ContentHost" Margin="0,4" Focusable="False"/></ControlTemplate></RichTextBox.Template>
@@ -656,7 +684,7 @@
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Select the misheard phrase in History and choose Teach spelling. Check both spellings, then choose Learn. Use Suggest from this session to find repeated names, or forget a correction in Dictionary. Rules apply to future dictations and meetings on this PC. Saved notes stay intact."/>
        </Expander>
        <Expander x:Name="FolderGuide" Header="Where do my files go?" Margin="0,2">
-        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Notes folder — Saved meetings and dictations are Markdown files. Changing this folder leaves existing notes where they are.&#xA;&#xA;Models — Speech and speaker files live here. LocalSummaries contains the active summary model and llama.cpp. Use Change under Storage to move them together.&#xA;&#xA;App data — Settings, shortcuts, bar position and local usage totals. Temp holds meeting audio during processing. Dictation audio stays in memory."/>
+        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Notes folder — Saved meetings and dictations are Markdown files. Changing this folder leaves existing notes where they are.&#xA;&#xA;Models — Speech and speaker files live here. LocalSummaries contains the active summary model and llama.cpp. Use Change under Storage to move them together.&#xA;&#xA;App data — Settings, shortcuts, learned spellings, bar position and local usage totals (in plain-text settings.json). Temp holds meeting audio during processing. Dictation audio stays in memory; dictated text is also placed on the Windows clipboard."/>
        </Expander>
        <Expander Header="How do I switch models?" Margin="0,2">
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Select a model and choose Download &amp; use. Keep enough free space for both copies during the switch. After verification and setup, the previous app-managed model is removed. Transcript only and Source excerpts need no summary model."/>
@@ -668,7 +696,7 @@
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="The microphone has been quiet. Check mute, Windows microphone access and the selected input. PC playback is monitored separately. A warning does not stop the recording."/>
        </Expander>
        <Expander Header="How do I uninstall Whisper Windows?" Margin="0,2">
-        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Save any session dictations you want to keep. Quit Whisper Windows from the system tray. In Windows Settings, open Apps → Installed apps → Whisper Windows → Uninstall. Leave personal file options unchecked to keep your notes and recordings. Setup removes the app, settings and verified model files."/>
+        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Save any session dictations you want to keep. Quit Whisper Windows from the system tray. In Windows Settings, open Apps → Installed apps → Whisper Windows → Uninstall. Leave personal file options unchecked to keep your notes and recordings. The uninstaller removes the app, settings and verified model files."/>
        </Expander>
       </StackPanel>
      </Border>
@@ -679,34 +707,208 @@
      <TextBlock Text="General" Margin="0,0,0,8" Style="{StaticResource Section}"/>
      <Border Style="{StaticResource SettingRow}">
       <StackPanel>
-      <Grid>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
        <DockPanel>
-        <ComboBox x:Name="AnimationChoice" MinWidth="150" DockPanel.Dock="Right" AutomationProperties.Name="Visual theme"/>
-        <TextBlock Text="App and recorder theme" VerticalAlignment="Center" FontWeight="SemiBold"/>
+        <ComboBox MinWidth="156" DockPanel.Dock="Right" x:Name="Theme" SelectionChanged="Theme_Changed" AutomationProperties.Name="Appearance"/>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+         <TextBlock Text="Appearance" FontWeight="SemiBold"/>
+         <TextBlock Text="Match Windows or pick Light or Dark mode." Style="{StaticResource Secondary}" FontSize="12"/>
+        </StackPanel>
        </DockPanel>
-       <DockPanel Grid.Row="1" Margin="0,9,0,0">
+       <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="0,14"/>
+       <DockPanel>
+        <ComboBox x:Name="AnimationChoice" MinWidth="156" DockPanel.Dock="Right" AutomationProperties.Name="App color theme"/>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+         <TextBlock Text="App theme" FontWeight="SemiBold"/>
+         <TextBlock Text="Colors the app window, sidebar, buttons, and meeting stage only." Style="{StaticResource Secondary}" FontSize="12"/>
+        </StackPanel>
+       </DockPanel>
+       <DockPanel Margin="0,10,0,0">
         <Button DockPanel.Dock="Right" VerticalAlignment="Center" Content="Preview" Click="PreviewAnimation_Click"
-         ToolTip="Preview recording and transcription without using the microphone." AutomationProperties.Name="Preview animation without recording"/>
-        <Border DockPanel.Dock="Left" CornerRadius="14" Background="#080911" Width="112" Height="66" Margin="0,0,12,0">
-         <local:VoiceRibbon x:Name="SampleArt" Margin="9,4" ClipToBounds="True"/>
+                ToolTip="Preview the app meeting stage wave without recording."
+                AutomationProperties.Name="Preview app theme"/>
+        <Border x:Name="SampleArtFrame" DockPanel.Dock="Left" CornerRadius="10" Background="#E610131D" BorderThickness="1" BorderBrush="#26FFFFFF"
+                Width="104" Height="46" Margin="0,0,12,0">
+         <local:VoiceRibbon x:Name="SampleArt" Margin="6,2" ClipToBounds="True"/>
         </Border>
-        <TextBlock x:Name="SampleHint" VerticalAlignment="Center" Style="{StaticResource Secondary}" Margin="0,0,9,0"
-          Text="App colors, recording and transcription."/>
+        <TextBlock x:Name="SampleHint" VerticalAlignment="Center" Style="{StaticResource Secondary}" FontSize="12.5"
+                   Text="App window and meeting stage."/>
        </DockPanel>
-      </Grid>
-      <TextBlock Text="Dictation indicator" FontWeight="SemiBold" Margin="0,14,0,4"/>
-      <CheckBox x:Name="FollowCursor" Content="Follow the cursor" Click="Indicator_Click"/>
-      <CheckBox x:Name="CompactIndicator" Content="Compact waveform with timer (OG)" Click="Indicator_Click"/>
       </StackPanel>
      </Border>
      <Border Style="{StaticResource SettingRow}">
-      <DockPanel>
-       <TextBlock DockPanel.Dock="Left" Text="&#xE7F4;" Style="{StaticResource Icon}" Width="33"/>
-       <CheckBox x:Name="StartupCheckbox" DockPanel.Dock="Right" Style="{StaticResource SettingsSwitch}" VerticalAlignment="Center"
-        AutomationProperties.Name="Launch Whisper Windows when I sign in" Checked="StartupCheckbox_Changed" Unchecked="StartupCheckbox_Changed"/>
-       <TextBlock Text="Launch at sign-in" VerticalAlignment="Center" TextWrapping="Wrap"/>
-      </DockPanel>
+      <StackPanel>
+       <DockPanel Margin="0,0,0,10">
+        <ComboBox x:Name="IndicatorThemeChoice" MinWidth="156" DockPanel.Dock="Right" AutomationProperties.Name="Recording indicator theme"/>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+         <TextBlock Text="Recording indicator" FontWeight="SemiBold"/>
+         <TextBlock Text="Independent from app theme. Pick Match app if you want them linked." Style="{StaticResource Secondary}" FontSize="12"/>
+        </StackPanel>
+       </DockPanel>
+       <DockPanel Margin="0,0,0,10">
+        <ComboBox x:Name="ProcessingThemeChoice" MinWidth="156" DockPanel.Dock="Right" AutomationProperties.Name="Transcribing animation"/>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+         <TextBlock Text="Transcribing animation" FontWeight="SemiBold"/>
+         <TextBlock Text="Custom spinning ring or ribbon while transcribing." Style="{StaticResource Secondary}" FontSize="12"/>
+        </StackPanel>
+       </DockPanel>
+       <TextBlock Text="Style" FontWeight="SemiBold" Margin="0,4,0,8"/>
+       <Border CornerRadius="10" Padding="4" Background="{DynamicResource ControlFillColorDefaultBrush}"
+               BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+        <UniformGrid x:Name="OverlayStyleChoice" Columns="4" AutomationProperties.Name="Recording indicator style">
+         <RadioButton GroupName="IndicatorStyle" Style="{StaticResource StyleTile}" Tag="Frosted" Checked="OverlayStyleTile_Checked">
+          <StackPanel HorizontalAlignment="Center" Margin="0,3">
+           <Viewbox Height="24" StretchDirection="DownOnly" HorizontalAlignment="Center">
+            <Border x:Name="ThumbFrosted" Width="76" Height="26" CornerRadius="10" BorderThickness="1">
+             <Grid>
+              <local:VoiceRibbon x:Name="ThumbFrostedRibbon" Margin="2,1" ClipToBounds="True"/>
+              <Ellipse x:Name="ThumbFrostedWash" Width="32" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <TextBlock x:Name="ThumbFrostedText" Text="0:14" FontSize="9.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+             </Grid>
+            </Border>
+           </Viewbox>
+           <TextBlock Text="Frosted" FontSize="11.5" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+          </StackPanel>
+         </RadioButton>
+         <RadioButton GroupName="IndicatorStyle" Style="{StaticResource StyleTile}" Tag="Studio" Checked="OverlayStyleTile_Checked">
+          <StackPanel HorizontalAlignment="Center" Margin="0,3">
+           <Viewbox Height="24" StretchDirection="DownOnly" HorizontalAlignment="Center">
+            <local:OverlayVisual x:Name="ThumbStudio" Width="134" Height="32"/>
+           </Viewbox>
+           <TextBlock Text="Studio" FontSize="11.5" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+          </StackPanel>
+         </RadioButton>
+         <RadioButton GroupName="IndicatorStyle" Style="{StaticResource StyleTile}" Tag="Halo" Checked="OverlayStyleTile_Checked">
+          <StackPanel HorizontalAlignment="Center" Margin="0,3">
+           <Viewbox Height="24" StretchDirection="DownOnly" HorizontalAlignment="Center">
+            <local:OverlayVisual x:Name="ThumbHalo" Width="98" Height="30"/>
+           </Viewbox>
+           <TextBlock Text="Halo" FontSize="11.5" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+          </StackPanel>
+         </RadioButton>
+         <RadioButton GroupName="IndicatorStyle" Style="{StaticResource StyleTile}" Tag="Island" Checked="OverlayStyleTile_Checked">
+          <StackPanel HorizontalAlignment="Center" Margin="0,3">
+           <Viewbox Height="24" StretchDirection="DownOnly" HorizontalAlignment="Center">
+            <local:OverlayVisual x:Name="ThumbIsland" Width="130" Height="28"/>
+           </Viewbox>
+           <TextBlock Text="Island" FontSize="11.5" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+          </StackPanel>
+         </RadioButton>
+         <RadioButton GroupName="IndicatorStyle" Style="{StaticResource StyleTile}" Tag="Classic" Checked="OverlayStyleTile_Checked">
+          <StackPanel HorizontalAlignment="Center" Margin="0,3">
+           <Viewbox Height="24" StretchDirection="DownOnly" HorizontalAlignment="Center">
+            <Border x:Name="ThumbClassic" Width="120" Height="28" CornerRadius="11" BorderThickness="1" Padding="8,0">
+             <DockPanel>
+              <Ellipse x:Name="ThumbClassicDot" Width="6" Height="6" Fill="#EC484E" Margin="0,0,5,0"/>
+              <TextBlock x:Name="ThumbClassicText" DockPanel.Dock="Right" Text="0:14" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="4,0,0,0"/>
+              <local:VoiceRibbon x:Name="ThumbClassicRibbon" Margin="0,2" ClipToBounds="True"/>
+             </DockPanel>
+            </Border>
+           </Viewbox>
+           <TextBlock Text="Classic" FontSize="11.5" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+          </StackPanel>
+         </RadioButton>
+         <RadioButton GroupName="IndicatorStyle" Style="{StaticResource StyleTile}" Tag="Helix" Checked="OverlayStyleTile_Checked"
+                      ToolTip="Muted double-helix dots. No timer or text.">
+          <StackPanel HorizontalAlignment="Center" Margin="0,3">
+           <Viewbox Height="24" StretchDirection="DownOnly" HorizontalAlignment="Center">
+            <local:OverlayVisual x:Name="ThumbHelix" Width="92" Height="28"/>
+           </Viewbox>
+           <TextBlock Text="Helix" FontSize="11.5" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+          </StackPanel>
+         </RadioButton>
+         <RadioButton GroupName="IndicatorStyle" Style="{StaticResource StyleTile}" Tag="Stream" Checked="OverlayStyleTile_Checked"
+                      ToolTip="Muted point cloud narrowing into a stream. No timer or text.">
+          <StackPanel HorizontalAlignment="Center" Margin="0,3">
+           <Viewbox Height="24" StretchDirection="DownOnly" HorizontalAlignment="Center">
+            <local:OverlayVisual x:Name="ThumbStream" Width="112" Height="30"/>
+           </Viewbox>
+           <TextBlock Text="Stream" FontSize="11.5" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+          </StackPanel>
+         </RadioButton>
+        </UniformGrid>
+       </Border>
+       <StackPanel Margin="0,14,0,0">
+        <TextBlock Text="Position" FontWeight="SemiBold"/>
+        <Border HorizontalAlignment="Left" Margin="0,8,0,6" CornerRadius="8" Background="{DynamicResource ControlFillColorDefaultBrush}"
+                BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+         <UniformGrid x:Name="OverlayPositionChoice" Rows="1" AutomationProperties.Name="Recording indicator position">
+          <RadioButton GroupName="IndicatorPosition" Style="{StaticResource Level}" FontSize="12.5" Content="Near text box" Padding="10,0" Checked="OverlayPositionTile_Checked"/>
+          <RadioButton GroupName="IndicatorPosition" Style="{StaticResource Level}" FontSize="12.5" Content="Follow cursor" Padding="10,0" Checked="OverlayPositionTile_Checked"/>
+          <RadioButton GroupName="IndicatorPosition" Style="{StaticResource Level}" FontSize="12.5" Content="Bottom center" Padding="10,0" Checked="OverlayPositionTile_Checked"/>
+         </UniformGrid>
+        </Border>
+        <TextBlock x:Name="OverlayPreviewHint" Style="{StaticResource Secondary}" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
+       </StackPanel>
+       <Border CornerRadius="12" Margin="0,14,0,0" Padding="14,10"
+               Background="{DynamicResource ControlFillColorDefaultBrush}"
+               BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+        <DockPanel>
+         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+          <Button Content="Preview" Click="PreviewIndicator_Click" Margin="0,0,8,0"
+                  ToolTip="Animate the selected recording indicator right here."
+                  AutomationProperties.Name="Preview recording indicator"/>
+          <Button Content="Show on screen" Click="TestOverlayLive_Click"
+                  ToolTip="Pop up the live indicator at your chosen position for a few seconds without recording."
+                  AutomationProperties.Name="Show on screen, preview recording indicator"/>
+         </StackPanel>
+         <WrapPanel VerticalAlignment="Center">
+          <Border x:Name="OverlayPreviewFrame" Width="134" Height="32" CornerRadius="10"
+                  VerticalAlignment="Center" ClipToBounds="True" Margin="0,2,14,2">
+           <Grid>
+            <Border x:Name="OverlayPreviewSheen" CornerRadius="12">
+             <Border.Background>
+              <LinearGradientBrush StartPoint="0,0" EndPoint=".18,1">
+               <GradientStop Color="#14FFFFFF" Offset="0"/>
+               <GradientStop Color="#04FFFFFF" Offset=".36"/>
+               <GradientStop Color="#00080D16" Offset=".62"/>
+               <GradientStop Color="#14080D16" Offset="1"/>
+              </LinearGradientBrush>
+             </Border.Background>
+            </Border>
+            <Grid x:Name="OverlayPreviewClassic">
+             <Grid.ColumnDefinitions>
+              <ColumnDefinition x:Name="OverlayPreviewDotCol" Width="0"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition x:Name="OverlayPreviewTextCol" Width="0"/>
+             </Grid.ColumnDefinitions>
+             <Ellipse x:Name="OverlayPreviewDot" Visibility="Collapsed" Width="6" Height="6" Fill="#EC484E" HorizontalAlignment="Left"/>
+             <local:VoiceRibbon x:Name="OverlayPreviewRibbon" Grid.Column="1" Margin="3,1"/>
+             <Grid x:Name="OverlayPreviewTextHost" Grid.Column="0" Grid.ColumnSpan="3">
+              <Ellipse x:Name="OverlayPreviewWash" Width="54" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <TextBlock x:Name="OverlayPreviewTime" Text="00:14" FontSize="10.5" FontWeight="SemiBold"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+             </Grid>
+            </Grid>
+            <local:OverlayVisual x:Name="OverlayPreviewCustom" Visibility="Collapsed"/>
+            <local:VoiceRibbon x:Name="OverlayPreviewProcessRibbon" Visibility="Collapsed" IsHitTestVisible="False" ClipToBounds="True"/>
+           </Grid>
+          </Border>
+          <TextBlock x:Name="IndicatorHint" VerticalAlignment="Center" Style="{StaticResource Secondary}" FontSize="12.5"
+                     Text="Preview indicator only."/>
+         </WrapPanel>
+        </DockPanel>
+       </Border>
+      </StackPanel>
+     </Border>
+     <Border Style="{StaticResource SettingRow}">
+      <StackPanel>
+       <DockPanel>
+        <TextBlock DockPanel.Dock="Left" Text="&#xE7F4;" Style="{StaticResource Icon}" Width="33"/>
+        <CheckBox x:Name="StartupCheckbox" DockPanel.Dock="Right" Style="{StaticResource SettingsSwitch}" VerticalAlignment="Center"
+         AutomationProperties.Name="Launch Whisper Windows when I sign in" Checked="StartupCheckbox_Changed" Unchecked="StartupCheckbox_Changed"/>
+        <TextBlock Text="Launch at sign-in" VerticalAlignment="Center" TextWrapping="Wrap"/>
+       </DockPanel>
+       <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="0,12"/>
+       <DockPanel>
+        <TextBlock DockPanel.Dock="Left" Text="&#xE765;" Style="{StaticResource Icon}" Width="33"/>
+        <CheckBox x:Name="DirectTypeCheckbox" DockPanel.Dock="Right" Style="{StaticResource SettingsSwitch}" VerticalAlignment="Center"
+         AutomationProperties.Name="Type text directly instead of using the clipboard" Checked="DirectTypeCheckbox_Changed" Unchecked="DirectTypeCheckbox_Changed"/>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+         <TextBlock Text="Type text directly" TextWrapping="Wrap"/>
+         <TextBlock Text="Skips the clipboard completely. Falls back to private paste if blocked." Style="{StaticResource Secondary}" FontSize="12"/>
+        </StackPanel>
+       </DockPanel>
+      </StackPanel>
      </Border>
      <TextBlock x:Name="InputSection" Text="Input" Style="{StaticResource Section}"/>
      <Border Style="{StaticResource SettingRow}">
@@ -850,7 +1052,7 @@
      <Border Style="{StaticResource SettingRow}">
       <StackPanel>
        <TextBlock x:Name="BackupSection" Text="Settings backup" FontWeight="SemiBold"/>
-       <TextBlock Text="Back up preferences, shortcuts and learned spellings as readable JSON. Notes and models stay on this PC." Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+       <TextBlock Text="Save appearance, app and indicator themes, recording indicator style and position, shortcuts, text preferences, learned spellings and privacy choices to a readable JSON file. Notes, activity, devices, folders, startup and models stay on this PC." Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,4,0,10"/>
        <WrapPanel><Button Content="Back up…" Click="Backup_Click"/><Button x:Name="Restore" Content="Restore…" Click="Restore_Click" Margin="8,0,0,0"/></WrapPanel>
        <TextBlock x:Name="BackupStatus" Style="{StaticResource Secondary}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel>
@@ -870,6 +1072,16 @@
        <StackPanel VerticalAlignment="Center">
         <TextBlock Text="App updates" FontWeight="SemiBold"/>
         <TextBlock x:Name="UpdateStatus" Text="Checks GitHub for stable releases only when you ask." Style="{StaticResource Secondary}" Margin="0,4,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+       </StackPanel>
+      </DockPanel>
+     </Border>
+     <Border Style="{StaticResource SettingRow}">
+      <DockPanel>
+       <Button x:Name="CopyDiagnostics" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="14,0,0,0" Content="Copy diagnostics" Click="CopyDiagnostics_Click"
+               AutomationProperties.Name="Copy redacted diagnostics"/>
+       <StackPanel VerticalAlignment="Center">
+        <TextBlock Text="Diagnostics" FontWeight="SemiBold"/>
+        <TextBlock x:Name="DiagnosticsStatus" Text="Copies versions, device, backend, and redacted log tail. No transcripts or audio." Style="{StaticResource Secondary}" Margin="0,4,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
        </StackPanel>
       </DockPanel>
      </Border>

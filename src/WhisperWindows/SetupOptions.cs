@@ -137,6 +137,7 @@ public partial class MainWindow
     {
         _moveScheduled=false;
         if(_nextFolder is not string folder || _closing || _deleting || _work!=null ||
+            Tour.Visibility==Visibility.Visible ||
             _state is not (State.Ready or State.SetupError) || _setupCancel!=null) return;
         _nextFolder=null;
         PendingMove.Visibility=Visibility.Collapsed;
@@ -216,13 +217,19 @@ public partial class MainWindow
         {
             foreach(var item in installed) await item.Bundle.Prune(item.Copy);
             if(copied) await LocalSummary.RemoveAsync(destination,id!,tag!);
-            foreach(var path in created) File.Delete(path);
+            foreach(var path in created)
+                try { File.Delete(path); } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
             throw;
         }
         foreach(var item in installed) await item.Bundle.Prune(item.Original);
         var removed=!copied || await LocalSummary.RemoveAsync(summaryRoot!,id!,tag!);
-        foreach(var path in originals) File.Delete(path);
-        if(!removed) throw new IOException("Models moved. The previous summary folder was changed or locked and was kept.");
+        bool originalsRemoved=true;
+        foreach(var path in originals)
+        {
+            try { File.Delete(path); }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { originalsRemoved=false; }
+        }
+        if(!removed || !originalsRemoved) throw new IOException("Models moved. Some previous files were changed or locked and were kept.");
     }
 
     private async Task Configure(string? folder,SpeechChoice? speech,Notes.Choice? choice,bool excerpts,bool tour)
@@ -328,9 +335,10 @@ public partial class MainWindow
             SkipTour.Visibility=_step==6?Visibility.Collapsed:Visibility.Visible;
             if(!_closing)
             {
-                SetStatus(before,before==State.Ready?"Ready to dictate":"Speech setup","Hold your shortcut to dictate.");
+                var nextState = _model == null ? State.SetupError : before;
+                SetStatus(nextState,nextState==State.Ready?"Ready to dictate":"Speech setup","Hold your shortcut to dictate.");
                 if(complete && tour) CloseTour(speech);
-                else if(reloadAfterMove) _modelTask=LoadModelAsync();
+                else if(reloadAfterMove && (_modelTask == null || _modelTask.IsCompleted)) _modelTask=LoadModelAsync();
                 if(complete || folder!=null) ShowSuggestion();
                 else GetSummary.Content="Retry";
             }

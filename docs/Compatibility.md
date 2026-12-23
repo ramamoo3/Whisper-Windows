@@ -1,6 +1,6 @@
-# Whisper Windows v0.61 · compatibility report
+# Whisper Windows v0.63 · compatibility report
 
-12 December 2026 · Windows desktop, English transcription
+13 December 2026 · Windows desktop, English transcription
 
 **Best fit** is a Windows 11 x64 laptop or desktop with a current Intel or AMD CPU. A dedicated GPU is optional. Start with Base or Tiny and source excerpts on a memory-constrained PC. Try a larger speech model and local AI summaries independently after confirming that recording works.
 
@@ -12,7 +12,7 @@ This assessment combines the build configuration, upstream requirements, communi
 | --- | --- |
 | Windows 11 x64, 8 GB RAM or heavily loaded system | Try Tiny or Base, CPU, Fast or Off, and source excerpts. Close competing heavy workloads. This is a suggested starting point, not a measured minimum. |
 | Windows 11 x64, 16 GB RAM, integrated graphics | Try Base or Small, then Large v3 Turbo if responsive. Compare CPU with Automatic. Use a small summary model only when free memory permits. |
-| Windows 11 x64, 32 GB or more, dedicated GPU | Try Large v3 Turbo and Fast. Compare Detailed on difficult speech. For multi-topic summaries, start with Gemma 4 E2B. See the [model comparison](../README.md#choose-a-local-summarizer). |
+| Windows 11 x64, 32 GB or more, dedicated GPU | Try Large v3 Turbo and Fast. Compare Detailed on difficult speech. For multi-topic summaries, start with Qwen3 4B Instruct 2507 (or Gemma 4 E2B for faster drafts). See the [model comparison](../README.md#choose-a-local-summarizer). |
 | Hybrid NVIDIA laptops, including Razer Blade | Check the active speech device in Settings while plugged in and after resume. Explicit GPU selection is available. The llama.cpp backend handles summaries separately. No Razer hardware was tested here. |
 | AMD or Intel integrated graphics | Test CPU first if Vulkan causes instability. A device being listed does not establish that a workload will complete. |
 | Windows 10, Windows on ARM, 32-bit Windows, older x64 CPUs | Outside this package’s supported target. No native ARM64, x86 or NoAvx speech binaries ship here. |
@@ -27,9 +27,9 @@ The self-contained .NET 10 app targets win-x64. The bundled [Whisper.net runtime
 
 ## Storage and offline use
 
-The speech download is 74–547 MiB. Initial voice analysis adds roughly 31–34 MiB. Trying both modes retains the two small embeddings and one shared segmentation model. Temporary meeting audio can use about 1.5 GB per hour with two typical tracks. Allow extra room for copies during moves, model replacement and installation.
+The speech download is 74–547 MiB. Initial voice analysis adds roughly 31–34 MiB. Trying both modes retains the two small embeddings and one shared segmentation model. Temporary meeting audio uses ~115 MB per hour per track (16 kHz mono int16). Allow extra room for copies during moves, model replacement and installation.
 
-AI summaries are optional. The preview bundles llama.cpp. Download a model (1.10–5.68 GB) to the selected models folder. Allow space for both models during a switch. Notes have a separate location.
+AI summaries are optional. The build bundles llama.cpp. Download a model (1.28–5.68 GB) to the selected models folder. Allow space for both models during a switch. Notes have a separate location.
 
 Once provisioned, transcription and local summaries can work offline. Test offline with the selected speech, speaker and summary models before relying on them. First use, switching to uncached models and repairing missing files need network access.
 

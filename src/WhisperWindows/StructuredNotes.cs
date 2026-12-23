@@ -129,6 +129,15 @@ internal static partial class Notes
                 latest status. Never assume different subjects are related. Keep at most 24 IDs.
                 """,ReduceSchema);
             var spans=Sections(source.Select(p=>p with {Speech=speakers.Redact(p.Speech)}).ToList());
+            // A short, unlabeled recap can use the release's single request and
+            // selective repair. Require a cited source turn for every sentence.
+            // Keep speakers, commitments and longer discussions on the full path.
+            if (spans.All(p=>p.Speaker=="S_UNKNOWN") && spans.Sum(p=>p.Speech.Length)<=1200 &&
+                spans.All(p=>!Regex.IsMatch(p.Speech,@"(?i)[^\x00-\x7f]|\?|\b(agree\w*|decid\w*|decision\w*|will|disagree\w*|propos\w*|approv\w*|action|deadline|revers\w*)\b")))
+            {
+                var brief=await SynthesizeBrief(spans,token);
+                if(brief.Count>0) return Render(brief,spans.ToDictionary(p=>p.Id),speakers);
+            }
             var lines=spans.Select(p=>$"[{p.Id}] {p.Speaker}: {p.Speech}").ToArray();
             int budget=await map.Budget(token);
             List<Fact> facts=[];

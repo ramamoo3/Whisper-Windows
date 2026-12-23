@@ -12,19 +12,20 @@
    <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}"/>
    <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}"/>
    <Setter Property="BorderThickness" Value="1"/>
-   <Setter Property="CornerRadius" Value="13"/>
+   <Setter Property="CornerRadius" Value="14"/>
    <Setter Property="Padding" Value="16"/>
-   <Setter Property="Margin" Value="0,0,0,8"/>
+   <Setter Property="Margin" Value="0,0,0,10"/>
   </Style>
   <Style x:Key="Section" TargetType="TextBlock">
    <Setter Property="FontSize" Value="19"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
-   <Setter Property="Margin" Value="0,21,0,8"/>
+   <Setter Property="Margin" Value="0,22,0,9"/>
   </Style>
   <Style x:Key="Secondary" TargetType="TextBlock">
    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
    <Setter Property="TextWrapping" Value="Wrap"/>
    <Setter Property="FontSize" Value="13"/>
+   <Setter Property="LineHeight" Value="19"/>
   </Style>
   <Style x:Key="SettingsSwitch" TargetType="CheckBox">
    <Setter Property="MinWidth" Value="80"/>
@@ -33,12 +34,12 @@
     <Setter.Value>
      <ControlTemplate TargetType="CheckBox">
       <Grid Background="Transparent" VerticalAlignment="Center">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="42"/></Grid.ColumnDefinitions>
        <TextBlock x:Name="Label" Text="Off" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
          Margin="0,0,10,0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-       <Border x:Name="Track" Grid.Column="1" Height="20" CornerRadius="10" BorderThickness="1"
+       <Border x:Name="Track" Grid.Column="1" Height="22" CornerRadius="11" BorderThickness="1"
           BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}">
-        <Ellipse x:Name="Knob" Width="11" Height="11" HorizontalAlignment="Left" Margin="4,0"
+        <Ellipse x:Name="Knob" Width="12" Height="12" HorizontalAlignment="Left" Margin="4,0"
           Fill="{DynamicResource TextFillColorSecondaryBrush}"/>
        </Border>
       </Grid>
@@ -52,6 +53,10 @@
        </Trigger>
        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="Opacity" Value=".85"/></Trigger>
        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource TextFillColorPrimaryBrush}"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Track" Property="Opacity" Value=".45"/>
+        <Setter TargetName="Label" Property="Opacity" Value=".45"/>
+       </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
     </Setter.Value>

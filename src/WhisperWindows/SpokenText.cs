@@ -21,7 +21,7 @@ internal static class SpokenText
     {
         if(!lists && !format && !edit) return input;
         if(edit)
-            input=Regex.Replace(input,@"(?i)(?<![\w.])\d+(?:\.\d+)?,?\s+(?:actually|make that),?\s+(?=\d+\b)","");
+            input=Regex.Replace(input,@"(?i)(?<![\w.,])\d{1,3}(?:,\d{3})*(?:\.\d+)?,?\s+(?:actually|make that),?\s+(?=\d+\b)","");
         string result="";
         int start=0,number=0;
         bool inList=false,explicitList=false,numberedStart=false;
@@ -51,13 +51,17 @@ internal static class SpokenText
             {
                 var before=(result+left).TrimEnd(' ',',',';','.', '!', '?');
                 if(cmd=="delete last word")
-                    result=Regex.Replace(before,@"\S+$","").TrimEnd();
+                {
+                    result=Regex.Replace(before,@"\S+$","").TrimEnd(' ','\t');
+                    insert=result.EndsWith('\n') || result.Length==0 ? "" : " ";
+                }
                 else
                 {
                     var last=before.LastIndexOfAny(['.','!','?','\n',';']);
                     result=last<0 ? "" : before[..(last+1)];
+                    if(inList && result.EndsWith('\n')) insert=number==0 ? "• " : $"{number}. ";
+                    else insert=result.EndsWith('\n') || result.Length==0 ? "" : " ";
                 }
-                insert=result.EndsWith('\n') ? "" : " ";
                 left="";
             }
             if(insert==null) continue;
@@ -65,7 +69,8 @@ internal static class SpokenText
             result=result.TrimEnd(' ',',',';');
             if(insert is ". " or "? " or "! " or ", ") result=result.TrimEnd('.','?','!');
             result+=insert;
-            while(right<input.Length && input[right] is ' ' or ',' or ':' or '.' or ';') right++;
+            bool terminal=insert is ". " or "? " or "! ";
+            while(right<input.Length && (input[right] is ' ' or ',' or ':' or '.' or ';' || (terminal && input[right] is '?' or '!'))) right++;
             start=right;
         }
         result=(result+input[start..]).Trim();
@@ -73,10 +78,10 @@ internal static class SpokenText
         if(format)
         {
             result=Regex.Replace(result,@"[ \t]+([,.;:!?])","$1");
-            result=Regex.Replace(result,@"(?i)\bi\b","I");
+            result=Regex.Replace(result,@"(?i)(?<![.@])\bi\b(?![.@])","I");
             result=Regex.Replace(result,@"(?i)\b([a-z0-9-]+) dot (com|org|net|edu|gov|io|ai|co|dev)\b","$1.$2");
-            result=Regex.Replace(result,@"(?i)\b([\w.+-]+) at ([a-z0-9-]+\.(?:com|org|net|edu|gov|io|ai|co|dev))\b","$1@$2");
-            result=Regex.Replace(result,@"(?i)\b((?:1[0-2]|[1-9])(?::[0-5]\d)?)\s*([ap])\.?\s*m\b",
+            result=Regex.Replace(result,@"(?i)\b(?!(?:look|looking|looked|work|working|worked|live|living|lived|stay|staying|stayed|meet|meeting|met|arrive|arriving|arrived|start|starting|started|stop|stopping|stopped|check|checking|checked|point|pointing|pointed|aim|aiming|aimed|be|is|are|was|were|been|here|there|back|down|up|over|out|available|hosted|found|seen|posted|published|listed|go|going|visit|visiting)\b)([\w.+-]+) at ([a-z0-9-]+\.(?:com|org|net|edu|gov|io|ai|co|dev))\b","$1@$2");
+            result=Regex.Replace(result,@"(?i)\b((?:1[0-2]|[1-9])(?::[0-5]\d)?)\s*([ap])\.?\s*m(?:\.(?=\s+[a-z])|\b)",
                 m=>m.Groups[1].Value+" "+m.Groups[2].Value.ToUpperInvariant()+"M");
             result=Regex.Replace(result,@"(?m)(?:^|(?<=[.!?]) +)(?:• |\d+\. )?(?!\S+@|\w+\.[a-z]{2})[a-z]",
                 m=>m.Value[..^1]+char.ToUpperInvariant(m.Value[^1]));

@@ -10,6 +10,7 @@ public partial class MainWindow
 {
     private Meeting? _meeting;
     private Task? _meetingTask;
+    private bool _transcribing;
     private CancellationTokenSource? _work;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private MeetingIndicator? _floating;
@@ -122,9 +123,9 @@ public partial class MainWindow
 
     private void Import_Click(object sender,RoutedEventArgs e)
     {
-        if (_state!=State.Ready || _work!=null) return;
+        if (_closing || _deleting || _savingLabel || Tour.Visibility==Visibility.Visible || _state!=State.Ready || _work!=null) return;
         var dialog=new Microsoft.Win32.OpenFileDialog {Title="Import a recording",Filter="Audio files|*.wav;*.mp3;*.m4a;*.flac",CheckFileExists=true};
-        if(dialog.ShowDialog(this)==true && _state==State.Ready && _work==null)
+        if(dialog.ShowDialog(this)==true && !_closing && !_deleting && !_savingLabel && Tour.Visibility!=Visibility.Visible && _state==State.Ready && _work==null)
             _meetingTask=StartMeeting(dialog.FileName);
     }
 
@@ -230,17 +231,24 @@ public partial class MainWindow
 
     private void ToggleMeeting()
     {
-        if (_deleting) return;
+        if (_closing || _deleting || _savingLabel || _answer!=null || Tour.Visibility==Visibility.Visible) return;
         if (_state == State.Meeting) StopMeeting();
         else if (_state == State.Preparing && _work != null) _work.Cancel();
         else if (_state == State.Ready && NoteStyle.SelectedIndex<0) ShowPage(false);
-        else if (_state == State.Ready) _meetingTask = StartMeeting();
+        else if (_state == State.Ready && _work == null) _meetingTask = StartMeeting();
     }
 
     private void Cancel_Click(object sender,RoutedEventArgs e)
     {
         if (_skipSpeakers!=null) _skipSpeakers.Cancel();
         else _work?.Cancel();
+    }
+
+    private async Task PrepareRecognition(IProgress<string> setupProgress,CancellationToken token)
+    {
+        _vadPath=await MeetingBundle.Vad.Ensure(Models,setupProgress,token);
+        _qwenWeights=_settings.QwenAsr ? await MeetingBundle.Qwen.Install(Models,setupProgress,token) : null;
+        _parakeet=_qwenWeights==null && _settings.Parakeet && !PrimaryParakeet ? await MeetingBundle.Parakeet.Install(Models,setupProgress,token) : null;
     }
 
     private async Task StartMeeting(string? import=null)
@@ -258,15 +266,13 @@ public partial class MainWindow
         if (_settings.DetectSpeakers && (!File.Exists(Path.Combine(Models,voiceFile.Name)) || !File.Exists(Path.Combine(Models,ModelFile.Segmentation.Name)))) ShowPage(false);
         try
         {
-            var downloads=new Progress<string>(s=>MeetingStatus.Text=s);
-            _vadPath=await MeetingBundle.Vad.Ensure(Models,downloads,pending.Token);
-            _qwenWeights=_settings.QwenAsr ? await MeetingBundle.Qwen.Install(Models,downloads,pending.Token) : null;
-            _parakeet=_qwenWeights==null && _settings.Parakeet && !PrimaryParakeet ? await MeetingBundle.Parakeet.Install(Models,downloads,pending.Token) : null;
+            var setupProgress = new Progress<string>(s => { if (_work == pending) MeetingStatus.Text = s; });
+            await PrepareRecognition(setupProgress,pending.Token);
             if(import==null) await WakeSpeech(pending.Token);
             _voice = _settings.DetectSpeakers
-                ? await voiceFile.Ensure(Models,new Progress<string>(s => MeetingStatus.Text=s),pending.Token) : null;
+                ? await voiceFile.Ensure(Models, setupProgress, pending.Token) : null;
             pending.Token.ThrowIfCancellationRequested();
-            if (_voice!=null) await ModelFile.Segmentation.Ensure(Models,new Progress<string>(s=>MeetingStatus.Text=s),pending.Token);
+            if (_voice!=null) await ModelFile.Segmentation.Ensure(Models, setupProgress, pending.Token);
             pending.Token.ThrowIfCancellationRequested();
             var folder = Folder;
             _started=DateTime.Now;
@@ -280,7 +286,7 @@ public partial class MainWindow
                 Directory.CreateDirectory(folder);
                 using (new FileStream(_path,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)) { }
                 pending.Token.ThrowIfCancellationRequested();
-                return import!=null ? new Meeting(import) : new Meeting(Path.Combine(_data,"Temp"),device,playback);
+                return import!=null ? new Meeting(import) : new Meeting(Path.Combine(_data,"Temp"),device,playback,(int)_meetingTemplate,_settings.VoiceMode);
             },pending.Token);
             pending.Token.ThrowIfCancellationRequested();
             if(import!=null)
@@ -316,7 +322,38 @@ public partial class MainWindow
         }
     }
 
-    private async Task FinishMeeting(bool imported=false)
+    private async Task RecoverMeetingAsync(Meeting.RecoverySession session)
+    {
+        CloseIndicator();
+        var folder = Folder;
+        _started = session.StartedUtc.ToLocalTime();
+        _path = Path.Combine(folder, $"Whisper Meeting {_started:yyyy-MM-dd HH-mm-ss} {Guid.NewGuid():N}.md");
+        _summaryModel = SelectedSummary;
+        _meetingTemplate = (Notes.Template)Math.Clamp(session.Template, 0, Notes.Templates.Length - 1);
+        _detailed = session.VoiceMode == 2;
+        var voiceFile = _detailed || session.VoiceMode == 0 && File.Exists(Path.Combine(Models, ModelFile.Voices.Name)) && !File.Exists(Path.Combine(Models, ModelFile.FastVoices.Name))
+            ? ModelFile.Voices : ModelFile.FastVoices;
+        var candidateVoice = Path.Combine(Models, voiceFile.Name);
+        var candidateSeg = Path.Combine(Models, ModelFile.Segmentation.Name);
+        _voice = session.VoiceMode != 3 && File.Exists(candidateVoice) && File.Exists(candidateSeg) ? candidateVoice : null;
+        try
+        {
+            using var pending=CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            _work=pending;
+            SetStatus(State.Preparing,"Recovering meeting","Checking speech models…");
+            await PrepareRecognition(new Progress<string>(s=>{ if(_work==pending) MeetingStatus.Text=s; }),pending.Token);
+            _meeting = new Meeting(session);
+            await FinishMeeting(imported: false, recovered: true);
+        }
+        catch (Exception ex)
+        {
+            try { _meeting?.PreserveAudio(); _meeting?.Dispose(); } catch (Exception) { }
+            _meeting = null;
+            EndWork("Could not recover meeting audio: " + ex.Message);
+        }
+    }
+
+    private async Task FinishMeeting(bool imported=false, bool recovered=false)
     {
         _captions?.Close();
         var session = _meeting!;
@@ -332,15 +369,35 @@ public partial class MainWindow
         var saved = false;
         string? result=null;
         var message = "";
+        _transcribing = true;
         try
         {
-            using (session)
+            try
             {
-                try { if (!imported) await session.Stop(); }
+                try { if (!imported && !recovered) await session.Stop(); }
                 finally { await _captionWorker; }
-                ShowProgress("Transcribing",imported ? "Imported audio" : "Recording stopped");
+                ShowProgress("Transcribing", imported ? "Imported audio" : recovered ? "Recovered audio" : "Recording stopped");
                 if (session.Error != null) message = "Audio interrupted: " + session.Error + " ";
-                await using (var header=new StreamWriter(new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.Read)))
+                (FileStream Stream, string Path) CreateTranscriptFile(string targetPath)
+                {
+                    try
+                    {
+                        var dir = Path.GetDirectoryName(targetPath);
+                        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                        return (new FileStream(targetPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read), targetPath);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        var fallbackDir = Path.Combine(_data, "Notes");
+                        Directory.CreateDirectory(fallbackDir);
+                        var fallbackPath = Path.Combine(fallbackDir, Path.GetFileName(targetPath));
+                        message += "Saved to default Notes folder because the chosen folder was unavailable. ";
+                        return (new FileStream(fallbackPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read), fallbackPath);
+                    }
+                }
+                var created = CreateTranscriptFile(path);
+                path = created.Path;
+                await using (var header=new StreamWriter(created.Stream))
                     await header.WriteAsync($"# Meeting · {_started:g}\n{message}"+Notes.Divider+"\n");
                 using var skip=new CancellationTokenSource();
                 const int limit=0;
@@ -371,6 +428,7 @@ public partial class MainWindow
                 try
                 {
                     var rules=new TextRules(_settings.Spellings);
+                    var prompt=TextRules.BuildWhisperPrompt(_settings.Spellings);
                     int cleanup=_settings.CleanupLevel;
                     if(_voice!=null || _parakeet!=null || _qwenWeights!=null) await ReleaseSpeech();
                     var speakers=await Task.Run(()=>session.AnalyzeSpeakers(_voice,progress,pending.Token,limit,skip.Token,_detailed),pending.Token);
@@ -385,7 +443,7 @@ public partial class MainWindow
                         session.Recognize(shared,_vadPath,speakers,path,progress,pending.Token,rules,cleanup) :
                         session.RunRecognition(
                         ()=>_parakeet!=null ? new ParakeetSpeech(_parakeet) :
-                            new WhisperSpeech((Whisper.net.WhisperFactory)_model!,language,speakers.Turns[0]!=null),
+                            new WhisperSpeech((Whisper.net.WhisperFactory)_model!,language,speakers.Turns[0]!=null,prompt),
                         _vadPath,speakers,path,progress,pending.Token,rules,cleanup),pending.Token))
                         message += skip.IsCancellationRequested ? "Speaker detection skipped. " : "Speaker detection failed. Using audio source labels. ";
                 }
@@ -393,6 +451,16 @@ public partial class MainWindow
                 saved = true;
                 if(!imported) TrackUsage(null,session.Elapsed);
                 result="Transcript saved";
+            }
+            catch
+            {
+                if (!imported && !saved) session.PreserveAudio();
+                throw;
+            }
+            finally
+            {
+                _transcribing = false;
+                await Task.Run(() => session.Dispose());
             }
             try { await Task.Run(()=>Notes.CompactRecording(path,pending.Token),pending.Token); }
             catch(IOException) { message+="Kept original timing. "; }
@@ -411,13 +479,14 @@ public partial class MainWindow
         {
             if (imported && !saved && ex is OperationCanceledException)
                 message+="Import cancelled. Any partial transcript is in Library. The original file is unchanged.";
-            else message += (saved ? "Transcript saved. Retry summary in Library. " : "Meeting incomplete. Check Library. ") + ex.Message;
+            else message += (saved ? "Transcript saved. Retry summary in Library. " : "Meeting incomplete. Temporary audio was kept in Temp. ") + ex.Message;
         }
-        finally { await RestoreSpeech(); EndWork(message); NotifySaved(path,result); }
+        finally { _transcribing=false; await RestoreSpeech(); EndWork(message); NotifySaved(path,result); }
     }
 
     private void Retry_Click(object sender,RoutedEventArgs e)
     {
+        if (_closing || _deleting || _savingLabel || _work != null || _state != State.Ready || Tour.Visibility == Visibility.Visible) return;
         if (Files.SelectedItem is Entry {Meeting:true} item && SelectedSummary is string model)
             _meetingTask = RetryAsync(item.Path,model);
     }
@@ -425,6 +494,7 @@ public partial class MainWindow
     private async Task RetryAsync(string path,string model)
     {
         CloseIndicator();
+        if (_reader != null) _reader.Close();
         using var pending = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         _work = pending;
         ShowPage(false);

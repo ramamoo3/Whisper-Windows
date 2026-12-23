@@ -1,3 +1,4 @@
+#Requires -Version 7
 # Run with PowerShell 7. Only disposable fixtures under the project are changed.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
@@ -9,6 +10,7 @@ public static class RecoveryTest {
     public static void VerifyUpgrade(string folder) => InstallRecovery.CheckUpgrade(folder);
     public static void RemoveUpgrade(string folder) => InstallRecovery.CleanUpgrade(folder);
     public static void Clean(string folder, string payload) => InstallRecovery.Clean(folder, payload);
+    public static bool IsLegacy(string relative) => InstallRecovery.IsLegacyAppFile(relative);
 }
 '@)
 $root = Join-Path $repo ('.local-build\recovery-' + [guid]::NewGuid().ToString('N'))
@@ -90,6 +92,12 @@ try {
     [WhisperWindows.Setup.RecoveryTest]::RemoveUpgrade($folder)
     if([IO.Directory]::Exists($folder)){throw 'Verified package remained'}
     'PASS upgrade protects extra files and cleans known package'
+    if (![WhisperWindows.Setup.RecoveryTest]::IsLegacy('createdump.exe') -or
+        ![WhisperWindows.Setup.RecoveryTest]::IsLegacy('cs\PresentationCore.resources.dll') -or
+        ![WhisperWindows.Setup.RecoveryTest]::IsLegacy('pt-BR\System.Windows.Forms.resources.dll') -or
+        [WhisperWindows.Setup.RecoveryTest]::IsLegacy('notes.txt') -or
+        [WhisperWindows.Setup.RecoveryTest]::IsLegacy('extra\unknown.dll')) { throw 'Legacy app file check failed' }
+    'PASS legacy v0.5.5 allowlist covers createdump and satellite resources'
     'PASS empty folder, changed DLL, matching DLL, unrelated file and cleanup'
 } finally {
     foreach ($path in $file,$note,(Join-Path $payload $name)) { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) } }

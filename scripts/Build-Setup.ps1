@@ -35,12 +35,10 @@ New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
 Reset-GeneratedDirectory $publish
 Reset-GeneratedDirectory $setupOutput
 
-& dotnet publish $appProject -c Release -r win-x64 --self-contained true -o $publish -p:NuGetAudit=false
+& dotnet publish $appProject -c Release -r win-x64 --self-contained true -o $publish
 if ($LASTEXITCODE -ne 0) { throw 'The app did not compile.' }
 
 Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\README.md') -Destination $publish -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\THIRD-PARTY-NOTICES.md') -Destination $publish -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot 'src\WhisperWindows\licenses') -Destination $publish -Recurse -Force
 
 $runtimes = (Resolve-Path -LiteralPath (Join-Path $publish 'runtimes')).Path
 foreach ($relative in @('win-arm64', 'win-x86', 'vulkan\linux-x64')) {
@@ -61,23 +59,39 @@ foreach ($relative in @('win-arm64', 'win-x86', 'vulkan\linux-x64')) {
 # deletes an installation or a user-selected notes folder.
 $uninstallName = 'Uninstall-WhisperWindows.ps1'
 $template = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot $uninstallName)
-$files = @(Get-ChildItem -LiteralPath $publish -File -Recurse | ForEach-Object {
+$files = @(Get-ChildItem -LiteralPath $publish -File -Recurse -Force | ForEach-Object {
     $relative = $_.FullName.Substring($publish.Length + 1)
     if ($relative -match "['\r\n]") { throw "Invalid payload path: $relative" }
     $relative
 })
-$script = $template -replace '(?m)^__WHISPER_PACKAGE_FILES__\r?$', ($files -join [Environment]::NewLine)
+$fileList = $files -join [Environment]::NewLine
+$script = [regex]::Replace($template, '(?m)^__WHISPER_PACKAGE_FILES__\r?$', { param($m) $fileList })
+# The first packages with a loose llama.cpp runtime could be removed with a
+# pre-runtime file list. Identify those files independently, by path and content.
+foreach ($required in 'WhisperWindows.exe','LICENSE','llama\llama-server.exe','llama\llama-server-impl.dll','llama\mtmd.dll') {
+    if ($files -notcontains $required) { throw "Missing required package file: $required" }
+}
+$runtimeList = foreach ($relative in $files) {
+    if ($relative -eq 'LICENSE' -or $relative -match '^llama\\[^\\]+$') {
+        $hash = (Get-FileHash -LiteralPath (Join-Path $publish $relative) -Algorithm SHA256).Hash
+        "$hash $relative"
+    }
+}
+$script = $script.Replace('__WHISPER_RUNTIME_HASHES__', ($runtimeList -join [Environment]::NewLine))
 $uninstall = Join-Path $publish $uninstallName
-Set-Content -LiteralPath $uninstall -Value $script -Encoding UTF8
+# The registered command uses Windows PowerShell 5.1, which needs a BOM for UTF-8.
+Set-Content -LiteralPath $uninstall -Value $script -Encoding utf8BOM
 Copy-Item -LiteralPath $uninstall -Destination (Join-Path $artifactRoot $uninstallName) -Force
 
-Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $package -CompressionLevel Optimal -Force
+if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Force }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($publish, $package, [IO.Compression.CompressionLevel]::SmallestSize, $false)
 if (!(Test-Path -LiteralPath $package)) { throw 'The app package was not created.' }
 
 $digest = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash
 & dotnet publish $setupProject -p:PackageSha256=$digest -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:NuGetAudit=false `
+    -p:EnableCompressionInSingleFile=true -p:DebugType=None `
     -o $setupOutput
 if ($LASTEXITCODE -ne 0) { throw 'Setup did not compile.' }
 

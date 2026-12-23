@@ -31,6 +31,26 @@ internal sealed class TextRules
     }
     internal string Correct(string text)=>_pattern?.Replace(text,m=>_words.GetValueOrDefault(m.Value,m.Value))??text;
 
+    // Feed learned Dictionary spellings into Whisper's initial prompt (bounded to ~200 chars).
+    internal static string? BuildWhisperPrompt(IReadOnlyDictionary<string,string>? spellings)
+    {
+        if (spellings is null || spellings.Count == 0) return null;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var parts = new List<string>();
+        int length = 0;
+        foreach (var value in spellings.Values)
+        {
+            if (string.IsNullOrWhiteSpace(value)) continue;
+            var term = value.Trim();
+            if (!seen.Add(term)) continue;
+            int add = term.Length + (parts.Count == 0 ? 0 : 2);
+            if (length + add > 200) break;
+            parts.Add(term);
+            length += add;
+        }
+        return parts.Count == 0 ? null : string.Join(", ", parts);
+    }
+
     // Count each candidate once per dictation. Never add a spelling automatically.
     internal static string[] Suggest(IEnumerable<string> recent,Dictionary<string,string> known)
     {
@@ -48,6 +68,95 @@ internal sealed class TextRules
         if(level<3) return text;
         // Limit de-stuttering to repeated starts. Keep emphasis, numbers and negations.
         return Regex.Replace(text,@"(?i)\b(i|we|the|a|an|it|they|you|he|she)(?:,?\s+\1\b)+","$1");
+    }
+
+    internal static string NormalizeRepeatKey(string s)
+    {
+        var sb=new System.Text.StringBuilder(s.Length);
+        bool prevSpace=false;
+        foreach(var ch in s.Trim())
+        {
+            if(char.IsLetterOrDigit(ch))
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+                prevSpace=false;
+            }
+            else if(char.IsWhiteSpace(ch) && !prevSpace && sb.Length>0)
+            {
+                sb.Append(' ');
+                prevSpace=true;
+            }
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    private static int RepeatWordCount(string normalizedKey)
+    {
+        if(normalizedKey.Length==0) return 0;
+        int words=1;
+        foreach(var ch in normalizedKey)
+            if(ch==' ') words++;
+        return words;
+    }
+
+    // Collapse only exact consecutive multi-word repeats long enough not to be intentional emphasis.
+    internal static bool IsRepeatedLoop(string normalizedKey,int count)
+    {
+        int words=RepeatWordCount(normalizedKey);
+        return (words>=6 && count>=2) || (words>=3 && count>=3);
+    }
+
+    internal static string CollapseRepeatedSegments(IReadOnlyList<string> segments)
+    {
+        if(segments.Count==0) return "";
+        var sb=new System.Text.StringBuilder();
+        int i=0;
+        while(i<segments.Count)
+        {
+            var key=NormalizeRepeatKey(segments[i]);
+            int j=i+1;
+            if(key.Length>0)
+            {
+                while(j<segments.Count && NormalizeRepeatKey(segments[j])==key) j++;
+            }
+            if(j-i>1 && IsRepeatedLoop(key,j-i))
+                sb.Append(segments[i]);
+            else
+                for(int k=i;k<j;k++) sb.Append(segments[k]);
+            i=j;
+        }
+        return CollapseRepeatedSentences(sb.ToString().Trim());
+    }
+
+    internal static string CollapseRepeatedSentences(string text)
+    {
+        if(string.IsNullOrEmpty(text)) return text;
+        var matches=Regex.Matches(text,@"\S[^.!?]*(?:[.!?]+|$)");
+        if(matches.Count<2) return text;
+        var keys=new string[matches.Count];
+        for(int m=0;m<matches.Count;m++) keys[m]=NormalizeRepeatKey(matches[m].Value);
+        var sb=new System.Text.StringBuilder(text.Length);
+        int cursor=0,i=0;
+        bool changed=false;
+        while(i<matches.Count)
+        {
+            var key=keys[i];
+            int j=i+1;
+            if(key.Length>0)
+            {
+                while(j<matches.Count && keys[j]==key) j++;
+            }
+            if(j-i>1 && IsRepeatedLoop(key,j-i))
+            {
+                sb.Append(text,cursor,matches[i].Index+matches[i].Length-cursor);
+                cursor=matches[j-1].Index+matches[j-1].Length;
+                changed=true;
+            }
+            i=j;
+        }
+        if(!changed) return text;
+        sb.Append(text,cursor,text.Length-cursor);
+        return sb.ToString().Trim();
     }
 }
 
@@ -75,9 +184,6 @@ public partial class MainWindow
         AutoCutoff.SelectedIndex=Math.Max(0,Array.IndexOf(Cutoffs,_settings.AutoCutoffMinutes));
         IdleTimeout.ItemsSource=IdleChoices.Select(CutoffLabel).ToArray();
         IdleTimeout.SelectedIndex=Math.Max(0,Array.IndexOf(IdleChoices,_settings.IdleMinutes));
-        FollowCursor.IsChecked=_settings.FollowCursor;
-        CompactIndicator.IsChecked=_settings.CompactIndicator;
-        ApplyIndicator();
         ResetIdleTimer();
         SpokenLists.IsChecked=_settings.SpokenLists;
         SmartFormat.IsChecked=_settings.SmartFormat;
@@ -96,22 +202,6 @@ public partial class MainWindow
         _settings.IdleMinutes=IdleChoices[IdleTimeout.SelectedIndex];
         ResetIdleTimer();
         if(!_layoutOnly && !SaveSettings()) SettingsMessage.Text="Could not save idle timeout.";
-    }
-
-    private void ApplyIndicator()
-    {
-        _overlay.FollowPointer=_settings.FollowCursor;
-        _overlay.Compact=_settings.CompactIndicator;
-        _overlay.Ribbon.Preset=_settings.CompactIndicator ? FeedbackTheme.TheOG : _preset;
-        _overlay.RefreshStyle();
-    }
-
-    private void Indicator_Click(object sender,RoutedEventArgs e)
-    {
-        _settings.FollowCursor=FollowCursor.IsChecked==true;
-        _settings.CompactIndicator=CompactIndicator.IsChecked==true;
-        ApplyIndicator();
-        if(!_layoutOnly && !SaveSettings()) SettingsMessage.Text="Could not save indicator options.";
     }
 
     internal static readonly int[] Cutoffs=[0,15,30,45,60,90,120,180,240];
@@ -223,6 +313,11 @@ public partial class MainWindow
         public bool FollowCursor {get;init;}
         public bool CompactIndicator {get;init;}
         public int AutoCutoffMinutes {get;init;}
+        public string? OverlayStyle {get;init;}
+        public string? OverlayPosition {get;init;}
+        public string? IndicatorTheme {get;init;}
+        public string? ProcessingTheme {get;init;}
+        public bool? DirectType {get;init;}
         private static readonly JsonSerializerOptions Options=new()
         {
             WriteIndented=true,RespectRequiredConstructorParameters=true,
@@ -230,8 +325,16 @@ public partial class MainWindow
         };
         internal static Portable From(UserSettings s)=>new(1,s.Appearance,ParseAnimation(s.Animation).ToString(),
             s.Shortcut,s.MeetingShortcut,s.CleanupLevel,s.SpokenLists,s.SmartFormat,s.SmartEdit,
-            s.Persist,s.CountUsage,new(s.Spellings)){AutoCutoffMinutes=s.AutoCutoffMinutes,
-                QwenAsr=s.QwenAsr,Parakeet=s.Parakeet,Language=s.Language,IdleMinutes=s.IdleMinutes,FollowCursor=s.FollowCursor,CompactIndicator=s.CompactIndicator};
+            s.Persist,s.CountUsage,new(s.Spellings))
+        {
+            QwenAsr=s.QwenAsr,Parakeet=s.Parakeet,Language=s.Language,IdleMinutes=s.IdleMinutes,FollowCursor=s.FollowCursor,CompactIndicator=s.CompactIndicator,
+            AutoCutoffMinutes=s.AutoCutoffMinutes,
+            OverlayStyle=ParseOverlayStyle(s.OverlayStyle).ToString(),
+            OverlayPosition=ParseOverlayPosition(s.OverlayPosition).ToString(),
+            IndicatorTheme=NormalizeIndicatorTheme(s.IndicatorTheme),
+            ProcessingTheme=NormalizeIndicatorTheme(s.ProcessingTheme),
+            DirectType=s.DirectType
+        };
 
         internal string Export()=>JsonSerializer.Serialize(this,Options);
         internal static Portable Read(string json)
@@ -239,7 +342,12 @@ public partial class MainWindow
             var p=JsonSerializer.Deserialize<Portable>(json,Options);
             if(p==null || p.Version!=1 || p.Appearance is not ("System" or "Dark" or "Light") ||
                 p.Language!=null && !Regex.IsMatch(p.Language,@"\A(?:auto|[a-z]{2,3})\z") ||
-                ParseAnimation(p.Animation).ToString()!=p.Animation || !p.Dictation.IsValid || !p.Meeting.IsValid ||
+                ParseAnimation(p.Animation).ToString()!=p.Animation ||
+                (p.OverlayStyle!=null && ParseOverlayStyle(p.OverlayStyle).ToString()!=p.OverlayStyle) ||
+                (p.OverlayPosition!=null && ParseOverlayPosition(p.OverlayPosition).ToString()!=p.OverlayPosition) ||
+                (p.IndicatorTheme!=null && !IsValidIndicatorTheme(p.IndicatorTheme)) ||
+                (p.ProcessingTheme!=null && !IsValidIndicatorTheme(p.ProcessingTheme)) ||
+                !p.Dictation.IsValid || !p.Meeting.IsValid ||
                 p.Dictation==p.Meeting || p.Cleanup is <0 or >3 || !IdleChoices.Contains(p.IdleMinutes) || !Cutoffs.Contains(p.AutoCutoffMinutes) || !TextRules.Valid(p.Spellings))
                 throw new InvalidDataException("Invalid preferences.");
             return p;
@@ -254,6 +362,11 @@ public partial class MainWindow
                 s.Parakeet=!s.QwenAsr && Parakeet==true;
             }
             if(Language!=null) s.Language=Language;
+            if(OverlayStyle!=null) s.OverlayStyle=OverlayStyle;
+            if(OverlayPosition!=null) s.OverlayPosition=OverlayPosition;
+            if(IndicatorTheme!=null) s.IndicatorTheme=IndicatorTheme;
+            if(ProcessingTheme!=null) s.ProcessingTheme=ProcessingTheme;
+            if(DirectType is bool dt) s.DirectType=dt;
             s.TriggerVirtualKey=Dictation.Key; s.TriggerModifiers=Dictation.Modifiers;
             s.MeetingVirtualKey=Meeting.Key; s.MeetingModifiers=Meeting.Modifiers;
             s.AutoCutoffMinutes=AutoCutoffMinutes;
@@ -269,9 +382,19 @@ public partial class MainWindow
         if(picker.ShowDialog(this)!=true || _closing) return;
         try
         {
-            if(string.Equals(Path.GetFullPath(picker.FileName),Path.Combine(_data,"settings.json"),StringComparison.OrdinalIgnoreCase))
+            if(string.Equals(Path.GetFullPath(picker.FileName),Path.GetFullPath(Path.Combine(_data,"settings.json")),StringComparison.OrdinalIgnoreCase))
             { BackupStatus.Text="Choose a different file from the live settings."; return; }
-            File.WriteAllText(picker.FileName,Portable.From(_settings).Export());
+            var temp = picker.FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, Portable.From(_settings).Export());
+                File.Move(temp, picker.FileName, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
             BackupStatus.Text="Settings backed up. Keep this file private.";
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { BackupStatus.Text="Could not write the backup. Choose another folder."; }
@@ -289,37 +412,62 @@ public partial class MainWindow
             using var reader=new StreamReader(stream);
             p=Portable.Read(reader.ReadToEnd());
         }
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or NotSupportedException or ArgumentException)
         { BackupStatus.Text="Cannot read this backup. Choose a valid Whisper Windows settings file."; return; }
-        if(!await ConfirmAsync("Restore settings?",$"Replace your portable preferences and learned spellings?\n\nDictation   {p.Dictation.Display()}\nMeeting   {p.Meeting.Display()}\nLearned spellings   {p.Spellings.Count}\nSave new dictations   {(p.Persist?"On":"Off")}\nCount activity   {(p.CountUsage?"On":"Off")}",
+        var transcribingLabel=p.ProcessingTheme switch { null=>"Keep current", "Match"=>"Match style", _=>p.ProcessingTheme };
+        if(!await ConfirmAsync("Restore settings?",$"Replace your portable preferences and learned spellings?\n\nIndicator   {p.OverlayStyle ?? "Keep current"} · {p.OverlayPosition ?? "Keep current"}\nTranscribing   {transcribingLabel}\nDictation   {p.Dictation.Display()}\nMeeting   {p.Meeting.Display()}\nLearned spellings   {p.Spellings.Count}\nSave new dictations   {(p.Persist?"On":"Off")}\nCount activity   {(p.CountUsage?"On":"Off")}",
             "Restore")) return;
         if(!Restore.IsEnabled || _closing) return;
         var old=Portable.From(_settings);
+        var prevDict=_registeredShortcut;
+        var prevMeet=_registeredMeeting;
         if(!BindPair(p))
         {
-            BindPair(old);
+            RestoreHotkeys(old,prevDict,prevMeet);
             UpdateShortcutLabel();
             BackupStatus.Text="Shortcut conflict. Check Shortcuts and retry. Preferences were kept.";
             return;
         }
         p.Apply(_settings);
+        _settings.MigrateIndicatorOptions();
         if(!SaveSettings())
         {
             old.Apply(_settings);
-            BindPair(old);
+            RestoreHotkeys(old,prevDict,prevMeet);
             UpdateShortcutLabel();
             BackupStatus.Text="Could not save. Preferences were kept.";
             return;
         }
         RefreshMeetingAsr();
         if(_activeSpeech!=null) UpdateLanguage();
-        AnimationChoice.SelectedIndex=ThemeIndex;
+        _loadingPreferences=true;
+        try
+        {
+            Theme.SelectedItem=p.Appearance;
+            AnimationChoice.SelectedIndex=(int)ParseAnimation(p.Animation);
+            SetOverlayStyleSelection(ParseOverlayStyle(_settings.OverlayStyle));
+            SetOverlayPositionSelection(ParseOverlayPosition(_settings.OverlayPosition));
+            IndicatorThemeChoice.SelectedIndex=IndicatorThemeIndex(_settings.IndicatorTheme);
+            if(p.ProcessingTheme!=null) ProcessingThemeChoice.SelectedIndex=IndicatorThemeIndex(p.ProcessingTheme);
+            if(p.DirectType is bool dt) DirectTypeCheckbox.IsChecked=dt;
+        }
+        finally { _loadingPreferences=false; }
         InitTextOptions();
         UpdateShortcutLabel();
         Heard.Clear(); Spelling.Clear(); LearnStatus.Text="";
         Candidates.ItemsSource=null;
         UpdateStorageHint();
         BackupStatus.Text="Settings restored.";
+    }
+
+    private void RestoreHotkeys(Portable old,DictationShortcut? prevDict,DictationShortcut? prevMeet)
+    {
+        if(_windowSource==null) return;
+        if(prevDict==null && _registeredShortcut!=null) { UnregisterHotKey(_windowSource.Handle,_hotkeyId); _registeredShortcut=null; }
+        if(prevMeet==null && _registeredMeeting!=null) { UnregisterHotKey(_windowSource.Handle,_meetingHotkeyId); _registeredMeeting=null; }
+        if(prevDict!=null && prevMeet!=null) BindPair(old);
+        else if(prevDict!=null) TryRegisterShortcut(prevDict.Value,false);
+        else if(prevMeet!=null) TryRegisterShortcut(prevMeet.Value,true);
     }
 
     private bool BindPair(Portable p)

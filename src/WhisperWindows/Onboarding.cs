@@ -16,6 +16,7 @@ public partial class MainWindow
 
     internal void OpenTour()
     {
+        _overlay.HidePreviewIfActive();
         Shell.Visibility = Visibility.Collapsed;
         Tour.Visibility = Visibility.Visible;
         TourAsr.SelectedIndex=MeetingAsr.SelectedIndex;
@@ -35,6 +36,31 @@ public partial class MainWindow
         TourSummary.Items.Clear();
         PopulateTourModels();
         ShowStep(0);
+        if(!_layoutOnly && DevicePicker.Items.Count==0 && _settings.Device!=SpeechDevice.Cpu.Id)
+            _=DiscoverTourGpuAsync();
+    }
+
+    private async Task DiscoverTourGpuAsync()
+    {
+        try
+        {
+            var devices=await Task.Run(()=>SpeechDevice.Discover(false),_shutdown.Token);
+            if(_closing || DevicePicker.Items.Count>0) return;
+            _settingDevice=true;
+            try
+            {
+                DevicePicker.ItemsSource=devices;
+                DevicePicker.SelectedItem=devices.FirstOrDefault(d=>d.Id==_settings.Device) ?? SpeechDevice.Auto;
+            }
+            finally { _settingDevice=false; }
+            if(Tour.Visibility==Visibility.Visible && _setupCancel==null)
+            {
+                TourSummary.Items.Clear();
+                PopulateTourModels();
+                if(_step==5) ShowStep(5);
+            }
+        }
+        catch(Exception) { }
     }
 
     private void TourModelChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
@@ -65,7 +91,7 @@ public partial class MainWindow
     private void PopulateTourModels()
     {
         var recommended=LocalSummary.Recommended(Notes.FreeGB(),GpuCapacity);
-        var choice=_installed;
+        var choice=_settings.Excerpts ? null : _installed;
         if(FirstSetup && !_settings.TourSeen && !_settings.Excerpts && recommended.Fits(Notes.FreeGB()))
             choice??=recommended;
         foreach(var option in SummaryOptions())
@@ -79,7 +105,7 @@ public partial class MainWindow
     {
         if(_step==3)
         {
-            TourSources.Text=SourceLabel(TourNotes.SelectedIndex);
+            TourSources.Text=TourNotes.SelectedIndex<0 ? "Choose Notes to enable meeting audio." : SourceLabel(TourNotes.SelectedIndex);
             TourTip.Text=TourNotes.SelectedIndex switch
             {
                 1=>"Meeting · decisions and follow-ups",
@@ -152,7 +178,7 @@ public partial class MainWindow
                 "Choose your speech model",
                 "Try Parakeet for 25 European languages on CPU or Whisper Turbo for wider coverage."),
             1 => ("\uE765","Hold to talk, release to type",
-                "Click where you want text, then hold the shortcut and speak. Release to paste. If pasting fails, the text stays on your clipboard.",
+                "Click where you want text. Hold the shortcut to see the recording indicator near your text box (changeable in Settings). Release to transcribe. If the app cannot paste safely, the text stays on your clipboard.",
                 "Quick dictation · hold to speak",
                 "Use Record here to copy without pasting. Change your keys later under Shortcuts."),
             2 => ("\uE720","Record a meeting",

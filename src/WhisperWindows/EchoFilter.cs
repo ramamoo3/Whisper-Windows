@@ -31,7 +31,7 @@ internal static partial class Notes
         var mic=rows.Where(r=>r.Source=="Mic").SelectMany(r=>r.Key.Split(' ',StringSplitOptions.RemoveEmptyEntries)
             .Select(word=>(Word:word,r.Time))).OrderBy(x=>x.Time).ToArray();
         var pc=rows.Where(r=>r.Source=="PC" && r.Key.Length>0).OrderBy(r=>r.Time).ToArray();
-        var skip=new HashSet<Turn>();
+        var skip=new HashSet<Turn>(ReferenceEqualityComparer.Instance);
         int first=0;
         for(int i=0;i<pc.Length;i++)
         {
@@ -41,7 +41,7 @@ internal static partial class Notes
             for(int k=i;k<pc.Length && k<i+5 && pc[k].Time-pc[i].Time<=9;k++)
             {
                 words.AddRange(pc[k].Key.Split(' ',StringSplitOptions.RemoveEmptyEntries));
-                if(words.Count<3) continue;
+                if(words.Count<5) continue;
                 for(int j=first;j+words.Count<=mic.Length && mic[j].Time<=pc[i].Time+9;j++)
                 {
                     if(mic[j+words.Count-1].Time>pc[k].Time+9) break;
@@ -60,14 +60,18 @@ internal static partial class Notes
     internal static string ReadableTranscript(string text)
     {
         var groups=new List<Turn>();
+        int lastTime=0;
         foreach(var r in WithoutEcho(text))
         {
             if(groups.Count>0 && r.Source!="" && r.Speaker is not ("unknown" or "overlap") &&
                 groups[^1] is var last && last.Source==r.Source && last.Speaker==r.Speaker &&
                 r.Time-last.Time<22 && last.Speech.Length+r.Speech.Length<420 &&
-                (r.Time-last.Time<10 || !Regex.IsMatch(last.Speech,@"[.?!]$")))
+                (r.Time-lastTime<10 || !Regex.IsMatch(last.Speech,@"[.?!]$")))
+            {
                 groups[^1]=last with {Raw=last.Raw+" "+r.Speech,Speech=last.Speech+" "+r.Speech};
-            else groups.Add(r);
+                lastTime=r.Time;
+            }
+            else { groups.Add(r); lastTime=r.Time; }
         }
         return string.Join("\n\n",groups.Select(r=>r.Raw))+"\n";
     }
@@ -85,8 +89,16 @@ internal static partial class Notes
         try
         {
             await File.WriteAllTextAsync(temp,text,token);
-            if(snapshot==await File.ReadAllTextAsync(path,token)) File.Move(temp,path,true);
+            if(snapshot==await File.ReadAllTextAsync(path,token))
+            {
+                token.ThrowIfCancellationRequested();
+                File.Move(temp,path,true);
+            }
         }
-        finally {File.Delete(temp);}
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 }

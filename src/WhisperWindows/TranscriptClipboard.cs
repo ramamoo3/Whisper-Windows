@@ -4,7 +4,210 @@ namespace WhisperWindows;
 
 internal static class TranscriptClipboard
 {
+    private const uint CfText = 1;
+    private const uint CfOemText = 7;
+    private const uint CfUnicodeText = 13;
+    private const uint GmemMoveable = 0x0002;
+    private const long MaxSnapshotBytes = 8 * 1024 * 1024;
+
+    private static readonly uint FormatExcludeMonitor = RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing");
+    private static readonly uint FormatCanHistory = RegisterClipboardFormatW("CanIncludeInClipboardHistory");
+    private static readonly uint FormatCanCloud = RegisterClipboardFormatW("CanUploadToCloudClipboard");
+    private static readonly HashSet<uint> RestorableFormats = BuildRestorableFormats();
+
+    private static HashSet<uint> BuildRestorableFormats()
+    {
+        var set = new HashSet<uint> { CfText, CfOemText, CfUnicodeText };
+        foreach (var name in new[] { "HTML Format", "Rich Text Format", "UniformResourceLocatorW", "CSV" })
+        {
+            uint id = RegisterClipboardFormatW(name);
+            if (id != 0) set.Add(id);
+        }
+        return set;
+    }
+
+    internal sealed record Snapshot(List<(uint Format, byte[] Data)> Items, bool WasEmpty, bool HadUnsupported)
+    {
+        internal bool CanRestore => WasEmpty || (!HadUnsupported && Items.Count > 0);
+    }
+
+    internal static uint SequenceNumber => GetClipboardSequenceNumber();
+
     internal static bool HasWords(string text) => text.Any(char.IsLetterOrDigit);
+
+    // Non-blocking single-attempt Win32 write so CopyAsync's async retry backoff
+    // does not stack on top of WPF Clipboard.SetText's synchronous Thread.Sleep loop.
+    // Sets Windows history and cloud-sync exclusion formats by default.
+    internal static void SetTextDirect(string text) => SetText(text, excludeFromHistory: true);
+
+    internal static void SetText(string text, bool excludeFromHistory)
+    {
+        if (!OpenClipboard(IntPtr.Zero))
+            throw new ExternalException("Clipboard is currently busy.", Marshal.GetHRForLastWin32Error());
+        try
+        {
+            if (!EmptyClipboard())
+                throw new ExternalException("Could not clear clipboard.", Marshal.GetHRForLastWin32Error());
+            int byteCount = checked((text.Length + 1) * sizeof(char));
+            byte[] utf16 = new byte[byteCount];
+            Buffer.BlockCopy(text.ToCharArray(), 0, utf16, 0, text.Length * sizeof(char));
+            SetBytes(CfUnicodeText, utf16);
+            if (excludeFromHistory)
+            {
+                // Keep dictated text out of clipboard monitors, Win+V history, and cloud sync.
+                ReadOnlySpan<byte> zeroDword = [0, 0, 0, 0];
+                if (FormatExcludeMonitor != 0) SetBytes(FormatExcludeMonitor, zeroDword);
+                if (FormatCanHistory != 0) SetBytes(FormatCanHistory, zeroDword);
+                if (FormatCanCloud != 0) SetBytes(FormatCanCloud, zeroDword);
+            }
+        }
+        finally { CloseClipboard(); }
+    }
+
+    internal static Snapshot? CaptureSnapshot()
+    {
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (!OpenClipboard(IntPtr.Zero))
+            {
+                if (attempt == 2) return null;
+                Thread.Sleep(25);
+                continue;
+            }
+            try
+            {
+                var items = new List<(uint Format, byte[] Data)>();
+                long totalBytes = 0;
+                bool hadAny = false;
+                bool hadUnsupported = false;
+                uint format = 0;
+                while ((format = EnumClipboardFormats(format)) != 0)
+                {
+                    hadAny = true;
+                    if (format == FormatExcludeMonitor || format == FormatCanHistory || format == FormatCanCloud)
+                        continue;
+                    if (!RestorableFormats.Contains(format))
+                    {
+                        // Standard synthesized text formats accompany CF_UNICODETEXT; ignore locale.
+                        if (format != 16) hadUnsupported = true;
+                        continue;
+                    }
+                    IntPtr handle = GetClipboardData(format);
+                    if (handle == IntPtr.Zero) { hadUnsupported = true; continue; }
+                    nuint size = GlobalSize(handle);
+                    if (size == 0 || (long)size > MaxSnapshotBytes || totalBytes + (long)size > MaxSnapshotBytes)
+                    {
+                        hadUnsupported = true;
+                        continue;
+                    }
+                    IntPtr ptr = GlobalLock(handle);
+                    if (ptr == IntPtr.Zero) { hadUnsupported = true; continue; }
+                    try
+                    {
+                        var bytes = new byte[(int)size];
+                        Marshal.Copy(ptr, bytes, 0, bytes.Length);
+                        items.Add((format, bytes));
+                        totalBytes += bytes.Length;
+                    }
+                    finally { GlobalUnlock(handle); }
+                }
+                return new Snapshot(items, WasEmpty: !hadAny, HadUnsupported: hadUnsupported);
+            }
+            finally { CloseClipboard(); }
+        }
+        return null;
+    }
+
+    // Restores the pre-dictation clipboard only if no other app modified it since our write.
+    internal static bool RestoreSnapshot(Snapshot? snapshot, uint expectedSequence)
+    {
+        if (snapshot is null || !snapshot.CanRestore) return false;
+        if (expectedSequence != 0 && GetClipboardSequenceNumber() != expectedSequence) return false;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (expectedSequence != 0 && GetClipboardSequenceNumber() != expectedSequence) return false;
+            if (!OpenClipboard(IntPtr.Zero))
+            {
+                if (attempt == 2) return false;
+                Thread.Sleep(25);
+                continue;
+            }
+            try
+            {
+                if (expectedSequence != 0 && GetClipboardSequenceNumber() != expectedSequence) return false;
+                if (!EmptyClipboard()) return false;
+                foreach (var (format, data) in snapshot.Items)
+                    SetBytes(format, data);
+                return true;
+            }
+            catch (ExternalException) { return false; }
+            finally { CloseClipboard(); }
+        }
+        return false;
+    }
+
+    private static void SetBytes(uint format, ReadOnlySpan<byte> bytes)
+    {
+        IntPtr hGlobal = GlobalAlloc(GmemMoveable, (nuint)bytes.Length);
+        if (hGlobal == IntPtr.Zero) throw new OutOfMemoryException();
+        IntPtr ptr = GlobalLock(hGlobal);
+        if (ptr == IntPtr.Zero)
+        {
+            GlobalFree(hGlobal);
+            throw new ExternalException("Could not lock clipboard buffer.");
+        }
+        try
+        {
+            if (!bytes.IsEmpty)
+                Marshal.Copy(bytes.ToArray(), 0, ptr, bytes.Length);
+        }
+        finally { GlobalUnlock(hGlobal); }
+        if (SetClipboardData(format, hGlobal) == IntPtr.Zero)
+        {
+            GlobalFree(hGlobal);
+            throw new ExternalException("Could not write clipboard data.", Marshal.GetHRForLastWin32Error());
+        }
+    }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint RegisterClipboardFormatW(string formatName);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern uint GetClipboardSequenceNumber();
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern uint EnumClipboardFormats(uint format);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern IntPtr GetClipboardData(uint format);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool OpenClipboard(IntPtr owner);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool EmptyClipboard();
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr SetClipboardData(uint format, IntPtr handle);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool CloseClipboard();
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern IntPtr GlobalAlloc(uint flags, nuint bytes);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern nuint GlobalSize(IntPtr handle);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern IntPtr GlobalLock(IntPtr handle);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern bool GlobalUnlock(IntPtr handle);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern IntPtr GlobalFree(IntPtr handle);
 
     // Retry a busy clipboard, but never write again after a successful write.
     // If another app replaces the text, keep the newer clipboard item intact.
