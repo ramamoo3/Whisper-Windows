@@ -83,9 +83,54 @@ internal sealed record NoteHeading(bool Memo,string Prefix,string Name)
 
 internal static partial class Notes
 {
+    // Speaker numbers are local to an audio source. Keep those qualifiers
+    // through copying, speech and checklist deduplication. A human name may
+    // stand alone only if the draft doesn't use it on another source.
+    internal sealed class OwnerLabels
+    {
+        private const string Label=@"(?<source>Mic|PC|File) · (?<name>[\p{L}\p{M}\p{N} .’'\-]{1,48})";
+        private static readonly Regex Mention=new(@"\b"+Label+@"(?= · | \[|; |\]|, |\r?$)",RegexOptions.Multiline);
+        private static readonly Regex Owner=new(@"\bOwner: "+Label+@"(?= · |$)");
+        private static readonly Regex Numbered=new(@"^Speaker \d+$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+        private static readonly Regex QuoteSource=new(@"” \[E\d+ \d\d:\d\d:\d\d "+Label+@"\]$");
+        private readonly Dictionary<string,string> sources=new(StringComparer.OrdinalIgnoreCase);
+
+        internal OwnerLabels(string draft)
+        {
+            if(!draft.Contains("Owner: ",StringComparison.Ordinal)) return;
+            foreach(Match match in Mention.Matches(draft))
+            {
+                string name=match.Groups["name"].Value, source=match.Groups["source"].Value;
+                if(!sources.TryAdd(name,source) && sources[name]!=source) sources[name]="";
+            }
+        }
+
+        internal static OwnerLabels ForPlayback(string note)
+        {
+            int end=note.IndexOf("\n## Transcript",StringComparison.Ordinal);
+            var header=end<0 ? note : note[..end];
+            int start=header.LastIndexOf(DraftStart,StringComparison.Ordinal);
+            return new(start<0 ? header : header[start..]);
+        }
+
+        internal string Format(string line)=>Owner.Replace(line,match=>
+        {
+            string name=match.Groups["name"].Value;
+            return Numbered.IsMatch(name) || name.Equals("Unassigned",StringComparison.OrdinalIgnoreCase) ||
+                   sources.GetValueOrDefault(name)!=match.Groups["source"].Value
+                ? match.Value : "Owner: "+name;
+        });
+
+        // Excerpts are direct quotes. Retain their speaker in local task
+        // suggestions without assigning ownership or adding names to copies.
+        internal static string AttributeTaskQuote(string line)=>QuoteSource.Replace(line,match=>
+            match.Groups["name"].Value is "unknown" or "overlap" ? match.Value :
+            "” · "+match.Groups["source"].Value+" · "+match.Groups["name"].Value);
+    }
+
     // Only the last complete, intact app-generated draft is eligible for
     // automatic copying. Do not gather lines by scanning the entire file.
-    internal static string Recap(string markdown)
+    internal static string Recap(string markdown,bool taskSuggestions=false)
     {
         int end=markdown.IndexOf("\n## Transcript",StringComparison.Ordinal);
         if(end<0) return "";
@@ -97,10 +142,12 @@ internal static partial class Notes
         body+=5;
         int finish=header.IndexOf(DraftEnd,body,StringComparison.Ordinal);
         if(finish<=body || Digest(header[body..finish])!=header.Substring(hash,64)) return "";
+        string draft=header[body..finish];
+        var owners=new OwnerLabels(draft);
         var lines=new List<string>();
         string? title=null;
-        bool section=false;
-        foreach(string original in header[body..finish].Split('\n'))
+        bool section=false,reminders=false;
+        foreach(string original in draft.Split('\n'))
         {
             var line=original.Trim();
             if(line.StartsWith('#'))
@@ -113,14 +160,17 @@ internal static partial class Notes
                     _=>null
                 };
                 section=title!=null;
+                reminders=title=="Action items and reminders";
                 continue;
             }
             if(!section || line.Length==0 || line.StartsWith("_Draft ·") ||
                 line is "No additional verified points." or "No verified action items." or
                 "Summary unavailable. Check the transcript for missing topics.") continue;
             if(MatchTrackLine(line).Success || line.Contains("<!--")) return "";
+            if(taskSuggestions && reminders && line.StartsWith("- “",StringComparison.Ordinal))
+                line=OwnerLabels.AttributeTaskQuote(line);
             line=Regex.Replace(line,@"\s*\[E\d+ \d\d:\d\d:\d\d [^\]]*\]$","",RegexOptions.NonBacktracking);
-            line=Regex.Replace(line,@"Owner: (Mic|File|PC) · ","Owner: ").Replace("**","");
+            line=owners.Format(line).Replace("**","");
             if(title!=null)
             {
                 if(lines.Count>0) lines.Add("");

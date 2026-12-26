@@ -80,9 +80,21 @@ internal static partial class Notes
         return result;
     }
 
+    // Common nouns and verbs alone cannot distinguish a decision from its
+    // denial. Stay conservative when the cited sentence carries a qualifier
+    // that a proposed summary dropped, or the summary invents a negation.
+    private static readonly Regex Denial=new(
+        @"\b(?:no|not|never|cannot|neither|nor|without|[a-z]+n['’]t)\b",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    private static readonly Regex Conditional=new(
+        @"\b(?:maybe|if|unless|might|could|would|possibly|probably)\b|\?",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    private static bool PreservesQualification(string claim,string evidence)=>
+        Denial.IsMatch(evidence)==Denial.IsMatch(claim) &&
+        (!Conditional.IsMatch(evidence) || Conditional.IsMatch(claim));
+
     internal static bool Supported(string claim,string evidence,double minimum=.42)
     {
         if (claim.Length is <12 or >360 || claim.IndexOfAny(['\n','\r','<','>','[',']','#','|'])>=0) return false;
+        if(!PreservesQualification(claim,evidence)) return false;
         foreach(Match name in Regex.Matches(claim,@"\b[A-Z][a-z]+ (?:[A-Z]\. )?[A-Z][a-z]+\b"))
             if(!evidence.Contains(name.Value,StringComparison.OrdinalIgnoreCase)) return false;
         // Allow common inflections when comparing an abstract to speech.

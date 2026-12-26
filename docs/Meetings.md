@@ -1,6 +1,6 @@
 # Recording and meeting notes
 
-Whisper Windows 0.65.0 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
+Whisper Windows 0.65.1 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
 
 | I want to… | Start here | Where the text goes |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ These are the default shortcuts. Change them in **Shortcuts**. To revisit setup,
 ## Start a meeting
 
 1. Get everyone's permission. In **Record**, choose a **Preset** and check the audio sources shown underneath. PC audio can include calls, notifications and other apps. Headphones help prevent echo.
-2. Choose **Speakers**. Start with **Auto** or choose **Off** if you only need audio source labels. Pick the microphone under **Settings → Speech & language**.
+2. Leave **Speakers** on **Auto** or choose a maximum if you know how many people will speak. Set **Labels** to **Off** for audio source names only. Pick the microphone under **Settings → Speech & language**.
 3. Select **Record meeting**. Wait for the timer before speaking. New models may need to download first. Drag the floating timer to move it. Closing the main window hides it and leaves the recorder running.
 4. Use **CC** for live captions. They show up to three minutes of recent speech from the time you turn them on. The first words may be delayed or missed. Closing captions leaves the recording running. The final transcript is processed separately.
 5. Select **Stop** on the recorder, use the tray menu or press the meeting shortcut again. Keep the app open while it transcribes. The transcript is saved before the summary. When offered, **Open note** lets you read it early and **Skip summary** keeps the saved text.
@@ -58,13 +58,21 @@ The [PC guide](Compatibility.md) recommends one recognizer for all speech. After
 
 ## Check speaker labels
 
+For a two-person podcast, choose **Record → Preset → Podcast**, then **Speakers → Up to 2** before starting or importing the file. Leave **Labels** on **Auto** or select **Fast** or **Detailed**. A maximum limits numbered voices. It never forces a silent person to appear. If a guest joins another episode, raise the limit or choose **Auto** again.
+
+![Podcast preset with a maximum of two speakers and Detailed labels](images/v0651-podcast.png)
+
+The limit is saved separately for each preset on your PC. Imports use the selected preset. For a live meeting with two active tracks, the limit covers both tracks together. The app gives each speaking track one label when possible, then allocates the remaining labels by speech duration. Voices on different tracks are analyzed independently. A low limit can leave speech unidentified or group distinct people together. A voice memo skips speaker analysis.
+
 **Speaker labels** in **Settings → Meetings & memos** controls diarization, the estimate of when different people spoke. **Auto** reuses an available model or starts with Fast. **Fast** uses CAM++ and **Detailed** uses WeSpeaker with more frequent checks. **Off** keeps the source, such as Mic, PC or File. Speaker analysis runs on the CPU.
 
 **Speaker numbers do not establish identity.** Numbering is independent for each audio source. One person can receive several labels, and similar voices can share one. Interruptions, echo, short replies and rapid changes within a single speech chunk are especially difficult. Look for **unknown** and **overlap**. Check any inferred attendee list and action owner before sharing.
 
 1. In **Library**, select the note, choose **Edit speakers**, pick a turn and enter a name.
-2. Leave **All matching turns on this source** checked for a consistent label. Clear it for one turn. Unknown and overlapping turns are edited individually.
+2. To merge a duplicate, choose the existing speaker from the list and leave **All matching turns on this source** checked. Clear it for a single turn. Unknown and overlapping turns are edited individually. Select **Save speaker**. After a merge, **Remember limit of…** lets you choose a preset for future recordings. Only the number is saved in settings. Speaker names stay in the note.
 3. Open the book icon for reading mode. Press **Ctrl+F** to find words or follow one speaker. Highlight a phrase and choose **Correct text** to fix a transcription error. Review the summary and saved tasks separately after corrections.
+
+If no words are recognized, check the message before closing the app. A recording with a signal but no transcript is kept for recovery on restart. The same applies when a track with detected speech yields no text while another track succeeds. Digital silence can be discarded. An imported file stays where you opened it.
 
 ## Review, listen and share
 

@@ -118,7 +118,7 @@ internal static class IdleCheck
                             await (Task)Call("ReleaseSpeech")!;
                             if(factory.GetValue(window)!=null) throw new Exception("ASR resident during diarization");
                             var voice=Path.Combine(settings.ModelFolder!,ModelFile.Voices.Name);
-                            var turns=await Task.Run(()=>meeting.AnalyzeSpeakers(voice,progress,cancel.Token,0,default,false));
+                            var turns=await Task.Run(()=>meeting.AnalyzeSpeakers(voice,progress,cancel.Token,default,false));
                             if(turns.Unavailable) throw new Exception("Diarization failed");
                             if(!parakeet) await (Task)Call("WakeSpeech",cancel.Token)!;
                             if(parakeet || i==0)

@@ -33,8 +33,8 @@ static class Layout
             {
                 string note=Notes.WithDraft("# Memo · Dec 12"+Notes.Divider+
                     "[00:00:01] Mic · Speaker 1: Test test.\n[00:00:05] PC · Speaker 1: OK.\n"+
-                    "[00:00:07] Mic · Speaker 1: Hello.\n[00:00:08] Mic · unknown: Yes.\n",
-                    "## Attendees\n\nMic · Speaker 1, PC · Speaker 1\n\n## Summary\n\nHello [E3 00:00:07 Mic · Speaker 1]").Replace("\n","\r\n");
+                    "[00:00:07] Mic · Speaker 3: Hello.\n[00:00:08] Mic · unknown: Yes.\n",
+                    "## Attendees\n\nMic · Speaker 1, PC · Speaker 1, Mic · Speaker 3\n\n## Summary\n\nHello [E3 00:00:07 Mic · Speaker 3]").Replace("\n","\r\n");
                 File.WriteAllText(file,note);
                 window.LibraryNav.IsChecked=true;
                 await Until(()=>window.Preview.Document.Tag as string==note,"Meeting failed to load");
@@ -72,6 +72,26 @@ static class Layout
                 var entry=(MainWindow.Entry)window.Files.SelectedItem;
                 Click(window.ReviewSpeakers);
                 await Until(()=>window.ReviewTurns.Items.Count==4,"Missing speaker rows");
+                window.ReviewTurns.SelectedIndex=2;
+                window.SpeakerName.Text="Speaker 1";
+                Click(window.ApplyLabel);
+                await Until(()=>window.ApplyLabel.IsEnabled && window.RememberLimit.Visibility==Visibility.Visible,
+                    "Merging a duplicate speaker should offer a local preset limit");
+                if(settings.SpeakerLimits?.Count>0 || File.ReadAllText(file).Contains("Speaker 3"))
+                    throw new Exception("Merge changed settings without consent or left a stale label");
+                Click(window.RememberLimit);
+                var presetMenu=window.RememberLimit.ContextMenu;
+                var podcast=(System.Windows.Controls.MenuItem)presetMenu.Items[(int)Notes.Template.Podcast];
+                podcast.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+                presetMenu.IsOpen=false;
+                if(settings.SpeakerLimitFor((int)Notes.Template.Podcast)!=2 || window.VoiceLimit.SelectedIndex!=0)
+                    throw new Exception("Speaker merge saved to the wrong preset");
+                window.NoteStyle.SelectedIndex=(int)Notes.Template.Podcast;
+                if(window.VoiceLimit.SelectedIndex!=2) throw new Exception("Missing remembered speaker limit");
+                window.VoiceLimit.SelectedIndex=0;
+                window.NoteStyle.SelectedIndex=(int)Notes.Template.Automatic;
+                if(settings.SpeakerLimitFor((int)Notes.Template.Podcast)!=0) throw new Exception("Auto did not clear limit");
+                Console.WriteLine("PASS merge duplicate speakers, opt in to a preset limit, reset to automatic");
                 window.ReviewTurns.SelectedIndex=3;
                 if(window.AllTurns.IsEnabled || window.AllTurns.IsChecked==true) throw new Exception("Bulk edit on unknown");
                 window.ReviewTurns.SelectedIndex=0;
@@ -166,6 +186,7 @@ static class Layout
                 if(window.TotalWords.Text!="42" || window.MeetingCount.Text!="1" || window.SpeechRate.Text!="42")
                     throw new Exception("Analytics totals");
                 Console.WriteLine("PASS Library and reader rename, reopen, correction, stale save, Dictionary and Analytics");
+                await SleepChecks.MissingOnStartup(window,settings);
             }
             catch(Exception ex) { error=ex; }
             finally { frame.Continue=false; }
@@ -218,6 +239,22 @@ static class Layout
             window.Shell.Visibility=Visibility.Visible;
             window.HomeNavButton.IsChecked=true;
             Render("home");
+            int originalPreset=window.NoteStyle.SelectedIndex;
+            int originalMode=window.VoiceMode.SelectedIndex;
+            window.NoteStyle.SelectedIndex=(int)Notes.Template.Podcast;
+            window.VoiceMode.SelectedIndex=2;
+            window.VoiceLimit.SelectedIndex=2;
+            Render("podcast-limit");
+            if(window.VoiceLimit.ActualWidth<90 || !window.VoiceLimit.IsEnabled) throw new Exception("Speaker limit clipped or disabled");
+            window.VoiceMode.SelectedIndex=3;
+            if(window.VoiceLimit.IsEnabled) throw new Exception("Speaker limit active with labels off");
+            window.VoiceMode.SelectedIndex=originalMode;
+            window.NoteStyle.SelectedIndex=(int)Notes.Template.Meeting;
+            if(window.VoiceLimit.SelectedIndex!=0) throw new Exception("Podcast limit leaked into meetings");
+            window.NoteStyle.SelectedIndex=(int)Notes.Template.Podcast;
+            if(window.VoiceLimit.SelectedIndex!=2) throw new Exception("Preset limit lost after mode change");
+            window.VoiceLimit.SelectedIndex=0;
+            window.NoteStyle.SelectedIndex=originalPreset;
             if(window.PrivacyQuick.TranslatePoint(new Point(),content).Y<window.SettingsNavButton.TranslatePoint(new Point(),content).Y+
                 window.SettingsNavButton.ActualHeight-1 || window.DocsNav.ActualHeight<24)
                 throw new Exception($"Sidebar buttons clipped at {size}");
@@ -291,7 +328,12 @@ static class Layout
             if(window.Stage.Visibility==Visibility.Visible || window.LeftWave.Visibility!=Visibility.Visible ||
                 window.MeetingAction.Visibility!=Visibility.Visible || window.MeetingToggle.Width!=80)
                 throw new Exception("Default recorder not restored");
-            if(window.MeetingOptions.ActualHeight>77) throw new Exception("Meeting options unexpectedly wrapped");
+            var pickers=new[]{window.NoteStyle,window.VoiceLimit,window.VoiceMode};
+            var bounds=pickers.Select(p=>new Rect(p.TranslatePoint(new Point(),window.MeetingOptions),p.RenderSize)).ToArray();
+            if(bounds.Max(r=>r.Top)-bounds.Min(r=>r.Top)>1 || bounds.First().Left<0 ||
+                bounds.Last().Right>window.MeetingOptions.ActualWidth || bounds[0].Right>bounds[1].Left ||
+                bounds[1].Right>bounds[2].Left || window.MeetingOptions.ActualHeight>80)
+                throw new Exception($"Meeting options misaligned at {size} · {string.Join(", ",bounds)}");
             window.HomePage.Visibility=Visibility.Collapsed;
             window.LibraryNav.IsChecked=true;
             if(window.LibraryPersist.Visibility!=Visibility.Collapsed) throw new Exception("Auto-save visible on meetings");

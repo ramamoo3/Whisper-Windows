@@ -49,6 +49,14 @@ internal static class ModelStorageChecks
         var second=Path.Combine(folder,"b.bin");
         var extra=Path.Combine(folder,"private.txt");
         var linked=Path.Combine(root,"link.bin");
+        var legacy=Path.Combine(root,"legacy");
+        var summaries=MainWindow.SummaryFolder(root);
+        var id=Guid.NewGuid().ToString("N");
+        var tag=LocalSummary.Downloads[0].Name;
+        var target=Path.Combine(root,"moved");
+        var moved=Path.Combine(target,MeetingBundle.Vad.Name);
+        var missingId=Guid.NewGuid().ToString("N");
+        var missingFolder=Path.Combine(summaries,missingId);
         void Remove(StoredModel model,CancellationToken token=default)=>
             Task.Run(()=>model.RemoveAsync(root,settings,token)).GetAwaiter().GetResult();
         bool Refused(StoredModel model)
@@ -77,6 +85,28 @@ internal static class ModelStorageChecks
             check(group.Present(root) && Refused(group) && File.Exists(first) && File.ReadAllText(second)=="bad",
                 "a modified last member stops removal of the entire bundle");
             File.WriteAllText(second,"xyz");
+            // Startup migrates only the summary when the speech location is
+            // unchanged. Include an existing meeting bundle and a loose file.
+            var old=Directory.CreateDirectory(Path.Combine(legacy,id)).FullName;
+            File.WriteAllText(Path.Combine(old,"summary.gguf"),"test");
+            LocalSummary.Record(legacy,id,tag);
+            var bundle=new MeetingBundle(group.Id,group.Files);
+            Task.Run(()=>MainWindow.Relocate(root,root,[],()=>true,default,legacy,id,tag,bundle))
+                .GetAwaiter().GetResult();
+            check(!Directory.Exists(old) && LocalSummary.Owned(summaries,id,tag,true) &&
+                File.ReadAllText(Path.Combine(summaries,id,"summary.gguf"))=="test" && group.Present(root),
+                "legacy summary migration leaves installed meeting bundles in place");
+            settings.ManagedId=id;
+            settings.Summary=tag;
+            check(!MainWindow.CurrentSummaryCheck(legacy,id,tag,summaries,settings) &&
+                MainWindow.CurrentSummaryCheck(summaries,id,tag,summaries,settings),
+                "a delayed legacy summary check cannot invalidate a migrated model with the same id");
+            Task.Run(()=>MainWindow.Relocate(root,root+Path.DirectorySeparatorChar,
+                [Fixture(MeetingBundle.Vad.Name,"keep")],()=>true,default,summaries,id,tag,bundle))
+                .GetAwaiter().GetResult();
+            check(LocalSummary.Owned(summaries,id,tag,true) && File.ReadAllText(shared)=="keep" &&
+                File.ReadAllText(first)=="abc" && File.ReadAllText(second)=="xyz",
+                "same-folder relocation is idempotent even with a trailing separator");
             File.WriteAllText(extra,"mine");
             check(Refused(group) && File.ReadAllText(extra)=="mine" && File.Exists(first) && File.Exists(second),
                 "keep every file in a bundle containing unknown files");
@@ -87,9 +117,40 @@ internal static class ModelStorageChecks
             catch(OperationCanceledException) { check(group.Present(root),"cancelled verification leaves downloads intact"); }
             Remove(group);
             check(!Directory.Exists(folder) && File.ReadAllText(shared)=="keep","remove verified bundle and keep shared files");
+
+            settings.ModelFolder=root;
+            settings.ManagedId=missingId;
+            void Move(bool save)=>Task.Run(()=>MainWindow.MoveConfiguredModels(settings,root,target,
+                [Fixture(MeetingBundle.Vad.Name,"keep")],summaries,()=>save,default)).GetAwaiter().GetResult();
+            Directory.CreateDirectory(missingFolder);
+            try { Move(true); throw new Exception("Ignored changed summary folder"); }
+            catch(IOException)
+            {
+                check(settings.ManagedId==missingId && settings.ModelFolder==root && Directory.Exists(missingFolder) &&
+                    File.Exists(shared) && !File.Exists(moved),"reject an existing summary folder without its receipt");
+            }
+            Directory.Delete(missingFolder);
+            try { Move(false); throw new Exception("Ignored failed settings save"); }
+            catch(IOException)
+            {
+                check(settings.ManagedId==missingId && settings.ModelFolder==root && File.Exists(shared) && !File.Exists(moved),
+                    "failed move restores the original path and saved model ID");
+            }
+            Move(true);
+            check(settings.ManagedId==null && settings.Summary==tag && settings.ModelFolder==target &&
+                !File.Exists(shared) && File.ReadAllText(moved)=="keep" && LocalSummary.Owned(summaries,id,tag,true),
+                "absent summary does not block moving speech or remove a different summary");
         }
         finally
         {
+            if(File.Exists(moved)) File.Delete(moved);
+            if(Directory.Exists(target)) Directory.Delete(target);
+            if(Directory.Exists(missingFolder)) Directory.Delete(missingFolder);
+            foreach(var store in new[]{legacy,summaries})
+            {
+                if(Directory.Exists(Path.Combine(store,id))) LocalSummary.Remove(store,id,tag);
+                if(Directory.Exists(store)) Directory.Delete(store);
+            }
             foreach(string file in new[]{first,second,extra,lone,linked,shared}) if(File.Exists(file)) File.Delete(file);
             if(Directory.Exists(folder)) Directory.Delete(folder);
             Directory.Delete(root);

@@ -87,7 +87,18 @@ public partial class MainWindow
     {
         (_settings.MeetingMic,_settings.MeetingPC)=CaptureSources(NoteStyle.SelectedIndex);
         _settings.DetectSpeakers=VoiceMode.SelectedIndex!=3;
+        VoiceLimit.IsEnabled=_settings.DetectSpeakers && NoteStyle.SelectedIndex>=0;
+        VoiceLimit.SelectedIndex=_settings.SpeakerLimitFor(NoteStyle.SelectedIndex);
         Sources.Text=SourceLabel(NoteStyle.SelectedIndex);
+    }
+
+    private void VoiceLimit_Changed(object sender,SelectionChangedEventArgs e)
+    {
+        int preset=NoteStyle.SelectedIndex;
+        if(_changingSources || preset<0 || VoiceLimit.SelectedIndex<0 ||
+           VoiceLimit.SelectedIndex==_settings.SpeakerLimitFor(preset)) return;
+        _settings.SetSpeakerLimit(preset,VoiceLimit.SelectedIndex);
+        SaveSettings();
     }
 
     private void Options_Changed(object sender,SelectionChangedEventArgs e)
@@ -141,7 +152,12 @@ public partial class MainWindow
     private async Task<string> GenerateSummary(string path,string model,Notes.Template template,CancellationToken token,IProgress<string> progress)
     {
         bool prose=false;
-        async Task Compose() => prose=await Notes.Summarize(path,model,token,template,model.Length==0,progress);
+        async Task Compose()
+        {
+            // Model startup may take a while after the user selected a note.
+            LocalSummary.CheckPath(path,allowCloud:true);
+            prose=await Notes.Summarize(path,model,token,template,model.Length==0,progress);
+        }
         if(_settings.ManagedId is string id && model.Length>0)
         {
             _captions?.Close();
@@ -161,6 +177,7 @@ public partial class MainWindow
                 ex is IOException or OperationCanceledException or System.ComponentModel.Win32Exception or System.Net.Http.HttpRequestException)
             {
                 // Startup failed before generation. Never retry a failed file commit.
+                LocalSummary.CheckPath(path,allowCloud:true);
                 await Notes.Summarize(path,"",token,template,true,progress,startupFailed:true);
             }
         }
@@ -325,12 +342,17 @@ public partial class MainWindow
         _parakeet=!primaryOnly && _cohere==null && _qwenWeights==null && _settings.Parakeet && !PrimaryParakeet ? await MeetingBundle.Parakeet.Install(Models,setupProgress,token) : null;
     }
 
-    internal record CapturePlan(Notes.Template Template,bool Mic,bool PC,int VoiceMode,string? Summary)
+    internal record CapturePlan(Notes.Template Template,bool Mic,bool PC,int VoiceMode,string? Summary,int SpeakerLimit=0)
     {
+        internal Meeting OpenImport(string path)=>new(path,SpeakerLimit);
+        internal Meeting OpenCapture(string folder,int? device,bool memo)=>
+            new(folder,device,PC,(int)Template,VoiceMode,memo,SpeakerLimit);
+
         internal static CapturePlan Choose(bool memo,UserSettings settings,int selected,string? summary) =>
             memo ? new(Notes.Template.Personal,true,false,3,summary==null?null:"") :
                 new((Notes.Template)Math.Max(0,selected),settings.MeetingMic,settings.MeetingPC,
-                    settings.DetectSpeakers?settings.VoiceMode:3,summary);
+                    settings.DetectSpeakers?settings.VoiceMode:3,summary,
+                    settings.DetectSpeakers && settings.VoiceMode!=3 ? settings.SpeakerLimitFor(selected) : 0);
     }
 
     private async Task StartMeeting(string? import=null,bool quickMemo=false)
@@ -364,13 +386,12 @@ public partial class MainWindow
             _summaryModel = plan.Summary;
             _meetingTemplate=plan.Template;
             int? device = import==null && plan.Mic ? GetCurrentMicrophone() : null;
-            var playback = plan.PC;
             _meeting = await Task.Run(() =>
             {
                 Directory.CreateDirectory(folder);
                 using (new FileStream(_path,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)) { }
                 pending.Token.ThrowIfCancellationRequested();
-                return import!=null ? new Meeting(import) : new Meeting(Path.Combine(_data,"Temp"),device,playback,(int)_meetingTemplate,plan.VoiceMode,quickMemo);
+                return import!=null ? plan.OpenImport(import) : plan.OpenCapture(Path.Combine(_data,"Temp"),device,quickMemo);
             },pending.Token);
             pending.Token.ThrowIfCancellationRequested();
             if(import!=null)
@@ -379,7 +400,7 @@ public partial class MainWindow
                 return;
             }
             _cutoffMinutes=_settings.AutoCutoffMinutes;
-            SetStatus(State.Meeting,quickMemo?"Recording memo":"Recording meeting",device == null ? "PC audio only · Microphone off" : playback ? "Microphone and PC audio · Dictation paused" : "Microphone only · Dictation paused");
+            SetStatus(State.Meeting,quickMemo?"Recording memo":"Recording meeting",device == null ? "PC audio only · Microphone off" : plan.PC ? "Microphone and PC audio · Dictation paused" : "Microphone only · Dictation paused");
             _floating = new MeetingIndicator(StopMeeting,()=>_meeting?.Elapsed??TimeSpan.Zero,quickMemo)
                 { Icon=Icon, Moved=SaveBarPosition, ToggleCaptions=ToggleLive,
                     AnnotationsChanged=items=>{ _=_meeting?.SaveAnnotations(items); } };
@@ -393,14 +414,32 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            _floating?.Finish();
-            _floating = null;
-            try { _meeting?.Dispose(); } catch (IOException) { /* Preserve the startup error. */ }
+            _timer.Stop();
+            _timer.Tick-=TickMeeting;
+            var interrupted=_meeting;
             _meeting = null;
+            bool keep=interrupted!=null && import==null && ex is not OperationCanceledException;
+            if(keep)
+            {
+                // Windows can fail to show the indicator after capture has
+                // already started. Don't throw away those first packets.
+                try
+                {
+                    await interrupted!.Stop();
+                    keep=interrupted.PreserveIfSignal(default);
+                }
+                catch(Exception) { interrupted!.PreserveAudio(); }
+            }
+            interrupted?.Dispose();
+            try { _floating?.Finish(); }
+            catch(InvalidOperationException) { /* The indicator may have failed to open. */ }
+            _floating = null;
             _quickMemo=false;
-            MeetingStatus.Text = ex is OperationCanceledException ? "Setup cancelled." : ex.Message + (import==null ? " Check your audio devices or set Speakers to Off." : " Check the file and its Windows audio codec.");
-            if(SpeechReady) SetStatus(State.Ready,"Ready to dictate","Meeting recording did not start.");
-            else SetStatus(State.SetupError,"Retry speech setup",MeetingStatus.Text=DeviceStatus.Text);
+            MeetingStatus.Text = ex is OperationCanceledException ? "Setup cancelled." : ex.Message +
+                (keep ? " Recording interrupted. Check Temp for recovery audio." :
+                 import==null ? " Check your audio devices or set Labels to Off." : " Check the file and its Windows audio codec.");
+            if(SpeechReady) SetStatus(State.Ready,"Ready to dictate",MeetingStatus.Text);
+            else SetStatus(State.SetupError,"Retry speech setup",MeetingStatus.Text);
             if (!_closing && ex is not OperationCanceledException) ShowPage(false);
         }
         finally
@@ -493,7 +532,6 @@ public partial class MainWindow
                 await using (var header=new StreamWriter(created.Stream))
                     await header.WriteAsync($"# {(_quickMemo?"Memo":"Meeting")} · {_started:g}\n{message}"+personal+Notes.Divider+"\n");
                 using var skip=new CancellationTokenSource();
-                const int limit=0;
                 if (_voice!=null)
                 {
                     _skipSpeakers=skip;
@@ -527,7 +565,7 @@ public partial class MainWindow
                     // recognizer on every recording if there is ample host RAM.
                     bool separate=_parakeet!=null || _qwenWeights!=null || _cohere!=null;
                     if(separate || _voice!=null && Notes.FreeGB()<8) await ReleaseSpeech();
-                    var speakers=await Task.Run(()=>session.AnalyzeSpeakers(_voice,progress,pending.Token,limit,skip.Token,_detailed),pending.Token);
+                    var speakers=await Task.Run(()=>session.AnalyzeSpeakers(_voice,progress,pending.Token,skip.Token,_detailed),pending.Token);
                     if(!separate) await EnsureSpeech(pending.Token);
                     string cohereLanguage=_settings.CohereLanguage;
                     var language=_quickMemo ? RecognitionLanguage : PickerLanguage;
@@ -544,6 +582,12 @@ public partial class MainWindow
                         message += skip.IsCancellationRequested ? "Speaker detection skipped. " : "Speaker detection failed. Using audio source labels. ";
                 }
                 finally { _skipSpeakers=null; CancelWork.Visibility=Visibility.Collapsed; }
+                var warning=await Task.Run(()=>session.CheckTranscript(path,personal.Length>0,pending.Token),pending.Token);
+                if(warning!=null)
+                {
+                    message+=warning;
+                    return;
+                }
                 saved = true;
                 if(!imported) TrackUsage(null,session.Elapsed);
                 result="Transcript saved";
@@ -596,8 +640,13 @@ public partial class MainWindow
     private void Retry_Click(object sender,RoutedEventArgs e)
     {
         if (_closing || _deleting || _savingLabel || _work != null || _state != State.Ready || Tour.Visibility == Visibility.Visible) return;
-        if (Files.SelectedItem is Entry {Meeting:true} item && SelectedSummary is string model)
+        if (Files.SelectedItems.Count==1 && Files.SelectedItem is Entry {Meeting:true} item && SelectedSummary is string model)
+        {
+            try { CheckLibraryRead(Folder,item.Path); }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { LibraryStatus.Text=ex.Message; return; }
             _meetingTask = RetryAsync(item.Path,model);
+        }
     }
 
     private async Task RetryAsync(string path,string model)

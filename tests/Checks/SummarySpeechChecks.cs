@@ -17,6 +17,13 @@ internal static class SummarySpeechChecks
             - Check the logs · Owner: PC · Sam · Due: Friday [E5 00:00:06 PC · Sam]
             """);
         var speech=SummarySpeech.Extract(note.Replace("\n","\r\n"));
+        foreach(string label in new[]{"Speaker 1","Rae"})
+        {
+            var tasks=SummarySpeech.Sections(NoteSharingChecks.TwinOwners(label).Replace("\n","\r\n")).Last();
+            check(tasks.Title=="Action items" && tasks.Text.Contains($"Owner: Mic, {label}, Due: Friday.") &&
+                tasks.Text.Contains($"Owner: PC, {label}, Due: Friday.") && !tasks.Text.Contains("[E"),
+                "read-aloud distinguishes matching owners on different tracks · "+label);
+        }
         check(speech=="Summary.\nagreed, Release version 3.5.\nKey discussion points.\nOpen question, Which region?\nAction items.\nCheck the logs, Owner: Sam, Due: Friday.",
             "speech reads decisions, questions and assigned tasks without attendees, annotations, citations or transcript");
 

@@ -64,6 +64,9 @@ Whisper and Parakeet can handle everyday speech. For completed meetings, you can
 
 ## FAQ
 
+### Why did a two-person podcast get three speaker labels?
+Brief changes in sound can split one voice into several labels. In **Record**, choose **Podcast → Speakers → Up to 2** before recording or importing. For an existing note, open **Library → Edit speakers** and merge the extra label into the correct one. You can remember the limit for that preset. [Speaker controls and examples](docs/Meetings.md#check-speaker-labels)
+
 ### Can I use this for a meeting over an hour?
 Yes. Check your recording cutoff, free space and power settings first. The [long-call report](docs/Benchmarks.md) covers a 72-minute recorded call and an accelerated 65-minute two-track recovery test. Overlapping or brief speakers can be missed. Try a short recording with the same headset and meeting software before an important call.
 
@@ -81,7 +84,7 @@ Use **Settings → General & updates** for **Check for Updates** and **Uninstall
 
 ## Documentation and support
 
-[User guide](docs/Guide.md) · [Meetings and recovery](docs/Meetings.md) · [Summary models](docs/Summary-models.md) · [Installation and deployment](docs/INSTALLATION.md) · [What changed in 0.65.0](docs/releases/v0.65.0.md)
+[User guide](docs/Guide.md) · [Meetings and recovery](docs/Meetings.md) · [Summary models](docs/Summary-models.md) · [Installation and deployment](docs/INSTALLATION.md) · [What changed in 0.65.1](docs/releases/v0.65.1.md)
 
 [Report a bug](https://github.com/ramamoo3/Whisper-Windows/issues/new) · [Report a security issue](SECURITY.md) · [Build and contribute](CONTRIBUTING.md) · [Apache 2.0 license](LICENSE) · [Third-party notices](src/WhisperWindows/THIRD-PARTY-NOTICES.md)
 

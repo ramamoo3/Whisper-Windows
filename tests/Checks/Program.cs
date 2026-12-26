@@ -18,6 +18,8 @@ if(args is ["--cohere"]) { await CohereChecks.Live(Check); return; }
 if(args is ["--compare-asr"]) { await CohereChecks.Live(Check,true); return; }
 if(args is ["--cohere-workflow"]) { CohereWorkflow.Run(); return; }
 if(args is ["--long-recording"]) { await LongRecordingChecks.Run(Check); return; }
+if(args is ["--speaker-regression"]) { await DiarizationUpgrade.PodcastRegression(Check); return; }
+if(args is ["--speaker-ci"]) { await DiarizationUpgrade.ReleaseAudio(Check); return; }
 if(args is ["--long-call",var recording,var speakerMode,var asrEngine])
 {
     await LongCallChecks.Run(Path.GetFullPath(recording),speakerMode,asrEngine);
@@ -1228,10 +1230,10 @@ if (args is ["--import",var inputPath])
     }
     var hash=AudioDigest(full);
     var timer=System.Diagnostics.Stopwatch.StartNew();
-    using(var imported=new Meeting(full))
+    using(var imported=new Meeting(full,speakerLimit:2))
     {
         File.WriteAllText(file,"# Meeting\n"+Notes.Divider);
-        var turns=imported.AnalyzeSpeakers("local-data/Models/"+ModelFile.FastVoices.Name,new Progress<string>(),default,2,default,false);
+        var turns=imported.AnalyzeSpeakers("local-data/Models/"+ModelFile.FastVoices.Name,new Progress<string>(),default,default,false);
         var loaded=SpeechDevice.Load("local-data/Models/"+ModelFile.Speech[0].Name,SpeechDevice.Discover(),SpeechDevice.Auto.Id,default);
         using var engine=loaded.Model;
         Console.WriteLine(loaded.Active.Name+" "+loaded.Active.Backend);
@@ -1255,10 +1257,10 @@ if (args is ["--podcast",var testWave])
     sourceAudio.ReadExactly(raw);
     RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Cpu];
     File.WriteAllText(file,"# Meeting\n"+Notes.Divider);
-    using var replay=new Meeting(folder,null,()=>new Fake(sourceAudio.WaveFormat,raw));
+    using var replay=new Meeting(folder,null,()=>new Fake(sourceAudio.WaveFormat,raw),speakerLimit:2);
     await replay.Stop();
     var timer=System.Diagnostics.Stopwatch.StartNew();
-    var turns=replay.AnalyzeSpeakers("local-data/Models/"+ModelFile.Voices.Name,new Progress<string>(),default,2,default,false);
+    var turns=replay.AnalyzeSpeakers("local-data/Models/"+ModelFile.Voices.Name,new Progress<string>(),default,default,false);
     using var testFactory=WhisperFactory.FromPath("local-data/Models/"+ModelFile.Speech[0].Name);
     using var asr=new WhisperSpeech(testFactory,"auto",turns.Turns[0]!=null);
     var failed=await replay.Recognize(asr,".local-build/w3/silero_vad.onnx",turns,file,new Progress<string>(),default,null,0);
@@ -1291,7 +1293,7 @@ File.WriteAllText(file,"# Meeting\n"+Notes.Divider);
 using (var session = new Meeting(folder,new Fake(mic.WaveFormat,delayed),()=>new Fake(pc.WaveFormat,stereo)))
 {
     await session.Stop();
-    var turns=session.AnalyzeSpeakers(args[1],new Progress<string>(),default,0,default,false);
+    var turns=session.AnalyzeSpeakers(args[1],new Progress<string>(),default,default,false);
     using var factory=WhisperFactory.FromPath(args[0]);
     using var asr=new WhisperSpeech(factory,SpeechLanguage.Resolve(args[0],"auto"),turns.Turns[0]!=null);
     await session.Recognize(asr,".local-build/w3/silero_vad.onnx",turns,file,new Progress<string>(),default,null,0);

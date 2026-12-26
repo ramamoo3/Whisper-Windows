@@ -68,7 +68,7 @@ internal sealed class FollowUpList
         original=note[insert..end];
         after=note[end..];
         Tasks=items;
-        candidates=FromRecap(Notes.Recap(note)).ToArray();
+        candidates=FromRecap(Notes.Recap(note,taskSuggestions:true)).ToArray();
     }
 
     private static InvalidDataException CustomSection() =>

@@ -89,6 +89,14 @@ public partial class MainWindow : Window
 
     // Offscreen layout checks must not initialize audio, hotkeys, tray or inference.
     private readonly bool _layoutOnly;
+    private void MeetingOptions_SizeChanged(object sender,SizeChangedEventArgs e)
+    {
+        bool compact=e.NewSize.Width<560;
+        PresetGroup.Orientation=LimitGroup.Orientation=QualityGroup.Orientation=
+            compact ? System.Windows.Controls.Orientation.Vertical : System.Windows.Controls.Orientation.Horizontal;
+        AnalysisHelp.Margin=new Thickness(5,compact ? 16 : 0,0,0);
+    }
+
     internal MainWindow(bool layoutOnly)
     {
         _layoutOnly=layoutOnly;
@@ -116,6 +124,8 @@ public partial class MainWindow : Window
         if (_settings.MeetingMic != _settings.MeetingPC)
             _settings.Template = !_settings.MeetingMic ? 2 : _settings.Template is 3 or 4 or 5 ? _settings.Template : 5;
         _changingSources=true;
+        VoiceLimit.ItemsSource=new[]{"Auto"}.Concat(Enumerable.Range(1,Meeting.MaximumSpeakers).Select(n=>$"Up to {n}")).ToArray();
+        VoiceLimit.SelectedIndex=0;
         LibraryTemplate.ItemsSource=NoteStyle.ItemsSource=Notes.Templates;
         NoteStyle.SelectedIndex=Math.Clamp(_settings.Template,0,Notes.Templates.Length-1);
         LibraryTemplate.SelectedIndex=NoteStyle.SelectedIndex;
@@ -614,7 +624,7 @@ public partial class MainWindow : Window
         RecordGlyph.Text = state == State.Recording ? "\uE71A" : "\uE720";
         RecordButtonText.Text = state switch
         {
-            State.Meeting => "Dictation paused", State.Recording => _held ? "Recording" : "Stop recording", State.SetupError => "Retry setup",
+            State.Meeting => "Dictation paused", State.Recording => _held ? "Recording" : "Stop recording", State.SetupError => "Choose model",
             State.Preparing => "Preparing model", State.Processing => "Transcribing", _ => "Record here"
         };
         UpdateDictationHint();
@@ -643,7 +653,13 @@ public partial class MainWindow : Window
     private void RecordSurface_Click(object sender, RoutedEventArgs e)
     {
         if (_closing) return;
-        if (_state == State.SetupError) _modelTask = LoadModelAsync();
+        if (_state == State.SetupError)
+        {
+            SetActivePage(true);
+            OpenSettingsGroup(GoSpeechPanel);
+            SpeechPicker.BringIntoView();
+            SpeechPicker.Focus();
+        }
         else if (_state == State.Recording && !_held) StopCapture();
         else if (_state == State.Ready) BeginCapture(false);
     }
@@ -1494,6 +1510,16 @@ public partial class MainWindow : Window
         public bool Clean { get; set; }
         public bool MeetingMic { get; set; } = true;
         public int VoiceMode { get; set; }
+        public Dictionary<int,int>? SpeakerLimits { get; set; }
+        internal int SpeakerLimitFor(int preset) =>
+            preset>=0 && preset<Notes.Templates.Length && SpeakerLimits?.TryGetValue(preset,out var saved)==true
+                ? Meeting.ValidLimit(saved) : 0;
+        internal void SetSpeakerLimit(int preset,int value)
+        {
+            if(preset<0 || preset>=Notes.Templates.Length) return;
+            if(Meeting.ValidLimit(value)==0) SpeakerLimits?.Remove(preset);
+            else (SpeakerLimits??=[])[preset]=value;
+        }
         public int Template { get; set; }
         public bool Excerpts { get; set; }
         public string? ModelFolder { get; set; }

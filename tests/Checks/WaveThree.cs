@@ -5,6 +5,11 @@ using WhisperWindows;
 
 internal static class WaveThree
 {
+    private sealed class Reporter(Action<string> report):IProgress<string>
+    {
+        public void Report(string value)=>report(value);
+    }
+
     const string Root=".local-build/w3/";
     internal const string First="A pencil with black lead writes best. The lamp shone with a steady green flame.";
     internal const string Second="Clothes and lodging are free to new men. The glow deepened in the eyes of the sweet girl.";
@@ -40,6 +45,26 @@ internal static class WaveThree
         File.WriteAllText(Path.Combine(seed,"two"),"two");
         try { await bundle.Install(original,null,new CancellationToken(true),seed); throw new Exception("Ignored cancellation"); }
         catch(OperationCanceledException) { check(!Directory.EnumerateFileSystemEntries(original).Any(),"cancelled install removes staging directory"); }
+        foreach(bool cancel in new[]{false,true})
+        {
+            using var pending=new CancellationTokenSource();
+            using var http=new HttpClient(new RangeStubHandler((request,_)=>new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content=new StringContent(request.RequestUri!.AbsolutePath.EndsWith("/one") ? "one" : "tw")
+            }));
+            bool wrotePartial=false;
+            var report=new Reporter(value=>{
+                if(!value.StartsWith("Downloading b ")) return;
+                wrotePartial=File.Exists(Path.Combine(Directory.GetDirectories(original).Single(),"two.part"));
+                if(cancel) { pending.Cancel(); pending.Token.ThrowIfCancellationRequested(); }
+            });
+            try { await bundle.Install(original,report,pending.Token,client:http); throw new Exception("Unexpected download success"); }
+            catch(Exception ex) when(cancel ? ex is OperationCanceledException : ex is IOException)
+            {
+                check(wrotePartial && !Directory.EnumerateFileSystemEntries(original).Any(),
+                    (cancel?"cancelled":"truncated")+" second bundle member removes partial and completed staged files");
+            }
+        }
         var path=await bundle.Install(original,null,default,seed);
         check(await bundle.Valid(path,default),"atomic multi-file publication");
         var replacement=bundle with {Name="fixture-v2"};

@@ -42,7 +42,7 @@ internal static class LongCallChecks
             !await ModelFile.Segmentation.Valid(Path.Combine(models,ModelFile.Segmentation.Name),default)))
             throw new IOException("Verified local speaker models required.");
         Console.WriteLine($"Input SHA256 {original} duration {meeting.Elapsed} output {Path.GetFileName(stem)}");
-        var labels=meeting.AnalyzeSpeakers(mode=="off"?null:voice,meter,default,0,default,mode=="detailed");
+        var labels=meeting.AnalyzeSpeakers(mode=="off"?null:voice,meter,default,default,mode=="detailed");
         if(labels.Unavailable) throw new Exception("Speaker analysis failed");
         var turns=labels.Turns[0]??[];
         await File.WriteAllTextAsync(stem+".json",JsonSerializer.Serialize(turns));

@@ -151,7 +151,7 @@ internal static class WaveFour
                 await release();
                 using(var meeting=new Meeting(audio))
                 {
-                    var speakers=await Task.Run(()=>meeting.AnalyzeSpeakers(voice,progress,token,0,token,false));
+                    var speakers=await Task.Run(()=>meeting.AnalyzeSpeakers(voice,progress,token,token,false));
                     if(speakers.Unavailable) throw new Exception("Speaker analysis failed");
                     if(cycle==1)
                     {

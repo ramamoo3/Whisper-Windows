@@ -1,6 +1,6 @@
 # Windows compatibility and PC recommendations
 
-Whisper Windows 0.65.0 · [Installation](INSTALLATION.md) · [Recording guide](Meetings.md) · [Summary models](Summary-models.md)
+Whisper Windows 0.65.1 · [Installation](INSTALLATION.md) · [Recording guide](Meetings.md) · [Summary models](Summary-models.md)
 
 The desktop release targets **Windows 11 x64 on Intel or AMD**. A dedicated GPU is optional. On an unfamiliar PC, start with a short dictation and a meeting recorded with permission. Check the words, speaker changes and time to finish before trying a larger model.
 

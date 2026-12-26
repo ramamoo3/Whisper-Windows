@@ -2,6 +2,13 @@ using WhisperWindows;
 
 internal static class NoteSharingChecks
 {
+    internal static string TwinOwners(string name="Speaker 1") =>
+        Notes.WithDraft($"# Meeting · Monday{Notes.Divider}[00:00:01] Mic · {name}: I will review the plan.\n"+
+            $"[00:00:08] PC · {name}: I will review the plan.\n",
+            $"## Attendees\n\nMic · {name}, PC · {name}\n\n## Summary\n\nTwo reviews requested.\n\n## Action items\n\n"+
+            $"- Review the plan · Owner: Mic · {name} · Due: Friday [E1 00:00:01 Mic · {name}]\n"+
+            $"- Review the plan · Owner: PC · {name} · Due: Friday [E2 00:00:08 PC · {name}]");
+
     internal static async Task Replay(Action<bool,string> check)
     {
         var root=Directory.CreateTempSubdirectory("MemoReplay-");
@@ -24,7 +31,7 @@ internal static class NoteSharingChecks
         using(var memo=new Meeting(session))
         using(var recognizer=new ParakeetSpeech(Path.GetFullPath(".local-build/w3/Parakeet-v3-q4")))
         {
-            var labels=memo.AnalyzeSpeakers(null,progress,default,0,default,false);
+            var labels=memo.AnalyzeSpeakers(null,progress,default,default,false);
             check(session.Memo && labels.Names.SequenceEqual(["Mic"]) && labels.Turns.Single()==null,"recovered memo is mic only without diarization");
             await File.WriteAllTextAsync(path,"# Memo · Saturday\n"+memo.RecoveredNotes+Notes.Divider);
             await memo.Recognize(recognizer,".local-build/w3/silero_vad.onnx",labels,path,progress,default,null,0);
@@ -68,6 +75,19 @@ internal static class NoteSharingChecks
             "## Key discussion points\n\n- **Dissent** · Time is short. [E2 00:00:05 Mic; E3 00:00:06 PC]\n\n"+
             "## Action items\n\n- Send the PDF · Owner: Mic · Rae · Due: Friday [E4 00:01:11 Mic · Rae]").Replace("\n","\r\n");
         var recap=Notes.Recap(markdown);
+        foreach(string name in new[]{"Speaker 1","Rae"})
+        {
+            string paired=Notes.Recap(TwinOwners(name));
+            check(paired.Contains($"Owner: Mic · {name} · Due: Friday") &&
+                paired.Contains($"Owner: PC · {name} · Due: Friday") && !paired.Contains("[E"),
+                "recap distinguishes identical labels across audio sources · "+name);
+        }
+        string ambiguous=Notes.WithDraft("# Meeting · Morning"+transcript,
+            "## Attendees\n\nPC · Rae, Mic · Rae\n\n## Summary\n\nTask assigned.\n\n"+
+            "## Action items\n\n- Review the plan · Owner: PC · Rae [E1 00:00:01 PC · Rae]");
+        check(Notes.Recap(ambiguous).Contains("Owner: PC · Rae") &&
+            SummarySpeech.Extract(ambiguous).Contains("Owner: PC, Rae."),
+            "one assignment still needs a source when both attendees share a name");
         check(recap.Contains("Pilot starts in May.") && recap.Contains("Dissent") && recap.Contains("Owner: Rae · Due: Friday") &&
             !new[]{"Hidden","Secret","Unmanaged","confidential","[E","_Draft","**","00:00:"}.Any(recap.Contains),
             "plain recap includes action details and excludes personal notes, names list and transcript");

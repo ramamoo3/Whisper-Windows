@@ -28,8 +28,11 @@ internal static partial class Notes
         // Prefer mic audio only when the entire PC phrase is duplicated nearby.
         // Compare across ASR cuts but never erase a partial match, changed amount
         // or negation. Short acknowledgements alone are not enough evidence.
-        var mic=rows.Where(r=>r.Source=="Mic").SelectMany(r=>r.Key.Split(' ',StringSplitOptions.RemoveEmptyEntries)
-            .Select(word=>(Word:word,r.Time))).OrderBy(x=>x.Time).ToArray();
+        var mic=rows.Where(r=>r.Source=="Mic").SelectMany(r=>
+        {
+            var words=r.Key.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+            return words.Select((word,index)=>(Word:word,r.Time,First:index==0,Last:index==words.Length-1));
+        }).OrderBy(x=>x.Time).ToArray();
         var pc=rows.Where(r=>r.Source=="PC" && r.Key.Length>0).OrderBy(r=>r.Time).ToArray();
         var skip=new HashSet<Turn>(ReferenceEqualityComparer.Instance);
         int first=0;
@@ -45,6 +48,10 @@ internal static partial class Notes
                 for(int j=first;j+words.Count<=mic.Length && mic[j].Time<=pc[i].Time+9;j++)
                 {
                     if(mic[j+words.Count-1].Time>pc[k].Time+9) break;
+                    // The same words inside a longer mic turn can mean the
+                    // opposite ("Do not approve ..."). Both ends must align
+                    // with whole turns, even when one source split a phrase.
+                    if(!mic[j].First || !mic[j+words.Count-1].Last) continue;
                     int n=0;
                     while(n<words.Count && words[n]==mic[j+n].Word) n++;
                     if(n==words.Count) { through=k; break; }

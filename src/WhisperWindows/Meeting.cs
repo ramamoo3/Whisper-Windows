@@ -13,14 +13,17 @@ namespace WhisperWindows;
 internal sealed class Meeting : IDisposable
 {
     internal static readonly WaveFormat StorageFormat = new(16000, 16, 1);
+    internal const int MaximumSpeakers=24;
+    internal static int ValidLimit(int value)=>value is >=1 and <=MaximumSpeakers ? value : 0;
+    internal int SpeakerLimit { get; }
 
     internal sealed record TrackMeta(string SessionId, string Label, int SampleRate, int Channels, int BitsPerSample, DateTime StartedUtc, int Template, int VoiceMode, bool Memo=false,
-        MeetingAnnotations.Item[]? Annotations=null,int Revision=0);
+        MeetingAnnotations.Item[]? Annotations=null,int Revision=0,int SpeakerLimit=0);
 
     internal sealed record RecoveryTrack(string Label, string PcmPath, string MetaPath, int SampleRate, int Channels, int BitsPerSample);
 
     internal sealed record RecoverySession(string SessionId, DateTime StartedUtc, int Template, int VoiceMode, RecoveryTrack[] Tracks, bool Memo=false,
-        MeetingAnnotations.Item[]? Annotations=null)
+        MeetingAnnotations.Item[]? Annotations=null,int SpeakerLimit=0)
     {
         internal TimeSpan EstimatedDuration => Tracks.Length == 0 ? TimeSpan.Zero : Tracks.Max(t =>
         {
@@ -74,6 +77,49 @@ internal sealed class Meeting : IDisposable
         foreach (var track in tracks) track.KeepAudio = true;
     }
 
+    internal bool PreserveIfSignal(CancellationToken token)
+    {
+        if(!tracks.Any(t=>t.HasSignal(token))) return false;
+        PreserveAudio();
+        return true;
+    }
+
+    // A recognizer can return normally without emitting any words, including
+    // when the VAD rejects the entire recording. Inspect the actual saved rows
+    // before disposing the only copy of the audio. Personal notes don't count.
+    private readonly HashSet<string> detectedSources=new(StringComparer.Ordinal);
+    internal void MarkSpeechDetected(string source)=>detectedSources.Add(source);
+    internal string? CheckTranscript(string path,bool hasNotes,CancellationToken token)
+    {
+        var transcribed=new HashSet<string>(StringComparer.Ordinal);
+        bool inTranscript=false;
+        foreach(var line in File.ReadLines(path))
+        {
+            token.ThrowIfCancellationRequested();
+            if(!inTranscript) { inTranscript=line=="## Transcript"; continue; }
+            var match=Notes.MatchTrackLine(line);
+            if(match.Success && TranscriptClipboard.HasWords(match.Groups["speech"].Value))
+                transcribed.Add(match.Groups["source"].Value);
+        }
+        if(imported!=null)
+            return transcribed.Contains("File") ? null : "No speech recognized. The original file is unchanged.";
+        var missing=tracks.Where(t=>!transcribed.Contains(t.Label)).ToArray();
+        if(missing.Length==0) return null;
+        if(missing.Length<tracks.Count)
+        {
+            // A muted mic or idle PC is normal. A detector-positive track
+            // that produced no words must not silently disappear.
+            var lost=missing.FirstOrDefault(t=>detectedSources.Contains(t.Label));
+            if(lost==null) return null;
+            PreserveAudio();
+            return $"Partial transcript. No words recognized on {lost.Label}. Audio kept in Temp for recovery on restart.";
+        }
+        string notes=hasNotes ? " Your annotations are in the note." : "";
+        if(!PreserveIfSignal(token))
+            return "No audio signal recorded. Check your input and playback devices."+notes;
+        return "No speech recognized. Audio kept in Temp for recovery on restart."+notes;
+    }
+
     // Meter just the existing input buffers. A silent loopback may stop delivering callbacks.
     internal bool MeterEnabled
     {
@@ -90,11 +136,17 @@ internal sealed class Meeting : IDisposable
         }
     }
 
+    private static bool Pcm16(WaveFormat format)=>format.BitsPerSample==16 &&
+        (format.Encoding==WaveFormatEncoding.Pcm ||
+         format is WaveFormatExtensible ext && ext.SubFormat==NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_PCM);
+    private static bool Float32(WaveFormat format)=>format.BitsPerSample==32 &&
+        (format.Encoding==WaveFormatEncoding.IeeeFloat ||
+         format is WaveFormatExtensible ext && ext.SubFormat==NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT);
+
     internal static float Peak(ReadOnlySpan<byte> buffer,WaveFormat format)
     {
-        bool pcm=format.Encoding==WaveFormatEncoding.Pcm && format.BitsPerSample==16;
-        if(!pcm && (format.BitsPerSample!=32 || format.Encoding!=WaveFormatEncoding.IeeeFloat &&
-            !(format is WaveFormatExtensible ext && ext.SubFormat==NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT))) return 0;
+        bool pcm=Pcm16(format);
+        if(!pcm && !Float32(format)) return 0;
         int size=pcm?2:4;
         if(format.BlockAlign<size*format.Channels || format.BlockAlign<=0) return 0;
         int frames=buffer.Length/format.BlockAlign;
@@ -109,8 +161,9 @@ internal sealed class Meeting : IDisposable
         return Math.Min(1,MathF.Sqrt(peak*2));
     }
 
-    public Meeting(string file)
+    public Meeting(string file,int speakerLimit=0)
     {
+        SpeakerLimit=ValidLimit(speakerLimit);
         LocalSummary.CheckPath(file, allowCloud: true);
         if (!File.Exists(file))
             throw new IOException("Choose an existing local audio file.");
@@ -216,22 +269,23 @@ internal sealed class Meeting : IDisposable
     }
     public string? Error => tracks.Select(t => t.Error).FirstOrDefault(e => e != null);
 
-    public Meeting(string folder,int? device,bool playback,int template=0,int voiceMode=0,bool memo=false) : this(folder,
+    public Meeting(string folder,int? device,bool playback,int template=0,int voiceMode=0,bool memo=false,int speakerLimit=0) : this(folder,
         device is int index ? new WaveInEvent { DeviceNumber = index, WaveFormat = new WaveFormat(16000,16,1), BufferMilliseconds = 100 } : null,
-        playback ? () => new WasapiLoopbackCapture() : null, template, voiceMode,memo) { }
+        playback ? () => new WasapiLoopbackCapture() : null, template, voiceMode,memo,speakerLimit:speakerLimit) { }
 
     internal Meeting(string folder,IWaveIn? mic,Func<IWaveIn>? playback,int template=0,int voiceMode=0,bool memo=false,
-        Func<TimeSpan>? captureTime=null)
+        Func<TimeSpan>? captureTime=null,int speakerLimit=0)
     {
         this.captureTime=captureTime;
+        SpeakerLimit=memo || voiceMode==3 ? 0 : ValidLimit(speakerLimit);
         try
         {
             if (mic == null && playback == null) throw new ArgumentException("Choose a meeting audio source.");
             string sessionId = Guid.NewGuid().ToString("N");
             DateTime startedUtc = DateTime.UtcNow;
             Func<TimeSpan> now=captureTime??(()=>clock.Elapsed);
-            if (mic != null) tracks.Add(new Track(folder, "Mic", mic, now, sessionId, startedUtc, template, voiceMode,memo));
-            if (playback != null) tracks.Add(new Track(folder, "PC", playback(), now, sessionId, startedUtc, template, voiceMode));
+            if (mic != null) tracks.Add(new Track(folder, "Mic", mic, now, sessionId, startedUtc, template, voiceMode,memo,SpeakerLimit));
+            if (playback != null) tracks.Add(new Track(folder, "PC", playback(), now, sessionId, startedUtc, template, voiceMode,memo,SpeakerLimit));
             clock.Start();
             foreach (var track in tracks) track.Start();
         }
@@ -240,6 +294,7 @@ internal sealed class Meeting : IDisposable
 
     internal Meeting(RecoverySession session)
     {
+        SpeakerLimit=session.Memo || session.VoiceMode==3 ? 0 : ValidLimit(session.SpeakerLimit);
         try
         {
             RecoveredNotes=MeetingAnnotations.Recover(session.Annotations);
@@ -280,7 +335,8 @@ internal sealed class Meeting : IDisposable
             .Where(kv => kv.Value.Tracks.Count > 0)
             .OrderBy(kv => kv.Value.Latest.StartedUtc)
             .Select(kv => new RecoverySession(kv.Key, kv.Value.Latest.StartedUtc, kv.Value.Latest.Template, kv.Value.Latest.VoiceMode,
-                kv.Value.Tracks.OrderBy(t => t.Label == "Mic" ? 0 : 1).ToArray(),kv.Value.Latest.Memo,kv.Value.Latest.Annotations))
+                kv.Value.Tracks.OrderBy(t => t.Label == "Mic" ? 0 : 1).ToArray(),kv.Value.Latest.Memo,kv.Value.Latest.Annotations,
+                ValidLimit(kv.Value.Latest.SpeakerLimit)))
             .ToArray();
     }
 
@@ -305,8 +361,9 @@ internal sealed class Meeting : IDisposable
     internal sealed record Speakers(string[] Names,List<SpeakerAnalysis.Turn>?[] Turns,bool Unavailable);
 
     internal Speakers AnalyzeSpeakers(string? voicePath,IProgress<string> progress,CancellationToken token,
-        int limit,CancellationToken skip,bool detailed)
+        CancellationToken skip,bool detailed)
     {
+        int limit=SpeakerLimit;
         var names=imported==null ? tracks.Select(t=>t.Label).ToArray() : new[]{"File"};
         var turns=new List<SpeakerAnalysis.Turn>?[names.Length];
         bool labelsUnavailable=false;
@@ -319,13 +376,17 @@ internal sealed class Meeting : IDisposable
                 if (!File.Exists(voicePath) || !File.Exists(segmentation)) throw new FileNotFoundException("Missing speaker model.");
                 analysisToken.Token.ThrowIfCancellationRequested();
                 using var analysis=new SpeakerAnalysis(voicePath,segmentation);
+                var constrained=limit>0 && names.Length>1 ? new List<SpeakerAnalysis.Sample>[names.Length] : null;
                 for (int i=0;i<names.Length;i++)
                 {
                     var label=names[i];
                     progress.Report($"Finding speakers · {label}…");
-                    turns[i]=analysis.Analyze(ReadSource(i),limit,seconds=>
+                    var samples=analysis.Collect(ReadSource(i),seconds=>
                         progress.Report($"Finding speakers · {label} · {Math.Min(100,seconds*100/Math.Max(1,Elapsed.TotalSeconds)):0}%"),analysisToken.Token,detailed);
+                    if(constrained!=null) constrained[i]=samples;
+                    turns[i]=SpeakerAnalysis.Cluster(samples,limit,analysisToken.Token);
                 }
+                if(constrained!=null) SpeakerAnalysis.LimitSources(constrained,turns,limit,analysisToken.Token);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !token.IsCancellationRequested)
             {
@@ -416,6 +477,7 @@ internal sealed class Meeting : IDisposable
         IProgress<string> progress,CancellationToken token,TextRules? rules,int cleanup)
     {
         var (names,turns,labelsUnavailable)=speakers;
+        detectedSources.Clear(); // Qwen may retry on CPU after a partial GPU pass.
         token.ThrowIfCancellationRequested();
         progress.Report("Transcribing…");
         using var vad=new SpeechChunks(vadPath);
@@ -443,6 +505,7 @@ internal sealed class Meeting : IDisposable
                     next[i]=chunk.Next;
                     if(chunk.Audio.Length>0)
                     {
+                        MarkSpeechDetected(names[i]);
                         var segments=await recognizer.DecodeChunk(chunk,token);
                         var parts=segments.SelectMany(s=>AttributeTimed(s,timelines[i],chunk.Offset)
                             .Select(p=>(p.Start,p.Label,p.Text,End:chunk.Offset+s.End)));
@@ -642,7 +705,7 @@ internal sealed class Meeting : IDisposable
         public string? Error => error;
 
         public Track(string folder, string label, IWaveIn input, Func<TimeSpan> elapsed,
-            string sessionId, DateTime startedUtc, int template, int voiceMode,bool memo=false)
+            string sessionId, DateTime startedUtc, int template, int voiceMode,bool memo=false,int speakerLimit=0)
         {
             this.input = input;
             this.label = label;
@@ -652,13 +715,14 @@ internal sealed class Meeting : IDisposable
             metaPath = filePath + ".meta.json";
             try
             {
+                ValidateFormat(input.WaveFormat);
                 Directory.CreateDirectory(folder);
                 file = new FileStream(filePath,FileMode.CreateNew,
                     FileAccess.ReadWrite,FileShare.None,65536,FileOptions.None);
                 // Best-effort sparse allocation prevents multi-GB zero-fills across silent loopback gaps.
                 try { DeviceIoControl(file.SafeFileHandle, FsctlSetSparse, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero); }
                 catch (Exception) { }
-                metadata=new TrackMeta(sessionId, label, storedFormat.SampleRate, storedFormat.Channels, storedFormat.BitsPerSample, startedUtc, template, voiceMode,memo);
+                metadata=new TrackMeta(sessionId, label, storedFormat.SampleRate, storedFormat.Channels, storedFormat.BitsPerSample, startedUtc, template, voiceMode,memo,SpeakerLimit:speakerLimit);
                 WriteSidecar(metaPath,metadata);
                 input.DataAvailable += Write;
                 input.RecordingStopped += End;
@@ -716,20 +780,40 @@ internal sealed class Meeting : IDisposable
 
         public void Start() => input?.StartRecording();
 
+        private void ValidateFormat(WaveFormat format)
+        {
+            if((!Pcm16(format) && !Float32(format)) || format.SampleRate<=0 || format.Channels<=0 ||
+                format.BlockAlign!=format.Channels*(format.BitsPerSample/8))
+                throw new NotSupportedException($"{label} audio format is unsupported. Choose a 16-bit PCM or 32-bit floating-point audio device.");
+        }
+
+        // Only scan on an otherwise empty transcript, after capture has
+        // stopped. This also works for recordings recovered from disk.
+        internal bool HasSignal(CancellationToken token)
+        {
+            lock(gate)
+            {
+                file.Position=0;
+                byte[] buffer=new byte[65536];
+                int read;
+                while((read=file.Read(buffer))>0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if(buffer.AsSpan(0,read).ContainsAnyExcept((byte)0)) return true;
+                }
+                return false;
+            }
+        }
+
         private int ConvertToPcm16Mono(ReadOnlySpan<byte> raw, WaveFormat fmt, out byte[] target)
         {
-            if (fmt.Encoding == WaveFormatEncoding.Pcm && fmt.BitsPerSample == 16 && fmt.Channels == 1 && fmt.SampleRate == 16000)
+            ValidateFormat(fmt);
+            if(raw.Length%fmt.BlockAlign!=0) throw new InvalidDataException($"{label} returned an incomplete audio frame.");
+            bool isPcm16=Pcm16(fmt);
+            if (isPcm16 && fmt.Channels == 1 && fmt.SampleRate == 16000)
             {
                 target = [];
                 return -1; // Signal caller to use raw buffer directly with zero copy.
-            }
-            bool isPcm16 = fmt.Encoding == WaveFormatEncoding.Pcm && fmt.BitsPerSample == 16;
-            bool isFloat = fmt.BitsPerSample == 32 && (fmt.Encoding == WaveFormatEncoding.IeeeFloat ||
-                fmt is WaveFormatExtensible ext && ext.SubFormat == NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT);
-            if ((!isPcm16 && !isFloat) || fmt.BlockAlign <= 0 || fmt.Channels <= 0 || fmt.SampleRate <= 0)
-            {
-                target = [];
-                return 0;
             }
             int sampleBytes = isPcm16 ? 2 : 4;
             int frames = raw.Length / fmt.BlockAlign;

@@ -42,7 +42,6 @@ internal static class SummarySpeech
     private static readonly Regex Markup=new(@"<[A-Za-z/!][^>]*>|https?://\S+",RegexOptions.NonBacktracking);
     private static readonly Regex EvidenceId=new(@"\bE\d+\b");
     private static readonly Regex SpeakerId=new(@"\bS(?:\d+|_UNKNOWN|_OVERLAP)\b");
-    private static readonly Regex OwnerSource=new(@"Owner: (?:Mic|PC|File) · ");
     private static readonly Regex Emphasis=new(@"[*_`<>“”]");
     private static readonly Regex Spacing=new(@"[\s\p{Cc}]+");
 
@@ -51,6 +50,7 @@ internal static class SummarySpeech
     internal static Section[] Sections(string markdown)
     {
         using var reader=new StringReader(markdown);
+        var owners=Notes.OwnerLabels.ForPlayback(markdown);
         var spoken=new List<Section>();
         var lines=new List<string>();
         string? section=null;
@@ -121,7 +121,7 @@ internal static class SummarySpeech
                 FinishSection();
                 continue;
             }
-            var text=Clean(line);
+            var text=Clean(line,owners);
             if(!text.Any(char.IsLetterOrDigit)) continue;
             lines.Add(text);
         }
@@ -129,7 +129,7 @@ internal static class SummarySpeech
         return hasSummary && !inside ? spoken.ToArray() : [];
     }
 
-    private static string Clean(string line)
+    private static string Clean(string line,Notes.OwnerLabels owners)
     {
         var text=Bullet.Replace(line,"");
         // Earlier excerpt drafts used leading timecodes. New drafts attach
@@ -140,7 +140,7 @@ internal static class SummarySpeech
         text=Markup.Replace(text,"");
         text=EvidenceId.Replace(text,"");
         text=SpeakerId.Replace(text,"a speaker");
-        text=OwnerSource.Replace(text,"Owner: ");
+        text=owners.Format(text.TrimEnd());
         text=Emphasis.Replace(text,"").Replace(" · ",", ");
         text=Spacing.Replace(text," ").Trim();
         return text.Length==0 || ".!?。！？…".Contains(text[^1]) ? text : text+".";

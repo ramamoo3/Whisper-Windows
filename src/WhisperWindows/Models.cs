@@ -39,7 +39,8 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
         return Convert.ToHexString(await SHA256.HashDataAsync(file, token)).Equals(Hash,StringComparison.OrdinalIgnoreCase);
     }
 
-    internal async Task<string> Ensure(string folder, IProgress<string> progress, CancellationToken token)
+    internal async Task<string> Ensure(string folder, IProgress<string> progress, CancellationToken token,
+        HttpClient? client=null)
     {
         LocalSummary.CheckPath(folder);
         Directory.CreateDirectory(folder);
@@ -53,7 +54,7 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
             return path;
         }
         if (File.Exists(path)) throw new IOException($"An unverified file already exists at {path}. Move it before downloading.");
-        await DownloadResumableAsync(Downloads, DownloadUrl, part, Size, Hash, Label, progress, token);
+        await DownloadResumableAsync(client??Downloads, DownloadUrl, part, Size, Hash, Label, progress, token);
         token.ThrowIfCancellationRequested();
         File.Move(part, path);
         return path;
@@ -188,6 +189,32 @@ internal sealed record SpeechChoice(ModelFile? Whisper)
         return await MeetingBundle.Parakeet.Install(root,progress,token);
     }
 
+    // Startup, idle wake, device changes and folder moves are local-only.
+    // Only an explicit setup choice may fetch missing speech weights.
+    internal async Task<string> VerifyInstalled(string root,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var path=Path.Combine(root,Name);
+        LocalSummary.CheckPath(path);
+        const string missing="Speech model missing. Choose a model and select Download & use in Speech & language.";
+        if(Whisper!=null)
+        {
+            if(!File.Exists(path)) throw new FileNotFoundException(missing);
+            if(!await Whisper.Valid(path,token))
+                throw new IOException($"Could not verify {Name}. Move it aside before downloading again.");
+        }
+        else
+        {
+            var vad=Path.Combine(root,MeetingBundle.Vad.Name);
+            LocalSummary.CheckPath(vad);
+            if(!Directory.Exists(path) || !File.Exists(vad)) throw new FileNotFoundException(missing);
+            await MeetingBundle.Parakeet.Verify(path,token);
+            if(!await MeetingBundle.Vad.Valid(vad,token))
+                throw new IOException("Could not verify silero_vad.onnx. Move it aside before downloading again.");
+        }
+        return path;
+    }
+
     internal (IDisposable Model,SpeechDevice Active,string Warning) Load(string path,List<SpeechDevice> devices,
         string preference,CancellationToken token)
     {
@@ -277,7 +304,7 @@ public partial class MainWindow
         catch(Exception ex)
         {
             _sleeping=false;
-            DeviceStatus.Text="Speech model unavailable. Retry setup. "+ex.Message;
+            DeviceStatus.Text="Speech model unavailable. Select Choose model. "+ex.Message;
             if(required) throw;
         }
     }
@@ -301,18 +328,10 @@ public partial class MainWindow
         await _releasing;
         var selected=SpeechChoice.Find(_settings.Speech);
         var devices=DevicePicker.Items.OfType<SpeechDevice>().ToList();
-        var path=Path.Combine(Models,selected.Name);
+        var root=Models;
         DeviceStatus.Text="Reloading speech model…";
         var result=await Task.Run(async ()=>{
-            LocalSummary.CheckPath(path);
-            if(selected.Whisper==null)
-            {
-                await MeetingBundle.Parakeet.Verify(path,token);
-                var vad=Path.Combine(Path.GetDirectoryName(path)!,MeetingBundle.Vad.Name);
-                LocalSummary.CheckPath(vad);
-                if(!await MeetingBundle.Vad.Valid(vad,token)) throw new IOException("Check voice activity detection in Settings.");
-            }
-            else if(!await selected.Whisper.Valid(path,token)) throw new IOException("Check the speech model in Settings.");
+            var path=await selected.VerifyInstalled(root,token);
             return selected.Load(path,devices,_settings.Device,token);
         },token);
         _model=result.Model;
@@ -346,6 +365,7 @@ public partial class MainWindow
         preference ??= _settings.Device ?? SpeechDevice.Auto.Id;
         var previous = SpeechChoice.Find(_settings.Speech);
         var original=(Device:_settings.Device ?? SpeechDevice.Auto.Id,_settings.Speech);
+        bool downloadRequested=!background && selected!=null;
         selected ??= previous;
         SetStatus(State.Preparing,"Checking speech model",selected.Label);
         ModelDetail.Text = selected.Label;
@@ -370,16 +390,20 @@ public partial class MainWindow
                     MoveStatus.Text="Legacy summary folder was kept in place: "+ex.Message;
                 }
             }
-            bool existed=File.Exists(candidate);
             string path;
-            using(var download=CancellationTokenSource.CreateLinkedTokenSource(token))
+            var root=Models;
+            if(!downloadRequested)
+                path=await Task.Run(()=>selected.VerifyInstalled(root,token),token);
+            else
             {
+                bool existed=File.Exists(candidate);
+                using var download=CancellationTokenSource.CreateLinkedTokenSource(token);
                 _speechDownload=download;
                 UpdateControls();
-                try { path=await selected.Ensure(Models,progress,download.Token); }
+                try { path=await selected.Ensure(root,progress,download.Token); }
                 finally { _speechDownload=null; UpdateControls(); }
+                downloaded=selected.Whisper!=null && !existed;
             }
-            downloaded=selected.Whisper!=null && !existed;
             bool standby=background && _settings.IdleMinutes>0 && _settings.Speech==selected.Name;
             DeviceStatus.Text = standby ? "Checking speech device…" : "Loading speech engine…";
             ModelDetail.Text = standby ? selected.Label : "Loading " + selected.Label;

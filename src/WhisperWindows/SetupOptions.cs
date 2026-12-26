@@ -213,11 +213,17 @@ public partial class MainWindow
         var originals=new List<string>();
         var copied=false;
         var destination=SummaryFolder(target);
-        MeetingBundle[] bundles=bundle==null ? [MeetingBundle.Parakeet,MeetingBundle.Qwen,MeetingBundle.Cohere] : [bundle];
+        static bool SameFolder(string a,string b)=>string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),StringComparison.OrdinalIgnoreCase);
+        // A legacy summary can move under the current model folder without
+        // moving any speech files. Never try to install a bundle over itself.
+        bool moveSpeech=!SameFolder(source,target);
+        MeetingBundle[] bundles=!moveSpeech ? [] : bundle==null ? [MeetingBundle.Parakeet,MeetingBundle.Qwen,MeetingBundle.Cohere] : [bundle];
         var installed=new List<(MeetingBundle Bundle,string Original,string Copy)>();
         try
         {
-            foreach(var model in models)
+            foreach(var model in moveSpeech ? models : Array.Empty<ModelFile>())
             {
                 token.ThrowIfCancellationRequested();
                 var from=Path.Combine(source,model.Name);
@@ -243,7 +249,7 @@ public partial class MainWindow
                 installed.Add((candidate,original,await candidate.Install(target,null,token,original)));
             }
             if(summaryRoot!=null && id!=null && LocalSummary.IsLlama(tag) &&
-                !summaryRoot.Equals(destination,StringComparison.OrdinalIgnoreCase))
+                !SameFolder(summaryRoot,destination))
             {
                 await Task.Run(()=>LocalSummary.CopyLlama(summaryRoot,destination,id,tag!,token),token);
                 copied=true;
@@ -268,6 +274,39 @@ public partial class MainWindow
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { originalsRemoved=false; }
         }
         if(!removed || !originalsRemoved) throw new IOException("Models moved. Some previous files were changed or locked and were kept.");
+    }
+
+    internal static Task MoveConfiguredModels(UserSettings settings,string source,string target,
+        IEnumerable<ModelFile> models,string summaryRoot,Func<bool> save,CancellationToken token)
+    {
+        var old=settings.ModelFolder;
+        var id=settings.ManagedId;
+        bool absent=false;
+        if(LocalSummary.IsLlama(settings.Summary) && Guid.TryParseExact(id,"N",out _))
+        {
+            // A saved model name is not proof that its weights still exist.
+            // Only skip a missing directory. Keep rejecting changed files,
+            // access errors and unsafe paths through normal verification.
+            var path=Path.Combine(summaryRoot,id!);
+            LocalSummary.CheckPath(path);
+            try { File.GetAttributes(path); }
+            catch(Exception ex) when(ex is FileNotFoundException or DirectoryNotFoundException) { absent=true; }
+        }
+        return Relocate(source,target,models,()=>
+        {
+            settings.ModelFolder=target;
+            if(absent) settings.ManagedId=null;
+            bool saved=false;
+            try { return saved=save(); }
+            finally
+            {
+                if(!saved)
+                {
+                    settings.ModelFolder=old;
+                    settings.ManagedId=id;
+                }
+            }
+        },token,summaryRoot,absent ? null : id,settings.Summary);
     }
 
     private async Task Configure(string? folder,SpeechChoice? speech,Notes.Choice? choice,bool excerpts,bool tour)
@@ -302,21 +341,30 @@ public partial class MainWindow
                     await Task.Run(loaded.Dispose);
                 }
                 label.Text="Moving and verifying models and llama.cpp…";
-                await Relocate(Models,folder,[..ModelFile.Speech,ModelFile.FastVoices,ModelFile.Voices,ModelFile.Segmentation,MeetingBundle.Vad],()=>
+                var previousId=_settings.ManagedId;
+                try
                 {
-                    var old=_settings.ModelFolder;
-                    _settings.ModelFolder=folder;
-                    if(SaveSettings())
+                    await MoveConfiguredModels(_settings,Models,folder,[..ModelFile.Speech,ModelFile.FastVoices,
+                        ModelFile.Voices,ModelFile.Segmentation,MeetingBundle.Vad],ActiveRoot,SaveSettings,token);
+                }
+                finally
+                {
+                    // The move can commit and then leave a locked original.
+                    if(_settings.ModelFolder==folder)
                     {
                         ModelsPath.Text=folder;
                         PrivatePath.Text="Private summary downloads · "+ActiveRoot;
-                        reloadAfterMove=!_sleeping && _modelTask!=null;
-                        return true;
+                        if(previousId!=null && _settings.ManagedId==null)
+                        {
+                            _installed=null;
+                            Suggestions.ItemsSource=SummaryOptions();
+                            SelectActiveOption();
+                        }
                     }
-                    _settings.ModelFolder=old;
-                    return false;
-                },token,ActiveRoot,_settings.ManagedId,_settings.Summary);
-                label.Text="Model folder updated.";
+                }
+                label.Text=previousId!=null && _settings.ManagedId==null
+                    ? "Models moved. The selected summary model was missing. Choose a model in Meetings & memos."
+                    : "Model folder updated.";
             }
             if(tour || folder==null)
             {

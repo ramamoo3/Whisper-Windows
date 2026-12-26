@@ -1,4 +1,4 @@
-# Whisper Windows · v0.65.0
+# Whisper Windows · v0.65.1
 
 **Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under **Settings → Performance** and quit from the tray before reopening. To use AI summaries again, select a local model in Meeting summaries.
 
@@ -84,7 +84,7 @@ Get everyone's permission. **PC audio** captures notifications too. Press **Win 
 
 **Preset** sets both the format and the audio inputs. Automatic, Meeting and General capture the microphone and PC. Podcast captures PC sound only. Lecture, Interview and Personal notes use only the microphone. Check the input label before starting. Use headphones on calls to reduce echo.
 
-**Speakers** estimates how many people spoke. Auto reuses an installed model or chooses Fast. Detailed uses more overlapping audio. Off skips speaker labels. The first download takes 31–34 MiB. Keep the app open until the transcript is saved.
+**Speakers** sets the maximum number of voices for this preset, including imports. For two hosts, choose **Podcast → Up to 2**. Set **Speakers** back to **Auto** to let the app estimate the count. **Labels** selects the analysis method. Auto reuses an installed model or chooses Fast. Detailed uses more overlapping audio. Off skips speaker labels. The first download takes 31–34 MiB. Keep the app open until the transcript is saved.
 
 Speaker labels are estimates. Overlap and unclear turns can appear as **overlap** or **unknown**. To correct a label, open **Library → Edit speakers**, select a turn and type a name or choose a label. To merge or rename a speaker, apply the change to all matching turns on that source. Select **Save speaker**. Generated notes use anonymous speaker IDs during processing. Renaming all matching turns also updates attendee, owner and citation labels locally in an unchanged draft. Edited drafts stay intact.
 

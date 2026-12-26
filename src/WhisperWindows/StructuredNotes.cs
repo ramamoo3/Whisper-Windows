@@ -330,8 +330,19 @@ internal static partial class Notes
             if(text.Length is <2 or >360 || text.IndexOfAny(['\n','\r','<','>','[',']','#','|'])>=0) continue;
             if(Regex.Matches(text,@"\d+(?:[.,]\d+)*").Any(n=>
                 !Regex.IsMatch(evidence,@"(?<!\d)"+Regex.Escape(n.Value)+@"(?!\d)"))) continue;
-            if(!evidence.Contains(text,StringComparison.OrdinalIgnoreCase) &&
-                (category!="topics" || EvidenceFor(text,evidence)==null)) continue;
+            if(!evidence.Contains(text,StringComparison.OrdinalIgnoreCase))
+            {
+                if(category!="topics" || EvidenceFor(text,evidence)==null) continue;
+            }
+            else if(category is not ("decisions" or "action_items"))
+            {
+                // A verbatim substring can still omit "it is not true that".
+                // Verify against its own sentence so unrelated turns cannot
+                // supply a missing qualifier or veto a supported statement.
+                var matches=Regex.Split(evidence,@"(?<=[.!?])\s+")
+                    .Where(sentence=>sentence.Contains(text,StringComparison.OrdinalIgnoreCase));
+                if(!matches.DefaultIfEmpty(evidence).Any(sentence=>PreservesQualification(text,sentence))) continue;
+            }
             string? status=null,owner=null,deadline=null;
             if(category is "decisions" or "action_items")
             {

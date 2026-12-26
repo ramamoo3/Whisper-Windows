@@ -100,7 +100,7 @@ internal static class CohereChecks
 
             using var meeting=new Meeting(input);
             var progress=new Progress<string>();
-            var speakers=meeting.AnalyzeSpeakers(voice,progress,default,0,default,false);
+            var speakers=meeting.AnalyzeSpeakers(voice,progress,default,default,false);
             string temp=Path.Combine(root,$"cohere-{Guid.NewGuid():N}.md");
             try
             {

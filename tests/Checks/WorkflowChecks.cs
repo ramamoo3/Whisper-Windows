@@ -29,6 +29,7 @@ internal static class WorkflowChecks
             Add("quick",true);
             check(Find(Filter.All).Count==4 && Find(Filter.Meetings).Count==3 && Find(Filter.Memos).Single().DisplayName=="Ideas",
                 "Library filters separate meeting and memo headings while preserving legacy filenames");
+            CheckLibraryPaths(root,created[0],check);
             var pending=Find(Filter.OpenTasks);
             check(pending.Count==2 && pending.Sum(entry=>entry.PendingTasks)==3 &&
                 pending.Single(x=>x.DisplayName=="Ideas").TaskLabel=="1 open task",
@@ -50,6 +51,34 @@ internal static class WorkflowChecks
             Find(Filter.All);
             root.Delete();
         }
+    }
+
+    private static void CheckLibraryPaths(DirectoryInfo folder,string note,Action<bool,string> check)
+    {
+        bool Rejected(string path)
+        {
+            try { MainWindow.CheckLibraryRead(folder.FullName,path); return false; }
+            catch(IOException) { return true; }
+        }
+        check(!Rejected(note) && Rejected(Path.Combine(folder.FullName,"..",Path.GetFileName(note))) &&
+            Rejected(note+":metadata"),"preview and summary retry accept current local notes and reject stale paths and alternate streams");
+
+        var link=Path.Combine(folder.FullName,$"Whisper Meeting 2026-12-10 12-00-00 {Guid.NewGuid():N}.md");
+        try { File.CreateSymbolicLink(link,note); }
+        catch(Exception ex) when(ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+        {
+            Console.WriteLine("SKIP linked note test · symbolic link creation unavailable");
+            return;
+        }
+        try
+        {
+            List<MainWindow.Entry> Read(string query)=>MainWindow.LibraryEntries(folder.FullName,[],query,false,default);
+            var listed=Read("");
+            var searched=Read("Budget");
+            check(Rejected(link) && listed.Any(e=>e.Path==note) && !listed.Any(e=>e.Path==link) &&
+                searched.Single().Path==note,"skip a linked note during indexing, content search, preview and summary retry");
+        }
+        finally { File.Delete(link); }
     }
 
     internal static async Task Dictation(MainWindow window,MainWindow.UserSettings settings)

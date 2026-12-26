@@ -2,7 +2,23 @@
 
 A reliable meeting note needs a complete recording, the right words, useful speaker labels and a way to check an important claim. These tests measure those separately. All speech processing ran locally on one Windows 11 x64 desktop with 16 logical processors. Timings include other activity on this PC. Expect different results on other hardware.
 
-## Recorded calls
+## Two-person false splits in 0.65.1
+
+The Detailed model in 0.65.0 produced a false third speaker on an eight-minute replay of [Sherpa-ONNX clip 2](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/2-two-speakers-en.wav). The same short fragments appeared in overlapping analysis windows. Counting all the context gave them 34 seconds of weight even though their retained spans covered just 11.6 seconds.
+
+The updated grouping checks how much of each sample belongs to the recording after trimming the overlapping context. For a cluster made entirely of short edge fragments, it checks for a strong match to an established voice. It protects a guest with a sustained sample or a voice heard alongside that host.
+
+| Eight-minute replay | Fast, automatic count | Detailed, automatic count | Detailed, unidentified speech |
+| --- | ---: | ---: | ---: |
+| Clip 2 before | 2 | 3 | 18.0 s |
+| Clip 2 after | 2 | 2 | 18.0 s |
+| [Clip 3](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/3-two-speakers-en.wav) after | 2 | 2 | 5.4 s |
+
+The 11.6 seconds moved to an existing label. These clips test overcounting, not word accuracy or the identity of each speaker. Both replays repeat shorter audio in memory. Clip 2 was used to diagnose the problem. Neither is an uninterrupted eight-minute conversation. Separate checks cover a third guest, a second audio source, manual limits and recovery.
+
+Run the test harness with `--speaker-regression` to use the three numbered Sherpa clips already in `.local-build` and both speaker models and the segmentation model in `local-data/Models`. The Windows release workflow runs `--speaker-ci` with verified downloads in a disposable folder. The regular offline suite uses synthetic evidence and does not download these assets.
+
+## Recorded calls in 0.65.0
 
 The test uses English calls from [Rev’s Earnings-21](https://github.com/revdotcom/speech-datasets/tree/c05ab6fd8b4b627d123c922a22a39e993dd37635/earnings21) with publisher-supplied word and speaker references. See [Del Rio et al., Interspeech 2021](https://www.isca-archive.org/interspeech_2021/delrio21_interspeech.pdf). The benchmark keeps audio, transcripts and speaker tracks out of version control.
 

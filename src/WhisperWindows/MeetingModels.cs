@@ -69,7 +69,8 @@ internal sealed record MeetingBundle(string Name, params ModelFile[] Files)
         }
     }
 
-    internal async Task<string> Install(string root,IProgress<string>? progress,CancellationToken token,string? source=null)
+    internal async Task<string> Install(string root,IProgress<string>? progress,CancellationToken token,string? source=null,
+        System.Net.Http.HttpClient? client=null)
     {
         if(source==null) ArgumentNullException.ThrowIfNull(progress);
         token.ThrowIfCancellationRequested();
@@ -91,7 +92,7 @@ internal sealed record MeetingBundle(string Name, params ModelFile[] Files)
             foreach(var file in Files)
             {
                 token.ThrowIfCancellationRequested();
-                if(source==null) await file.Ensure(stage,progress!,token);
+                if(source==null) await file.Ensure(stage,progress!,token,client);
                 else
                 {
                     var input=Path.Combine(source,file.Name);
@@ -109,7 +110,14 @@ internal sealed record MeetingBundle(string Name, params ModelFile[] Files)
         catch
         {
             LocalSummary.CheckPath(stage);
-            foreach(var file in Files) File.Delete(Path.Combine(stage,file.Name));
+            // A retry gets a fresh GUID. Unlike a direct Whisper download,
+            // partial files inside this private stage can never be resumed.
+            foreach(var file in Files)
+            {
+                var item=Path.Combine(stage,file.Name);
+                File.Delete(item);
+                if(source==null) File.Delete(item+".part");
+            }
             if(!Directory.EnumerateFileSystemEntries(stage).Any()) Directory.Delete(stage);
             throw;
         }

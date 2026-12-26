@@ -254,6 +254,47 @@ internal static class SummaryChecks
 
     private static void CheckEvidence(Action<bool,string> check)
     {
+        const string disagreement="""
+            [00:00:01] Mic · Speaker 1: Do not approve the final project budget.
+            [00:00:02] PC · Speaker 1: Approve the final project budget.
+            [00:00:12] Mic · Speaker 1: Please issue the final invoice for 100 dollars.
+            [00:00:12] PC · Speaker 1: Please issue the final invoice.
+            """;
+        check(Notes.ReadableTranscript(disagreement).Contains("PC · Speaker 1: Approve the final project budget.") &&
+            Notes.WithoutEcho(disagreement).Count(r=>r.Source=="PC")==2,
+            "retain PC statements matching only the tail of a denial or the start of a longer mic turn");
+        const string splitEcho="""
+            [00:00:01] Mic · Speaker 1: We can deliver
+            [00:00:02] PC · Speaker 1: We can
+            [00:00:03] PC · Speaker 1: deliver the
+            [00:00:04] Mic · Speaker 1: the report on Friday.
+            [00:00:05] PC · Speaker 1: report on Friday.
+            """;
+        check(Notes.WithoutEcho(splitEcho).Select(r=>r.Source).SequenceEqual(["Mic","Mic"]),
+            "remove exact playback echo split differently across multiple turns on both sources");
+
+        const string approved="The launch is approved.", denied="The launch is not approved.";
+        check(!Notes.Supported(approved,denied) && !Notes.Supported(denied,approved) &&
+            Notes.EvidenceFor(approved,denied)==null && Notes.EvidenceFor(denied,approved)==null &&
+            Notes.EvidenceFor(approved,"The launch isn't approved.")==null &&
+            Notes.EvidenceFor(approved,"The launch is approved if the checks pass.")==null &&
+            Notes.EvidenceFor(denied,"The launch is not approved by our team.")!=null,
+            "reject paraphrases that reverse a denial or drop a condition while retaining negative evidence");
+        var qualified=Notes.Sections(Notes.Passages("""
+            [00:00:01] Mic · Speaker 1: It is not true that the launch is approved.
+            [00:00:06] PC · Speaker 1: The design is approved if the checks pass.
+            [00:00:11] Mic · Speaker 1: The report is approved. The invoice is not approved.
+            """));
+        var topics=Notes.ParseReply("""
+            {"topics":[
+                {"text":"The launch is approved.","evidence_ids":["E1"]},
+                {"text":"The design is approved","evidence_ids":["E2"]},
+                {"text":"The report is approved.","evidence_ids":["E3"]}],
+             "action_items":[],"decisions":[],"open_questions":[],"dissent":[],"key_numbers_and_entities":[]}
+            """);
+        check(Notes.ReadFacts(topics,qualified.ToDictionary(p=>p.Id)).Select(f=>f.Text).SequenceEqual(["The report is approved."]),
+            "an exact quote cannot drop its governing denial or condition, and other sentences remain eligible");
+
         var spans=Notes.Sections(Notes.Passages("""
             [00:00:01] PC · Speaker 1: We discussed the logo. We approved the budget.
             [00:00:10] PC · Speaker 2: I will send 50 tickets. We meet on Friday.

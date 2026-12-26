@@ -1,6 +1,8 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using ContextMenu=System.Windows.Controls.ContextMenu;
+using MenuItem=System.Windows.Controls.MenuItem;
 
 namespace WhisperWindows;
 
@@ -11,6 +13,7 @@ public partial class MainWindow
 
     private void CloseReview()
     {
+        RememberLimit.Visibility=Visibility.Collapsed;
         _reviewSnapshot=null;
         ReviewPanel.Visibility=Visibility.Collapsed;
         ReviewTurns.ItemsSource=null;
@@ -42,6 +45,7 @@ public partial class MainWindow
 
     private void ShowTurns(string snapshot,int index)
     {
+        RememberLimit.Visibility=Visibility.Collapsed;
         var rows=Notes.Review(snapshot);
         if (rows.Count==0) { LibraryStatus.Text="No timestamped speech to edit."; return; }
         _reader?.Close();
@@ -65,7 +69,41 @@ public partial class MainWindow
         SpeakerName.Text=row.Label;
         AllTurns.IsChecked=row.Label is not ("" or "unknown" or "overlap");
         AllTurns.IsEnabled=row.Label is not ("" or "unknown" or "overlap");
-        AllTurns.Content=AllTurns.IsEnabled ? $"Rename all matching turns on {row.Source}" : "This turn only";
+        AllTurns.Content=AllTurns.IsEnabled ? $"All matching turns on {row.Source}" : "This turn only";
+    }
+
+    // A correction is not consent to change future meetings. Only offer the
+    // count after a real merge, and let the user choose the affected preset.
+    internal static int MergedCount(IEnumerable<Notes.ReviewLine> rows,Notes.ReviewLine selected,string name,bool all)
+    {
+        if(!all || selected.Label==name || name is "" or "unknown" or "overlap" ||
+            selected.Label is "" or "unknown" or "overlap") return 0;
+        var voices=rows.Where(r=>r.Label is not ("" or "unknown" or "overlap"))
+            .Select(r=>(r.Source,r.Label)).ToHashSet();
+        return voices.Contains((selected.Source,name)) && voices.Contains((selected.Source,selected.Label))
+            ? Meeting.ValidLimit(voices.Count-1) : 0;
+    }
+
+    private void RememberLimit_Click(object sender,RoutedEventArgs e)
+    {
+        if(RememberLimit.Tag is not int count || _reviewSnapshot==null || _savingLabel || _work!=null) return;
+        var menu=new ContextMenu { PlacementTarget=RememberLimit, Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach(var (title,index) in Notes.Templates.Select((title,index)=>(title,index)))
+        {
+            var item=new MenuItem { Header=$"{title} · up to {count}", IsChecked=_settings.SpeakerLimitFor(index)==count };
+            item.Click+=(_,_)=>{
+                if(_closing || _work!=null || _reviewSnapshot==null) return;
+                _settings.SetSpeakerLimit(index,count);
+                if(NoteStyle.SelectedIndex==index) VoiceLimit.SelectedIndex=count;
+                bool saved=SaveSettings();
+                RememberLimit.Visibility=Visibility.Collapsed;
+                LibraryStatus.Text=saved ? $"{title} · Up to {count} speakers. Choose Auto on Record to reset." :
+                    "Speaker limit changed for this session. Settings could not be saved.";
+            };
+            menu.Items.Add(item);
+        }
+        RememberLimit.ContextMenu=menu;
+        menu.IsOpen=true;
     }
 
     private async void ApplyLabel_Click(object sender,RoutedEventArgs e)
@@ -77,13 +115,25 @@ public partial class MainWindow
         int index=ReviewTurns.SelectedIndex;
         try
         {
-            var updated=Notes.Relabel(snapshot,row,SpeakerName.Text.Trim(),AllTurns.IsChecked==true);
+            string name=SpeakerName.Text.Trim();
+            bool all=AllTurns.IsChecked==true;
+            int count=MergedCount(ReviewTurns.Items.Cast<Notes.ReviewLine>(),row,name,all);
+            var updated=Notes.Relabel(snapshot,row,name,all);
             await SaveNoteEdit(entry,snapshot,updated);
             if (!_closing && !_deleting && Files.SelectedItems.Count==1 && ReferenceEquals(entry,Files.SelectedItem))
             {
-                if (_reviewSnapshot==snapshot) ShowTurns(updated,index);
+                if (_reviewSnapshot==snapshot)
+                {
+                    ShowTurns(updated,index);
+                    if(count>0)
+                    {
+                        RememberLimit.Tag=count;
+                        RememberLimit.Content=$"Remember limit of {count}…";
+                        RememberLimit.Visibility=Visibility.Visible;
+                    }
+                }
                 else ShowNote(updated,true);
-                LibraryStatus.Text="Speaker saved. Edited summaries stay unchanged.";
+                LibraryStatus.Text=count>0 ? "Speakers merged. Check the summary and tasks." : "Speaker saved. Edited summaries stay unchanged.";
             }
         }
         catch (OperationCanceledException) when (_closing) { }

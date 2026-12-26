@@ -39,6 +39,40 @@ internal static class SleepChecks
         catch(InvalidDataException) { check(true,"reject invalid portable idle choices"); }
     }
 
+    // Exercise the production setup action on a window with an isolated data
+    // folder. A missing selection must never trigger a background download.
+    internal static async Task MissingOnStartup(MainWindow window,MainWindow.UserSettings settings)
+    {
+        const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
+        var dir=Directory.CreateTempSubdirectory("MissingSpeech-");
+        var previous=(settings.Speech,settings.ModelFolder);
+        try
+        {
+            settings.ModelFolder=dir.FullName;
+            foreach(bool tray in new[]{true,false})
+            {
+                settings.Speech=tray ? MeetingBundle.Parakeet.Name : ModelFile.Speech[^1].Name;
+                window.HomeNavButton.IsChecked=true;
+                var prepare=typeof(MainWindow).GetMethod("PrepareModelAsync",flags)!;
+                await (Task)prepare.Invoke(window,[null,null,tray])!;
+                if(window.RecordButtonText.Text!="Choose model" || !window.RecordSurface.IsEnabled ||
+                    !window.ModelDetail.Text.Contains("Download & use") || Directory.EnumerateFileSystemEntries(dir.FullName).Any())
+                    throw new Exception("Missing speech at startup did not offer explicit setup");
+                window.RecordSurface.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                if(window.SpeechPanel.Visibility!=System.Windows.Visibility.Visible || !window.SwitchModel.IsEnabled ||
+                    window.SwitchModel.Content as string!="Download & use" ||
+                    (window.SpeechPicker.SelectedItem as SpeechChoice)?.Name!=settings.Speech)
+                    throw new Exception("Missing speech recovery action did not open the correct model");
+            }
+            Console.WriteLine("PASS tray and visible startup request an explicit speech download without creating files");
+        }
+        finally
+        {
+            (settings.Speech,settings.ModelFolder)=previous;
+            dir.Delete();
+        }
+    }
+
     // Run a hidden, resource-only WPF harness. Do not invoke real tray startup
     // cleanup, capture audio, register hotkeys or inspect a user's recovery data.
     internal static void Live(string source,bool gpu=false)

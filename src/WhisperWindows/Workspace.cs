@@ -256,6 +256,9 @@ public partial class MainWindow
             _modelTask = LoadModelAsync(model);
     }
 
+    internal static bool CurrentSummaryCheck(string root,string? id,string? tag,string currentRoot,UserSettings settings)=>
+        settings.ManagedId==id && settings.Summary==tag && string.Equals(root,currentRoot,StringComparison.OrdinalIgnoreCase);
+
     private void InitSummaries()
     {
         var root=ActiveRoot;
@@ -268,10 +271,13 @@ public partial class MainWindow
         if(_installed!=null && !_layoutOnly)
         {
             _ = Task.Run(()=>LocalSummary.Owned(root,id,tag,true)).ContinueWith(t=>{
-                if(_closing || t.IsFaulted || t.Result || _settings.ManagedId!=id || _settings.Summary!=tag) return;
+                if(t.IsCanceled || t.IsFaulted || t.Result) return;
                 Dispatcher.InvokeAsync(()=>{
-                    if(_closing || _settings.ManagedId!=id || _settings.Summary!=tag) return;
+                    // Migration preserves the model ID and name, but can remove
+                    // the old directory while this background check is running.
+                    if(_closing || !CurrentSummaryCheck(root,id,tag,ActiveRoot,_settings)) return;
                     _installed=null;
+                    Suggestions.ItemsSource=SummaryOptions();
                     SelectActiveOption();
                 });
             },TaskScheduler.Default);
@@ -476,6 +482,17 @@ public partial class MainWindow
     private sealed record CachedNote(long ModifiedTicks,long Length,string Content);
     private static readonly ConcurrentDictionary<string,CachedNote> SearchCache = new(StringComparer.OrdinalIgnoreCase);
 
+    // A selection can outlive a folder change or a file replacement. Verify
+    // it again before opening a preview or regenerating the selected note.
+    internal static void CheckLibraryRead(string folder,string path)
+    {
+        if(!Path.IsPathFullyQualified(path) || path.AsSpan(2).Contains(':') ||
+            !string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)),StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Reopen this note from the current notes folder.");
+        LocalSummary.CheckPath(path,allowCloud:true);
+    }
+
     internal static List<Entry> LibraryEntries(string folder,Dictation[] session,string query,bool history,CancellationToken token,
         NoteFilter filter=NoteFilter.All)
     {
@@ -483,6 +500,7 @@ public partial class MainWindow
         {
             try { folder = Path.GetFullPath(folder); }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { folder = ""; }
+            if(folder.Length>0) LocalSummary.CheckPath(folder,allowCloud:true);
         }
         var result = new List<Entry>();
         if (history)
@@ -497,9 +515,21 @@ public partial class MainWindow
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (Directory.Exists(folder))
         {
-            foreach (var path in Directory.EnumerateFiles(folder,"Whisper *.md"))
+            // Check the folder once per scan. Normal files need no extra
+            // disk round trips. Validate reparse tags before any content read.
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("Whisper *.md"))
             {
                 token.ThrowIfCancellationRequested();
+                var path=file.FullName;
+                if((file.Attributes&FileAttributes.ReparsePoint)!=0)
+                {
+                    try { CheckLibraryRead(folder,path); }
+                    catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+                    {
+                        SearchCache.TryRemove(path,out _);
+                        continue;
+                    }
+                }
                 seenPaths.Add(path);
                 var name = Path.GetFileNameWithoutExtension(path);
                 var split = name.LastIndexOf(' ');
@@ -644,6 +674,7 @@ public partial class MainWindow
         _previewLoad = loadCts;
         try
         {
+            CheckLibraryRead(Folder,item.Path);
             var text = await File.ReadAllTextAsync(item.Path, loadCts.Token);
             if (Files.SelectedItems.Count==1 && ReferenceEquals(Files.SelectedItem,item))
             {

@@ -12,7 +12,12 @@ internal sealed class SpeakerAnalysis : IDisposable
     readonly OfflineSpeakerDiarization segmenter;
     readonly SpeakerEmbeddingExtractor extractor;
     internal readonly record struct Turn(double Start,double End,string Label);
-    internal sealed record Sample(int Window,float[]? Vector,double Seconds,List<(double Start,double End)> Parts);
+    internal sealed record Sample(int Window,float[]? Vector,double Seconds,List<(double Start,double End)> Parts)
+    {
+        // Seconds includes the model's overlapping context. Parts contains
+        // only the region retained from this window. Count that region once.
+        internal double Retained=>Math.Min(Seconds,Parts.Sum(p=>p.End-p.Start));
+    }
 
     internal SpeakerAnalysis(string voices,string segmentation)
     {
@@ -35,7 +40,10 @@ internal sealed class SpeakerAnalysis : IDisposable
         finally { segmenter.Dispose(); }
     }
 
-    internal List<Turn> Analyze(ISampleProvider source,int limit,Action<int> progress,CancellationToken token,bool detailed=false)
+    internal List<Turn> Analyze(ISampleProvider source,int limit,Action<int> progress,CancellationToken token,bool detailed=false) =>
+        Cluster(Collect(source,progress,token,detailed),limit,token);
+
+    internal List<Sample> Collect(ISampleProvider source,Action<int> progress,CancellationToken token,bool detailed)
     {
         var samples = new List<Sample>();
         var audio = new float[Rate*10];
@@ -117,7 +125,7 @@ internal sealed class SpeakerAnalysis : IDisposable
             Array.Copy(audio,step*Rate,audio,0,used);
         }
         token.ThrowIfCancellationRequested();
-        return Cluster(samples,limit,token);
+        return samples;
     }
 
     static bool Normalize(float[] v)
@@ -144,6 +152,8 @@ internal sealed class SpeakerAnalysis : IDisposable
         public bool IndependentExamples;
         public double Longest=seed.Seconds;
         public HashSet<int> Windows=[seed.Window];
+        public double Retained=seed.Retained;
+        public double LongestRetained=seed.Retained;
         public void Merge(Group other)
         {
             IndependentExamples|=other.IndependentExamples || TensorDot(Center,other.Center)<.995f;
@@ -153,6 +163,8 @@ internal sealed class SpeakerAnalysis : IDisposable
             Normalize(Center);
             Weight+=other.Weight;
             Windows.UnionWith(other.Windows);
+            Retained+=other.Retained;
+            LongestRetained=Math.Max(LongestRetained,other.LongestRetained);
         }
         public void Add(Sample sample)
         {
@@ -163,6 +175,48 @@ internal sealed class SpeakerAnalysis : IDisposable
             Normalize(Center);
             Weight+=sample.Seconds;
             Windows.Add(sample.Window);
+            Retained+=sample.Retained;
+            LongestRetained=Math.Max(LongestRetained,sample.Retained);
+        }
+
+        // A voice heard only in short clipped edges may be a host whose
+        // embeddings shifted with the context. Require a single convincing
+        // match. Protect a guest who spoke alongside that host or who has
+        // even one sustained example of their own.
+        public bool BoundarySplit(List<Group> established)
+        {
+            if(LongestRetained>=1.65 || Retained*2>=Weight) return false;
+            Group? match=null;
+            float best=0,second=0;
+            foreach(var other in established)
+            {
+                float score=TensorDot(Center,other.Center);
+                if(score>best) { second=best; best=score; match=other; }
+                else second=Math.Max(second,score);
+            }
+            return match!=null && best>=.60f && best-second>=.12f &&
+                match.Retained>=2*Retained && !Windows.Overlaps(match.Windows);
+        }
+    }
+
+    // A limit is for the whole recording, not one allowance per audio source.
+    // Give each speaking track a slot, then use speech duration for any extras.
+    // Only regroup saved embeddings when necessary. Never replay the audio.
+    internal static void LimitSources(List<Sample>[] sources,List<Turn>?[] turns,int limit,CancellationToken token)
+    {
+        if(limit<=0 || sources.Length<2) return;
+        var ranked=turns.SelectMany((rows,index)=>(rows??[]).Where(t=>t.Label!="unknown")
+            .GroupBy(t=>t.Label).Select(g=>g.Sum(t=>t.End-t.Start)).OrderDescending()
+            .Select((duration,rank)=>(index,duration,first:rank==0))).ToList();
+        if(ranked.Count<=limit) return;
+        var keep=ranked.OrderByDescending(x=>x.first).ThenByDescending(x=>x.duration).Take(limit)
+            .GroupBy(x=>x.index).ToDictionary(g=>g.Key,g=>g.Count());
+        for(int i=0;i<sources.Length;i++)
+        {
+            int count=keep.GetValueOrDefault(i);
+            if(count>=ranked.Count(x=>x.index==i)) continue;
+            turns[i]=count==0 ? turns[i]!.Select(t=>t with { Label="unknown" }).ToList()
+                : Cluster(sources[i],count,token);
         }
     }
 
@@ -247,10 +301,16 @@ internal sealed class SpeakerAnalysis : IDisposable
         // notification) do not establish another participant in a long call.
         // Stricter clustering can split a brief noisy sample from its
         // speaker. Require sustained evidence for additional references.
-        var references=groups.OrderByDescending(g=>g.Weight)
+        var candidates=groups.OrderByDescending(g=>g.Weight)
             .Where((g,i)=>i<2 || samples.Count<24 || g.IndependentExamples || g.Longest>=5)
-            .Where((g,i)=>!longCall || i<2 || g.Weight>=12)
-            .Take(limit>0 ? limit : 24).ToList();
+            .Where((g,i)=>!longCall || i<2 || g.Weight>=12);
+        var references=new List<Group>();
+        foreach(var candidate in candidates)
+        {
+            if(longCall && references.Count>=2 && candidate.BoundarySplit(references)) continue;
+            references.Add(candidate);
+            if(references.Count>=(limit>0 ? limit : Meeting.MaximumSpeakers)) break;
+        }
         var labels=new Dictionary<Group,string>();
         var turns=new List<Turn>();
         foreach(var window in samples.GroupBy(s=>s.Window))

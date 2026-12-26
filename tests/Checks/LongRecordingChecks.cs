@@ -51,7 +51,7 @@ internal static class LongRecordingChecks
             var pc=new Replay(WaveFormat.CreateIeeeFloatWaveFormat(48000,2),stereo);
             TimeSpan elapsed=TimeSpan.Zero;
             int pcPackets=0;
-            using(var recording=new Meeting(dir.FullName,mic,()=>pc,template:1,voiceMode:2,captureTime:()=>elapsed))
+            using(var recording=new Meeting(dir.FullName,mic,()=>pc,template:1,voiceMode:2,captureTime:()=>elapsed,speakerLimit:2))
             {
                 recording.PreserveAudio();
                 var notes=new MeetingAnnotations();
@@ -84,7 +84,7 @@ internal static class LongRecordingChecks
                     "65-minute dual-source capture retains elapsed time and cutoff boundaries");
             }
             var saved=Meeting.FindRecoverableSessions(dir.FullName).Single();
-            check(saved.Template==1 && saved.VoiceMode==2 && saved.Tracks.Length==2 &&
+            check(saved.Template==1 && saved.VoiceMode==2 && saved.SpeakerLimit==2 && saved.Tracks.Length==2 &&
                 saved.Tracks[0].Label=="Mic" && saved.Tracks[1].Label=="PC" && saved.EstimatedDuration.TotalSeconds==seconds,
                 "recover both audio sources in order with the same recording duration");
             check(saved.Tracks.All(t=>new FileInfo(t.PcmPath).Length==bytes &&
@@ -115,7 +115,7 @@ internal static class LongRecordingChecks
             check(failed && saved.Tracks.All(t=>File.Exists(t.PcmPath) && File.Exists(t.MetaPath)),
                 "a busy second recovery file leaves both recordings and checkpoints available for retry");
             using(var retry=new Meeting(Meeting.FindRecoverableSessions(dir.FullName).Single()))
-                check(retry.Elapsed==elapsed && retry.RecoveredNotes.Contains("[00:00:15] Bookmark") &&
+                check(retry.SpeakerLimit==2 && retry.Elapsed==elapsed && retry.RecoveredNotes.Contains("[00:00:15] Bookmark") &&
                     retry.RecoveredNotes.Contains("[01:00:01] After one hour"),"successful retry restores both annotations across the hour");
             check(!dir.EnumerateFileSystemInfos().Any(),"successful recovery clears both audio and sidecar pairs");
             Console.WriteLine($"Replayed {seconds}s in {watch.Elapsed.TotalSeconds:F2}s. {packets-28} mic packets, {pcPackets} PC packets. {2*bytes:N0} logical PCM bytes.");

@@ -35,6 +35,11 @@ jobs:
           ./tests/Uninstall.Tests.ps1
           ./tests/SetupRecovery.Tests.ps1
 
+      - name: Verify two-speaker imports and long replays with both native models
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: dotnet run --no-build --project tests/Checks -- --speaker-ci
+
       - name: Build, verify and clean up the self-contained setup
         shell: pwsh
         run: |

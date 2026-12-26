@@ -22,6 +22,15 @@ internal static class FollowUpChecks
             catch(InvalidDataException) { return true; }
         }
         var demo=Demo;
+        foreach(string label in new[]{"Speaker 1","Rae"})
+        {
+            var paired=new FollowUpList(NoteSharingChecks.TwinOwners(label));
+            string mic=$"Review the plan · Owner: Mic · {label} · Due: Friday";
+            string pc=$"Review the plan · Owner: PC · {label} · Due: Friday";
+            check(paired.Suggestions.SequenceEqual([mic,pc]) &&
+                new FollowUpList(paired.Write([new(mic,true)])).Suggestions.SequenceEqual([pc]),
+                "completing a task preserves the other source's identical assignment · "+label);
+        }
         var list=new FollowUpList(demo);
         string next=list.Suggestions[0];
         check(list.Tasks.Count==0 && list.Suggestions.Count==2 && next=="Confirm the test schedule · Owner: Rae · Due: Friday" &&
@@ -48,6 +57,13 @@ internal static class FollowUpChecks
             new FollowUpList(excerpt.Replace("send","print")).Suggestions.Count==0 &&
             new FollowUpList(Note.Replace("Private marker","Action items\n- Private reminder")).Suggestions.Count==0,
             "only intact generated action sections can suggest follow-ups");
+        var repeated=Notes.WithDraft(Note,"## Source excerpts\n\nA quote.\n\n## Action items and reminders\n\n"+
+            "- “I will send the PDF.” [E1 00:00:01 Mic · Speaker 1]\n"+
+            "- “I will send the PDF.” [E2 00:00:04 PC · Speaker 1]");
+        check(new FollowUpList(repeated).Suggestions.SequenceEqual([
+            "“I will send the PDF.” · Mic · Speaker 1","“I will send the PDF.” · PC · Speaker 1"]) &&
+            !Notes.Recap(repeated).Contains("Speaker 1") && !SummarySpeech.Extract(repeated).Contains("Speaker 1"),
+            "separate matching excerpt suggestions by speaker without adding citation names to copies or speech");
         check(Reject(()=>list.Write([new("Task"),new("task.")])) && Reject(()=>list.Write([new("cancel\n## Transcript")])) &&
             Reject(()=>list.Write([new("<!-- whisper-draft ... -->")])) && Reject(()=>list.Write([new("\u2028bad")])) &&
             Reject(()=>list.Write([new("bad\u2028line")])) && Reject(()=>list.Write([new(new string('a',501))])),
