@@ -17,19 +17,36 @@ public partial class MainWindow
     private void ClearPreview()
     {
         LibraryAudio.SetNote(null);
+        LibraryReviewHint.Visibility=Visibility.Collapsed;
         CopyRecap.Visibility=Visibility.Collapsed;
         ReadNote.Visibility=Visibility.Collapsed;
         Preview.Document.Tag=null;
         Preview.Document.Blocks.Clear();
     }
 
+    private bool ReaderBusy(string? path=null)
+    {
+        if(_reader?.HasEditor!=true || path!=null && _readerPath!=path) return false;
+        LibraryStatus.Text="Finish the open edit in reading mode first.";
+        if(!_layoutOnly) _reader.Activate();
+        return true;
+    }
+
     private void ReadNote_Click(object sender,RoutedEventArgs e)
     {
+        if(ReaderBusy()) return;
         if(Preview.Document.Tag is not string markdown || Files.SelectedItem is not Entry {Meeting:true} entry || _closing || _savingLabel) return;
         var reader=PrepareReader(entry,markdown);
         if(!reader.IsVisible) reader.Show();
         if(reader.WindowState==WindowState.Minimized) reader.WindowState=WindowState.Normal;
         reader.Activate();
+    }
+
+    internal Task<string> ReadLibraryMeeting(Entry entry)
+    {
+        CheckLibraryRead(Folder,entry.Path);
+        if(!entry.Meeting || !CanRemove(Folder,entry)) throw new IOException("Reopen the meeting from your current notes folder.");
+        return File.ReadAllTextAsync(entry.Path,_shutdown.Token);
     }
 
     internal ReadingWindow PrepareReader(Entry entry,string markdown)
@@ -49,6 +66,7 @@ public partial class MainWindow
     internal void ShowNote(string text,bool meeting)
     {
         LibraryAudio.SetNote(meeting?text:null);
+        LibraryReviewHint.Visibility=meeting && Notes.NeedsSummaryReview(text) ? Visibility.Visible : Visibility.Collapsed;
         CopyRecap.Visibility=meeting && Notes.Recap(text).Length>0?Visibility.Visible:Visibility.Collapsed;
         Preview.Document=RenderNote(text,meeting,false);
         Preview.Document.Tag=meeting ? text : null;
@@ -63,7 +81,7 @@ public partial class MainWindow
         else
         {
             var body=Notes.ForDisplay(text).Replace("\r\n","\n");
-            var turns=reading ? Notes.Review(text) : null;
+            var turns=Notes.Review(text);
             int next=0;
             bool transcript=false;
             var references=new TranscriptLinks();
@@ -107,14 +125,10 @@ public partial class MainWindow
                     paragraph.Inlines.Add(speaker);
                     paragraph.Inlines.Add(new LineBreak());
                     var words=new Run(track.Groups["speech"].Value);
-                    if(turns!=null)
+                    if(next<turns.Count && turns[next].Display.Trim()==line)
                     {
-                        while(next<turns.Count && turns[next].Display.Trim()!=line) next++;
-                        if(next<turns.Count)
-                        {
-                            paragraph.Tag=turns[next++];
-                            words.Tag=paragraph.Tag;
-                        }
+                        paragraph.Tag=turns[next++];
+                        words.Tag=paragraph.Tag;
                     }
                     paragraph.Inlines.Add(words);
                     references.AddTurn(track,paragraph);
@@ -153,26 +167,6 @@ public partial class MainWindow
         if(index<line.Length) paragraph.Inlines.Add(new Run(line[index..]));
     }
 
-    internal async Task<(string Text,string Status)> EditInReader(Entry entry,string snapshot,Notes.ReviewLine row,
-        string value,bool all,string? heard,int offset)
-    {
-        if(_reader==null) throw new IOException("Reopen the note before editing.");
-        var updated=heard==null ? Notes.Relabel(snapshot,row,value,all) : Notes.CorrectTurn(snapshot,row,offset,heard,value);
-        await SaveNoteEdit(entry,snapshot,updated);
-        if(Files.SelectedItem is Entry visible && visible.Path==entry.Path)
-        {
-            CloseReview();
-            ShowNote(updated,true);
-        }
-        if(heard==null) return (updated,"Speaker updated.");
-        var words=new Dictionary<string,string>(_settings.Spellings,StringComparer.OrdinalIgnoreCase);
-        words.Remove(heard);
-        words.Add(heard,value);
-        if(!TextRules.Valid(words) || !SaveRules(words,"Learned from a meeting."))
-            return (updated,"Text saved. Check available space or remove an entry in Dictionary to learn this spelling.");
-        return (updated,"Text corrected and added to Dictionary. The summary is unchanged.");
-    }
-
     private async Task SaveNoteEdit(Entry entry,string snapshot,string updated)
     {
         if(!CanUpdate) throw new IOException("Finish recording or saving before editing.");
@@ -191,6 +185,7 @@ public partial class MainWindow
                 throw new IOException("This note changed on disk. Reopen it to see the latest copy.");
             token.ThrowIfCancellationRequested();
             File.Move(temp,entry.Path,true);
+            SearchCache.TryRemove(entry.Path,out _);
         }
         finally
         {
@@ -226,7 +221,10 @@ public partial class MainWindow
         if(!await ConfirmAsync(chosen.Length==1?"Delete this note?":$"Delete {chosen.Length} notes?",prompt,"Delete")) return;
         if(_closing || _work!=null || _savingLabel || _saving.Count!=0 || Folder!=folder) return;
         if(_reader!=null && _readerPath!=null && chosen.Any(x=>string.Equals(x.Path,_readerPath,StringComparison.OrdinalIgnoreCase)))
+        {
+            if(ReaderBusy()) return;
             _reader.Close();
+        }
         _deleting=true;
         _search?.Cancel();
         CloseReview();
@@ -262,6 +260,7 @@ public partial class MainWindow
             await done.Task;
             failed=chosen.Length-removed.Count;
             var names=removed.Select(x=>Path.GetFileName(x.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if(removed.Any(item=>item.Path==_edits.Path)) _edits.Clear();
             foreach(var item in _history.Where(x=>names.Contains(x.FileName)).ToArray()) _history.Remove(item);
             Files.UnselectAll();
         }

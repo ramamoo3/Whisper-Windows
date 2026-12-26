@@ -693,17 +693,24 @@
      <Border Grid.Column="1" Margin="12,0,0,0" Visibility="{Binding Visibility,ElementName=Preview}" CornerRadius="14" BorderThickness="1"
              Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
       <DockPanel>
+      <TextBlock x:Name="LibraryReviewHint" DockPanel.Dock="Top" Visibility="Collapsed" Style="{StaticResource Secondary}" Margin="16,10,12,0"
+                 Text="Transcript edited. Review the summary before sharing or generate it again."/>
       <local:SummaryPlayer x:Name="LibraryAudio" DockPanel.Dock="Top" Margin="16,12,8,0"/>
-      <RichTextBox x:Name="Preview" IsReadOnly="True" IsDocumentEnabled="True" VerticalScrollBarVisibility="Auto" Padding="18,14" Background="Transparent" BorderThickness="0" IsUndoEnabled="False" AutomationProperties.Name="Note contents">
+      <RichTextBox x:Name="Preview" IsReadOnly="True" IsDocumentEnabled="True" VerticalScrollBarVisibility="Auto" Padding="18,14" Background="Transparent" BorderThickness="0" IsUndoEnabled="False" AutomationProperties.Name="Note contents"
+                   PreviewMouseLeftButtonDown="PreviewWord_Click" PreviewKeyDown="Preview_KeyDown" IsReadOnlyCaretVisible="True">
        <RichTextBox.Template><ControlTemplate TargetType="RichTextBox"><ScrollViewer x:Name="PART_ContentHost" Margin="0,4" Focusable="False"/></ControlTemplate></RichTextBox.Template>
       </RichTextBox>
       </DockPanel>
      </Border>
      <DockPanel Grid.Column="1" Margin="10,0,0,0" x:Name="ReviewPanel" Visibility="Collapsed">
-       <TextBlock DockPanel.Dock="Top" Text="Select a turn. Choose an existing speaker to merge labels, or type a new name." TextWrapping="Wrap" Style="{StaticResource Secondary}" Margin="0,0,0,6"/>
+       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+         <Button DockPanel.Dock="Right" x:Name="RedoSpeaker" Click="History_Click" ToolTip="Redo last transcript edit" AutomationProperties.Name="Redo transcript edit" Width="34" Padding="0"><Path Style="{StaticResource RedoArrow}"/></Button>
+         <Button DockPanel.Dock="Right" x:Name="UndoSpeaker" Click="History_Click" ToolTip="Undo last transcript edit" AutomationProperties.Name="Undo transcript edit" Width="34" Padding="0" Margin="6,0,4,0"><Path Style="{StaticResource HistoryArrow}"/></Button>
+         <TextBlock Text="Select a turn, then choose a speaker or type a name." VerticalAlignment="Center" Style="{StaticResource Secondary}"/>
+       </DockPanel>
       <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
        <ComboBox x:Name="SpeakerName" IsEditable="True" AutomationProperties.Name="Speaker name or label" IsTextSearchEnabled="False"/>
-       <CheckBox x:Name="AllTurns" Content="All matching turns on this source" Margin="0,5"/>
+       <CheckBox x:Name="AllTurns" Content="All matching turns on this source" Margin="0,5" Checked="ChangeScope" Unchecked="ChangeScope"/>
        <WrapPanel><Button x:Name="ApplyLabel" Click="ApplyLabel_Click" Content="Save speaker" Margin="0,0,8,0" Style="{DynamicResource AccentButtonStyle}"/>
          <Button Content="Done" Click="DoneReview_Click"/>
          <Button x:Name="RememberLimit" Click="RememberLimit_Click" Margin="8,0,0,0" Visibility="Collapsed"
@@ -862,7 +869,7 @@
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="During a meeting, select CC on the timer. The resizable window keeps up to three minutes of text from when you switch it on. Scroll back to catch up, then return to the bottom to follow along. Early words may be delayed or missed while the speech model warms up. Try Tiny English on CPU. Closing captions leaves the recording running. The final transcript is processed separately."/>
        </Expander>
        <Expander Header="How do I rename speakers or correct text?" Margin="0,2">
-        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="In Library, choose Edit speakers or open the book icon. In reading mode, click a transcript line and choose Edit speaker. Matching turns on that audio source update together unless you clear the checkbox. To fix words, highlight them and choose Correct text. Review the summary separately."/>
+        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Right-click a transcript line to assign a speaker, or double-click a word to fix it. Only the selected turn or word changes by default. Choose All to rename matching turns on this source. Only Replace &amp; remember teaches Dictionary. Use Ctrl+Z in reading mode to undo a saved edit."/>
        </Expander>
        <Expander Header="How can I teach it a name?" Margin="0,2">
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Select the misheard phrase in History and choose Teach spelling. Check both spellings, then choose Learn. Use Suggest from this session to find repeated names, or forget a correction in Dictionary. Rules apply to future dictations and meetings on this PC. Saved notes stay intact."/>

@@ -101,6 +101,8 @@ public partial class MainWindow : Window
     {
         _layoutOnly=layoutOnly;
         InitializeComponent();
+        TranscriptSelection.Attach(Preview,OpenSelectedTurn,message=>LibraryStatus.Text=message);
+        TranscriptSelection.ProtectEditor(ReviewPanel,message=>LibraryStatus.Text=message);
         if(!layoutOnly)
         {
             var work=SystemParameters.WorkArea;
@@ -1287,7 +1289,7 @@ public partial class MainWindow : Window
             StatusDetail.Text = copied ? "Dictation copied to the clipboard." : "Could not verify clipboard text. Try Copy again.";
     }
 
-    private static Task<bool> TryCopyAsync(string text, CancellationToken token) =>
+    internal static Task<bool> TryCopyAsync(string text, CancellationToken token) =>
         TranscriptClipboard.CopyAsync(text, TranscriptClipboard.SetTextDirect, System.Windows.Clipboard.GetText, token);
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -1297,6 +1299,7 @@ public partial class MainWindow : Window
         e.Cancel = true;
         if (_state == State.Recording && !_held) StopCapture();
         _overlay.HidePreviewIfActive();
+        if(ReaderBusy()) return;
         _reader?.Close();
         if (!_closing) Hide();
     }

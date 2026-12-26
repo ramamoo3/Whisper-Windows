@@ -5,20 +5,29 @@
  Title="Meeting notes  ·  Reading mode" WindowStartupLocation="CenterOwner" MinWidth="420" MinHeight="340"
  UseLayoutRounding="True" Background="{DynamicResource ApplicationBackgroundBrush}"
  Foreground="{DynamicResource TextFillColorPrimaryBrush}" PreviewKeyDown="Reader_KeyDown">
- <Grid Background="{DynamicResource ApplicationBackgroundBrush}">
+ <Grid x:Name="ReaderPage" Background="{DynamicResource ApplicationBackgroundBrush}" SizeChanged="Editor_Resized">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-  <DockPanel Margin="24,16,24,12">
-   <Button DockPanel.Dock="Right" Content="Done" Padding="16,5" Click="Done_Click" ToolTip="Close reading mode (Esc)"/>
+  <DockPanel Margin="18,14,18,6">
+   <Button DockPanel.Dock="Right" Content="Done" VerticalAlignment="Top" Padding="16,5" Click="Done_Click" ToolTip="Close reading mode (Esc)" IsEnabled="{Binding IsEnabled,ElementName=Actions}"/>
    <WrapPanel x:Name="Actions">
-    <Button Content="Top" Click="Top_Click" Margin="0,0,8,4" ToolTip="Back to the top of the note"/>
+    <Button x:Name="BackToTop" Content="Top" Click="Top_Click" Margin="0,0,8,4" ToolTip="Back to the top of the note"/>
     <Button x:Name="JumpTranscript" Content="Transcript" Click="JumpTranscript_Click" Margin="0,0,8,4"/>
     <Button x:Name="ShowFind" Content="Find" Click="ShowFind_Click" Margin="0,0,8,4" ToolTip="Search transcript by words or speaker (Ctrl+F)"/>
-    <Button Content="Edit speaker" Click="EditSpeaker_Click" Margin="0,0,8,0" ToolTip="Click a transcript turn, then edit its speaker"/>
-    <Button Content="Correct text" Click="Correct_Click" ToolTip="Select a transcript phrase to replace it and learn the spelling"/>
+    <Button x:Name="EditSpeaker" Content="Edit speaker" Click="EditSpeaker_Click" Margin="0,0,8,4" ToolTip="Click a turn and press F2 to assign a speaker"/>
+    <Button x:Name="CorrectText" Content="Correct text" Click="Correct_Click" Margin="0,0,8,4" ToolTip="Double-click a word or select a phrase and press Ctrl+H"/>
+    <Button x:Name="More" Click="More_Click" Width="34" Height="32" Padding="0" Margin="0,0,8,4" AutomationProperties.Name="More transcript actions" ToolTip="Review, split or join turns"><TextBlock Style="{StaticResource Icon}" Text="&#xE712;"/></Button>
+    <StackPanel Orientation="Horizontal">
+     <Button x:Name="UndoEdit" Click="History_Click" IsEnabled="False" Margin="0,0,4,4" Width="34" Height="32" Padding="0" AutomationProperties.Name="Undo transcript edit" ToolTip="Undo last saved edit (Ctrl+Z)"><Path Style="{StaticResource HistoryArrow}"/></Button>
+     <Button x:Name="RedoEdit" Click="History_Click" IsEnabled="False" Margin="0,0,8,4" Width="34" Height="32" Padding="0" AutomationProperties.Name="Redo transcript edit" ToolTip="Redo saved edit (Ctrl+Y)"><Path Style="{StaticResource RedoArrow}"/></Button>
+    </StackPanel>
    </WrapPanel>
   </DockPanel>
-  <StackPanel Grid.Row="1" Margin="22,0,22,4">
-   <local:SummaryPlayer x:Name="ReaderAudio" Margin="0,0,0,4"/>
+  <StackPanel Grid.Row="1" Margin="18,0,18,4">
+   <DockPanel x:Name="ReviewHint" Visibility="Collapsed" Margin="0,0,0,5">
+    <Button x:Name="RefreshDraft" DockPanel.Dock="Right" Content="Refresh summary" Click="Refresh_Click" Margin="8,0,0,0" ToolTip="Regenerate using Library settings. Manually edited drafts and tasks are kept."/>
+    <TextBlock x:Name="ReviewMessage" VerticalAlignment="Center" Style="{StaticResource Secondary}" Text="Transcript edited. Review the summary before sharing."/>
+   </DockPanel>
+   <Grid x:Name="PlaybackRow"><local:SummaryPlayer x:Name="ReaderAudio" Margin="0,0,0,4"/></Grid>
    <StackPanel x:Name="FindBar" Visibility="Collapsed" Margin="0,0,0,6">
     <DockPanel>
      <Button DockPanel.Dock="Right" Content="Close" Click="CloseFind_Click" Margin="6,0,0,0"/>
@@ -27,25 +36,47 @@
      <TextBox x:Name="Query" TextChanged="QueryChanged" MaxLength="200" AutomationProperties.Name="Find words in the transcript" ToolTip="Find words in the transcript"/>
     </DockPanel>
     <WrapPanel Margin="0,6,0,0">
-     <ComboBox x:Name="FindSpeaker" MaxWidth="250" SelectionChanged="SpeakerChanged" AutomationProperties.Name="Filter by speaker"/>
+     <ComboBox x:Name="FindSpeaker" MaxWidth="250" SelectionChanged="SpeakerChanged" AutomationProperties.Name="Filter transcript" ToolTip="Find a speaker, unclear labels, numbers or explicit uncertainty markers"/>
      <TextBlock x:Name="ResultCount" Margin="10,0,0,0" VerticalAlignment="Center" Style="{StaticResource Secondary}" AutomationProperties.LiveSetting="Polite"/>
     </WrapPanel>
    </StackPanel>
-   <StackPanel x:Name="Editing" Visibility="Collapsed">
-    <TextBlock x:Name="EditLabel" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,6"/>
-    <DockPanel>
-     <Button DockPanel.Dock="Right" Margin="8,0,0,0" x:Name="ApplyEdit" Click="Apply_Click" Content="Save"/>
-     <Button DockPanel.Dock="Right" Margin="8,0,0,0" Click="Cancel_Click" Content="Cancel"/>
-     <TextBox x:Name="NewText" AutomationProperties.Name="Replacement"/>
-    </DockPanel>
-    <CheckBox x:Name="EveryTurn" Visibility="Collapsed" Margin="0,4,0,0"/>
-   </StackPanel>
-   <TextBlock x:Name="Notice" TextWrapping="Wrap" Style="{StaticResource Secondary}" AutomationProperties.LiveSetting="Polite"/>
+   <DockPanel>
+    <Button x:Name="RememberLimit" DockPanel.Dock="Right" Visibility="Collapsed" Click="RememberLimit_Click" ToolTip="Save only a speaker count for a preset you choose."/>
+    <TextBlock x:Name="Notice" VerticalAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Secondary}" AutomationProperties.LiveSetting="Polite"/>
+   </DockPanel>
   </StackPanel>
   <RichTextBox x:Name="Article" Grid.Row="2" IsReadOnly="True" IsReadOnlyCaretVisible="True" IsUndoEnabled="False" IsDocumentEnabled="True" IsInactiveSelectionHighlightEnabled="True"
+               PreviewMouseLeftButtonDown="Article_Click"
                MaxWidth="844" Background="Transparent" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                Padding="32,22,32,48" BorderThickness="0" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Meeting notes">
    <RichTextBox.Template><ControlTemplate TargetType="RichTextBox"><ScrollViewer x:Name="PART_ContentHost" Focusable="False"/></ControlTemplate></RichTextBox.Template>
   </RichTextBox>
+  <Border x:Name="Editing" Grid.RowSpan="3" Visibility="Collapsed" MaxWidth="536" VerticalAlignment="Top" Margin="12,0"
+          Padding="14,10,14,12" CornerRadius="10" BorderThickness="1" BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
+          Background="{DynamicResource ApplicationBackgroundBrush}" SizeChanged="Editor_Resized">
+   <StackPanel>
+    <TextBlock x:Name="EditLabel" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,0,7"/>
+    <TextBox x:Name="NewText" MaxLength="64" AutomationProperties.Name="Replacement"/>
+    <ComboBox x:Name="SpeakerName" IsEditable="True" IsTextSearchEnabled="False" AutomationProperties.Name="Choose or type a speaker name"/>
+    <TextBlock x:Name="EditHelp" Style="{StaticResource Secondary}" Margin="0,5,0,0" Visibility="Collapsed"/>
+    <TextBlock x:Name="EditError" Style="{StaticResource Secondary}" Margin="0,5,0,0" AutomationProperties.LiveSetting="Assertive" Visibility="Collapsed"/>
+    <Grid Margin="0,8,0,0">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Grid>
+      <CheckBox x:Name="EveryTurn" Visibility="Collapsed" VerticalAlignment="Center"/>
+      <ComboBox x:Name="Scope" AutomationProperties.Name="Where to apply correction" SelectionChanged="Scope_Changed">
+       <ComboBoxItem Content="Replace once"/>
+       <ComboBoxItem x:Name="Bulk" Content="Replace all"/>
+       <ComboBoxItem x:Name="LearnChoice" Content="Replace &amp; remember"/>
+      </ComboBox>
+     </Grid>
+     <StackPanel x:Name="EditButtons" Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal">
+      <Button Margin="6,0,0,0" x:Name="CancelEdit" Click="Cancel_Click" Content="Cancel"/>
+      <Button Margin="6,0,0,0" x:Name="ApplyEdit" Click="Apply_Click" Content="Save" Style="{DynamicResource AccentButtonStyle}"/>
+     </StackPanel>
+    </Grid>
+   </StackPanel>
+  </Border>
  </Grid>
 </Window>

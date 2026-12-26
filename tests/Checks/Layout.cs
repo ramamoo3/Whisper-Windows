@@ -4,6 +4,7 @@ using System.Windows.Media.Imaging;
 using WhisperWindows;
 using System.Windows.Documents;
 using System.Windows.Threading;
+using System.Windows.Input;
 
 static class Layout
 {
@@ -33,7 +34,7 @@ static class Layout
             {
                 string note=Notes.WithDraft("# Memo · Dec 12"+Notes.Divider+
                     "[00:00:01] Mic · Speaker 1: Test test.\n[00:00:05] PC · Speaker 1: OK.\n"+
-                    "[00:00:07] Mic · Speaker 3: Hello.\n[00:00:08] Mic · unknown: Yes.\n",
+                    "[00:00:07] Mic · Speaker 3: Hello.\n[00:00:08] Mic · unknown: Yes. Budget 12.5% unclear.\n",
                     "## Attendees\n\nMic · Speaker 1, PC · Speaker 1, Mic · Speaker 3\n\n## Summary\n\nHello [E3 00:00:07 Mic · Speaker 3]").Replace("\n","\r\n");
                 File.WriteAllText(file,note);
                 window.LibraryNav.IsChecked=true;
@@ -73,6 +74,8 @@ static class Layout
                 Click(window.ReviewSpeakers);
                 await Until(()=>window.ReviewTurns.Items.Count==4,"Missing speaker rows");
                 window.ReviewTurns.SelectedIndex=2;
+                if(window.AllTurns.IsChecked==true) throw new Exception("Unexpected bulk scope");
+                window.AllTurns.IsChecked=true;
                 window.SpeakerName.Text="Speaker 1";
                 Click(window.ApplyLabel);
                 await Until(()=>window.ApplyLabel.IsEnabled && window.RememberLimit.Visibility==Visibility.Visible,
@@ -95,7 +98,24 @@ static class Layout
                 window.ReviewTurns.SelectedIndex=3;
                 if(window.AllTurns.IsEnabled || window.AllTurns.IsChecked==true) throw new Exception("Bulk edit on unknown");
                 window.ReviewTurns.SelectedIndex=0;
-                if(window.AllTurns.IsChecked!=true) throw new Exception("Bulk rename disabled");
+                if(window.AllTurns.IsChecked==true || !window.AllTurns.Content.ToString()!.Contains("2 matching")) throw new Exception("Unsafe Library speaker scope");
+                var beforeSpeaker=File.ReadAllText(file);
+                window.SpeakerName.Text="One";
+                Click(window.ApplyLabel);
+                await Until(()=>window.UndoSpeaker.IsEnabled,"Missing speaker undo");
+                var one=File.ReadAllText(file);
+                if(!Notes.Review(one).Select(r=>r.Label).SequenceEqual(["One","Speaker 1","Speaker 1","unknown"]))
+                    throw new Exception("Library changed a different turn");
+                Click(window.UndoSpeaker);
+                await Until(()=>window.RedoSpeaker.IsEnabled,"Library undo stalled");
+                if(File.ReadAllText(file)!=beforeSpeaker) throw new Exception("Library undo did not restore exact file");
+                Click(window.RedoSpeaker);
+                await Until(()=>window.ApplyLabel.IsEnabled,"Library redo stalled");
+                if(File.ReadAllText(file)!=one) throw new Exception("Library redo did not restore single turn");
+                Click(window.UndoSpeaker);
+                await Until(()=>window.ApplyLabel.IsEnabled,"Library second undo stalled");
+                Console.WriteLine("PASS default individual Library assignment, exact undo and redo");
+                window.AllTurns.IsChecked=true;
                 window.SpeakerName.Text="Rae";
                 Click(window.ApplyLabel);
                 await Until(()=>window.ApplyLabel.IsEnabled,"Library save stalled");
@@ -125,9 +145,20 @@ static class Layout
                     reader.BeginEdit(correct);
                     if(reader.Editing.Visibility!=Visibility.Visible) throw new Exception(reader.Notice.Text);
                 }
+                var other=Path.Combine(root.FullName,$"Whisper Meeting 2026-12-11 12-00-00 {Guid.NewGuid():N}.md");
+                try
+                {
+                    File.WriteAllText(other,Notes.Divider+"[00:00:01] PC · Lina: Hi.\n[00:00:03] PC · Speaker 9: OK.");
+                    await reader.SuggestNames(new(other,"Other meeting",true));
+                }
+                finally { File.Delete(other); }
                 SelectFirst(false);
-                if(reader.EveryTurn.IsChecked!=true || reader.NewText.Text!="Rae") throw new Exception("Reader scope");
-                reader.NewText.Text="Sam";
+                if(!reader.SpeakerName.Items.Contains("Lina") || reader.SpeakerName.Items.Contains("Speaker 9") ||
+                   reader.EveryTurn.IsChecked==true || reader.SpeakerName.Text!="Rae" ||
+                   reader.SpeakerName.Items.Contains("Speaker 1") || !reader.SpeakerName.Items.Contains("overlap") ||
+                   !reader.EveryTurn.Content.ToString()!.Contains("2 matching")) throw new Exception("Reader scope");
+                reader.EveryTurn.IsChecked=true;
+                reader.SpeakerName.Text="Sam";
                 Click(reader.ApplyEdit);
                 await Until(()=>reader.Editing.IsEnabled,"Reader save stalled");
                 saved=File.ReadAllText(file);
@@ -136,20 +167,131 @@ static class Layout
                     throw new Exception("Reader rename failed "+reader.Notice.Text);
                 reader.Close();
                 reader=window.PrepareReader(entry,File.ReadAllText(file));
+                SelectFirst(false);
+                if(reader.SpeakerName.Items.Contains("Lina")) throw new Exception("Imported names survived closing a note");
+                Click(reader.CancelEdit);
+                Console.WriteLine("PASS optional name suggestions stay in this reader and exclude numbered labels");
+                async Task Save(System.Windows.Controls.Button action)
+                {
+                    Click(action);
+                    await Until(()=>reader.Editing.IsEnabled,"Reader action stalled");
+                    if(reader.Editing.Visibility==Visibility.Visible) throw new Exception(reader.Notice.Text);
+                }
+                reader.HandleShortcut(Key.Z,ModifierKeys.Control);
+                await Until(()=>reader.Editing.IsEnabled,"Keyboard undo stalled");
+                if(!File.ReadAllText(file).Contains("Mic · Rae]")) throw new Exception("History lost on reopen");
+                reader.HandleShortcut(Key.Y,ModifierKeys.Control);
+                await Until(()=>reader.Editing.IsEnabled,"Keyboard redo stalled");
+                if(File.ReadAllText(file)!=saved) throw new Exception("Keyboard redo did not restore saved edit");
+                reader.HandleShortcut(Key.F,ModifierKeys.Control);
+                reader.FindSpeaker.SelectedIndex=1;
+                if(reader.Article.Selection.Text!="Yes. Budget 12.5% unclear." || reader.ResultCount.Text!="1 of 1") throw new Exception("Uncertain turn filter");
+                reader.FindSpeaker.SelectedIndex=2;
+                if(reader.Article.Selection.Text!="12.5%" || reader.ResultCount.Text!="1 of 2") throw new Exception("Review numbers");
+                reader.BeginEdit(true);
+                if(reader.LearnChoice.IsEnabled || reader.NewText.Text!="12.5%") throw new Exception("Unsafe learned percentage");
+                reader.NewText.Text="15%";
+                await Save(reader.ApplyEdit);
+                if(!File.ReadAllText(file).Contains("Budget 15% unclear.")) throw new Exception("Numeric correction failed");
+                await Save(reader.UndoEdit);
+                Click(reader.FindNext);
+                if(reader.Article.Selection.Text!="unclear") throw new Exception("Unclear word navigation");
+                reader.FindSpeaker.SelectedIndex=0;
+                reader.Query.Text="test";
+                Click(reader.FindNext);
+                reader.HandleShortcut(Key.F2,ModifierKeys.None);
+                if(!reader.HasEditor || reader.SpeakerName.Text!="Sam" || reader.HandleShortcut(Key.Z,ModifierKeys.Control))
+                    throw new Exception("Keyboard editing swallowed local Undo");
+                reader.HandleShortcut(Key.Escape,ModifierKeys.None);
+                reader.HandleShortcut(Key.H,ModifierKeys.Control);
+                if(reader.NewText.Text!="test") throw new Exception("Keyboard correction lost the selection");
+                Console.WriteLine("PASS reading shortcuts for find, assignment, cancel, correction, saved undo and redo");
+                if(reader.Scope.SelectedIndex!=0 || !reader.Bulk.Content.ToString()!.Contains("(2)")) throw new Exception("Replacement scope or count");
+                reader.NewText.Text="text";
+                await Save(reader.ApplyEdit);
+                if(!File.ReadAllText(file).Contains("Sam: Test text.") || settings.Spellings.ContainsKey("test") ||
+                   reader.FindBar.Visibility!=Visibility.Visible || reader.Query.Text!="test" || reader.ResultCount.Text!="1 of 1" ||
+                   window.LibraryReviewHint.Visibility!=Visibility.Visible || reader.ReviewHint.Visibility!=Visibility.Visible)
+                    throw new Exception("One-time correction, search continuity or refresh warning");
+                await Save(reader.UndoEdit);
+                if(File.ReadAllText(file)!=saved) throw new Exception("Correction undo lost original text");
                 SelectFirst(true);
+                reader.Scope.SelectedIndex=1;
+                reader.NewText.Text="text";
+                await Save(reader.ApplyEdit);
+                if(!File.ReadAllText(file).Contains("Sam: text text.") || settings.Spellings.ContainsKey("test"))
+                    throw new Exception("Bulk correction changed Dictionary");
+                await Save(reader.UndoEdit);
+                SelectFirst(false);
+                Click(reader.CancelEdit);
+                reader.BeginStructure(true);
+                await Save(reader.ApplyEdit);
+                if(Notes.Review(File.ReadAllText(file)).Count!=5) throw new Exception("Split failed");
+                SelectFirst(false);
+                Click(reader.CancelEdit);
+                reader.BeginStructure(false);
+                await Save(reader.ApplyEdit);
+                if(File.ReadAllText(file)!=saved) throw new Exception("Split and join lost data");
+                Console.WriteLine("PASS reader search continuity, uncertain turns, replace once, replace all, split and join");
+                SelectFirst(true);
+                reader.Scope.SelectedIndex=2;
                 reader.NewText.Text="text";
                 Click(reader.ApplyEdit);
                 await Until(()=>reader.Editing.IsEnabled,"Correction stalled");
                 saved=File.ReadAllText(file);
                 if(!saved.Contains("Sam: Test text.") || settings.Spellings["test"]!="text")
                     throw new Exception("Correction failed "+reader.Notice.Text);
+                await Save(reader.UndoEdit);
+                if(settings.Spellings.ContainsKey("test")) throw new Exception("Learned rule leaked after undo");
+                await Save(reader.RedoEdit);
+                if(settings.Spellings["test"]!="text" || File.ReadAllText(file)!=saved) throw new Exception("Redo lost rule");
+                var first=reader.Article.Document.Blocks.OfType<Paragraph>().First(p=>p.Tag is Notes.ReviewLine);
+                if(!TranscriptSelection.SelectWord(reader.Article,((Run)first.Inlines.LastInline).ContentStart.GetPositionAtOffset(2)) ||
+                   reader.Article.Selection.Text!="Test") throw new Exception("Double-click word selection");
+                reader.BeginEdit(true);
+                reader.Scope.SelectedIndex=2;
+                reader.NewText.Text="other";
+                Click(reader.ApplyEdit);
+                await Until(()=>reader.Editing.IsEnabled,"Conflicting correction stalled");
+                if(File.ReadAllText(file)!=saved || settings.Spellings["test"]!="text" || !reader.Notice.Text.Contains("already"))
+                    throw new Exception("Correction silently replaced an existing rule");
+                Click(reader.CancelEdit);
+                Console.WriteLine("PASS explicit Dictionary learning, undo, redo and conflict protection");
+                var preview=(Run)window.Preview.Document.Blocks.OfType<Paragraph>().First(p=>p.Tag is Notes.ReviewLine).Inlines.LastInline;
+                window.Preview.Selection.Select(preview.ContentStart.GetPositionAtOffset(5),preview.ContentStart.GetPositionAtOffset(9));
+                var correction=window.Preview.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>()
+                    .Single(item=>item.Header as string=="Correct text");
+                correction.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+                if(reader.NewText.Text!="text" || reader.Scope.SelectedIndex!=0) throw new Exception("Preview selection mapping");
+                reader.NewText.Text="unfinished";
+                Click(window.ReviewSpeakers);
+                if(reader.NewText.Text!="unfinished" || !reader.HasEditor || !window.LibraryStatus.Text.Contains("Finish the open edit"))
+                    throw new Exception("Library discarded the pending reader correction");
+                Click(reader.CancelEdit);
+                var assign=reader.Article.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>()
+                    .Single(item=>item.Header as string=="Edit speaker");
+                assign.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+                if(reader.SpeakerName.Text!="Sam" || reader.EveryTurn.IsChecked==true) throw new Exception("Reader context menu scope");
+                Click(reader.CancelEdit);
+                Click(window.CopyRecap);
+                if(!window.ConfirmDetails.Text.Contains("transcript changed")) throw new Exception("Stale recap copied without notice");
+                Click(window.ConfirmCancel);
+                await Until(()=>window.Shell.IsEnabled,"Cancel stale recap");
+                Console.WriteLine("PASS Library and reader transcript context menus and stale recap warning");
+                var ambiguous=window.RenderNote(saved.Replace("Sam: Hello.","Sam: Hello.\r\n[00:00:07] Mic · Sam: More."),true,true);
+                if(ambiguous.Blocks.OfType<Paragraph>().SelectMany(p=>p.Inlines.OfType<Hyperlink>()).Any())
+                    throw new Exception("An ambiguous citation jumped to the wrong split turn");
                 SelectFirst(false);
                 File.AppendAllText(file,"external edit");
-                reader.NewText.Text="Stale";
+                reader.SpeakerName.Text="Stale";
                 Click(reader.ApplyEdit);
                 await Until(()=>reader.Editing.IsEnabled,"Stale save stalled");
                 if(File.ReadAllText(file)!=saved+"external edit" || !reader.Notice.Text.Contains("changed on disk"))
                     throw new Exception("Stale edits must be rejected");
+                Click(reader.CancelEdit);
+                await Save(reader.UndoEdit);
+                if(File.ReadAllText(file)!=saved+"external edit" || !reader.Notice.Text.Contains("changed on disk") ||
+                   settings.Spellings["test"]!="text") throw new Exception("Undo overwrote an external change or discarded a rule");
                 reader.Close();
                 window.Heard.Text="desine";
                 window.Spelling.Text="design";
@@ -186,6 +328,24 @@ static class Layout
                 if(window.TotalWords.Text!="42" || window.MeetingCount.Text!="1" || window.SpeechRate.Text!="42")
                     throw new Exception("Analytics totals");
                 Console.WriteLine("PASS Library and reader rename, reopen, correction, stale save, Dictionary and Analytics");
+                // Refresh goes through EndWork, which correctly marks speech unconfigured
+                // on a machine with no loaded recognizer. Run it after the Ready-state checks.
+                settings.Excerpts=true;
+                reader=window.PrepareReader(entry,saved);
+                Click(reader.RefreshDraft);
+                await Until(()=>reader.Editing.IsEnabled,"Stale refresh stalled");
+                if(!reader.Notice.Text.Contains("changed on disk") || File.ReadAllText(file)!=saved+"external edit")
+                    throw new Exception("Stale refresh replaced the note");
+                File.WriteAllText(file,saved);
+                reader=window.PrepareReader(entry,saved);
+                Click(reader.RefreshDraft);
+                await Until(()=>reader.Editing.IsEnabled,"Refreshing excerpts stalled");
+                saved=File.ReadAllText(file);
+                if(Notes.NeedsSummaryReview(saved) || !saved.Contains("## Source excerpts") || !saved.Contains("Sam: Test text.") ||
+                    reader.ReviewHint.Visibility==Visibility.Visible) throw new Exception("Refresh failed "+reader.Notice.Text);
+                reader.Close();
+                settings.Excerpts=false;
+                Console.WriteLine("PASS Library to reader selection, stale refresh protection and local draft refresh");
                 await SleepChecks.MissingOnStartup(window,settings);
             }
             catch(Exception ex) { error=ex; }
@@ -365,9 +525,29 @@ static class Layout
             VoiceChecks.Preview(window.LibraryAudio,()=>Render("listening"),()=>Render("listening-actions"));
             if(window.ReadNote.Visibility!=Visibility.Visible || window.ExportTranscript.Visibility!=Visibility.Visible || window.Preview.Document.Tag is not string note)
                 throw new Exception("Reading mode missing");
-            var reader=new ReadingWindow();
-            reader.ReaderAudio.SetNote(note);
-            reader.Display(window.RenderNote(note,true,true));
+            var reader=window.PrepareReader(new MainWindow.Entry("","Meeting demo",true),note);
+            var page=(FrameworkElement)reader.Content;
+            void ReaderShot(string name,Size viewport)
+            {
+                page.Measure(viewport);
+                page.Arrange(new Rect(viewport));
+                page.UpdateLayout();
+                if(reader.Editing.Visibility==Visibility.Visible)
+                {
+                    var bounds=reader.Editing.TransformToAncestor(page).TransformBounds(new Rect(reader.Editing.RenderSize));
+                    if(bounds.Top<0 || bounds.Bottom>viewport.Height || bounds.Left<0 || bounds.Right>viewport.Width ||
+                       reader.ApplyEdit.ActualWidth<46 || reader.CancelEdit.ActualWidth<46 ||
+                       reader.Scope.Visibility==Visibility.Visible && reader.Scope.ActualWidth<204)
+                        throw new Exception($"Clipped {name} editor at {viewport} · {bounds} · {reader.Scope.ActualWidth}");
+                }
+                var shot=new RenderTargetBitmap((int)viewport.Width,(int)viewport.Height,96,96,PixelFormats.Pbgra32);
+                shot.Render(page);
+                var encoder=new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(shot));
+                using var stream=File.Create($".local-build/{theme}-{viewport.Width}-{name}.png");
+                encoder.Save(stream);
+            }
+            ReaderShot("reader",size);
             if(reader.Article.Document.FontSize<=window.Preview.Document.FontSize || !reader.Article.IsReadOnly)
                 throw new Exception("Reading mode did not enlarge the note");
             var turn=(System.Windows.Documents.Paragraph)reader.Article.Document.Blocks.LastBlock;
@@ -375,18 +555,33 @@ static class Layout
             reader.Article.Selection.Select(speechRun.ContentStart,speechRun.ContentStart.GetPositionAtOffset(2));
             reader.BeginEdit(true);
             if(reader.NewText.Text!="We") throw new Exception("Reader word selection");
+            reader.NewText.Text="They";
+            reader.Scope.SelectedIndex=2;
+            ReaderShot("correction",size);
+            if(size.Width==720) ReaderShot("correction",new Size(404,300));
             reader.BeginEdit(false);
-            if(reader.NewText.Text!="Speaker 1" || reader.EveryTurn.IsChecked!=true) throw new Exception("Reader speaker selection");
-            reader.Display(window.RenderNote(note,true,true));
-            var page=(FrameworkElement)reader.Content;
-            page.Measure(size);
-            page.Arrange(new Rect(size));
-            page.UpdateLayout();
-            var shot=new RenderTargetBitmap((int)size.Width,(int)size.Height,96,96,PixelFormats.Pbgra32);
-            shot.Render(page);
-            var encoder=new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(shot));
-            using(var stream=File.Create($".local-build/{theme}-{size.Width}-reader.png")) encoder.Save(stream);
+            if(reader.SpeakerName.Text!="Speaker 1" || reader.EveryTurn.IsChecked==true) throw new Exception("Reader speaker selection");
+            ReaderShot("speaker",size);
+            if(size.Width==720) ReaderShot("speaker",new Size(404,300));
+            if(size.Width==968)
+            {
+                string demoNote="# Meeting · Pilot review"+Notes.Divider+
+                    "[00:00:02] File · Jordan: Who is coordinating the pilot with the design team?\n\n"+
+                    "[00:00:06] File · Speaker 2: Mira will send the invitation on Thursday.\n\n"+
+                    "[00:00:11] File · Jordan: Can we include the support team in the first group?\n\n"+
+                    "[00:00:16] File · Speaker 2: Yes, I will ask Mira to include them.\n";
+                reader.OpenNote(window,new MainWindow.Entry("","Review example",true),demoNote);
+                page.UpdateLayout();
+                var example=Notes.Review(demoNote)[1];
+                reader.EditAt(example,0,4,true);
+                reader.NewText.Text="Meera";
+                reader.Scope.SelectedIndex=1;
+                if(reader.Bulk.Content.ToString()!="Replace all in meeting (2)") throw new Exception("Example correction count");
+                ReaderShot("correct-example",size);
+                reader.EditAt(example,0,0,false);
+                reader.SpeakerName.Text="Casey";
+                ReaderShot("assign-example",size);
+            }
             reader.Close();
             CheckRow();
             if(window.Files.ActualWidth>241 || window.Preview.ActualWidth<=window.Files.ActualWidth) throw new Exception("Library list too wide");

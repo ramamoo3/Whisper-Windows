@@ -156,10 +156,10 @@ public partial class MainWindow
                 if(_closing || Files.SelectedItems.Count!=1 || Files.SelectedItem is not Entry current ||
                     current.Path!=entry.Path || Preview.Document.Tag as string!=snapshot)
                     throw new IOException("This note changed. Reopen it before saving tasks.");
+                if(ReaderBusy(entry.Path)) throw new IOException("Finish the open edit in reading mode first.");
                 await SaveNoteEdit(entry,snapshot,updated);
-                SearchCache.TryRemove(entry.Path,out _);
                 if(_closing) return;
-                if(_readerPath==entry.Path) _reader?.Close();
+                if(_readerPath==entry.Path && _reader?.HasEditor!=true) _reader?.Close();
                 if(Files.SelectedItem is Entry selected && selected.Path==entry.Path) ShowNote(updated,true);
                 LibraryStatus.Text="Tasks saved in this note.";
                 if(LibraryFilter.SelectedIndex==3) Search();

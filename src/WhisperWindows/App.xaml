@@ -3,6 +3,23 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  ThemeMode="System">
  <Application.Resources>
+  <Style x:Key="HistoryArrow" TargetType="Path">
+   <Setter Property="Data" Value="M 7,2 L 2,7 L 7,12 M 2,7 L 12,7 C 19,7 19,17 12,17 H 7"/>
+   <Setter Property="Stroke" Value="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}"/>
+   <Setter Property="StrokeThickness" Value="1.5"/>
+   <Setter Property="StrokeLineJoin" Value="Round"/>
+   <Setter Property="StrokeStartLineCap" Value="Round"/>
+   <Setter Property="StrokeEndLineCap" Value="Round"/>
+   <Setter Property="Width" Value="19"/>
+   <Setter Property="Height" Value="19"/>
+   <Style.Triggers>
+    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.38"/></Trigger>
+   </Style.Triggers>
+  </Style>
+  <Style x:Key="RedoArrow" TargetType="Path" BasedOn="{StaticResource HistoryArrow}">
+   <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
+   <Setter Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="-1"/></Setter.Value></Setter>
+  </Style>
   <Style x:Key="Icon" TargetType="TextBlock">
    <Setter Property="FontFamily" Value="{DynamicResource SymbolThemeFontFamily}"/>
    <Setter Property="FontSize" Value="17"/>

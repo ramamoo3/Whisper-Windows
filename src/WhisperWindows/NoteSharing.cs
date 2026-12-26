@@ -217,7 +217,10 @@ public partial class MainWindow
         string recap=Notes.Recap(snapshot);
         if(recap.Length==0) return;
         string edited="";
-        if(!await ConfirmAsync("Review recap","Check quotes, names and sensitive details. Edits here affect only the clipboard.",
+        string warning=Notes.NeedsSummaryReview(snapshot) ?
+            "The transcript changed since this draft. Check the recap before sharing. Edits here affect only the clipboard." :
+            "Check quotes, names and sensitive details. Edits here affect only the clipboard.";
+        if(!await ConfirmAsync("Review recap",warning,
             "Copy",recap,value=>edited=value,true) || _closing) return;
         if(edited.Length==0) { LibraryStatus.Text="Nothing copied."; return; }
         try
@@ -241,11 +244,11 @@ public partial class MainWindow
             "Save",heading.Name,value=>name=value) || _closing || name==heading.Name || !ReferenceEquals(entry,Files.SelectedItem)) return;
         try
         {
+            if(ReaderBusy(entry.Path)) return;
             var updated=NoteHeading.Rename(snapshot,name);
             await SaveNoteEdit(entry,snapshot,updated);
             if(_closing) return;
-            SearchCache.TryRemove(entry.Path,out _);
-            if(_readerPath==entry.Path) _reader?.Close();
+            if(_readerPath==entry.Path && _reader?.HasEditor!=true) _reader?.Close();
             if(ReferenceEquals(entry,Files.SelectedItem)) ShowNote(updated,true);
             if(LibraryPage.Visibility==Visibility.Visible) Search();
         }

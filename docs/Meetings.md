@@ -68,11 +68,33 @@ The limit is saved separately for each preset on your PC. Imports use the select
 
 **Speaker numbers do not establish identity.** Numbering is independent for each audio source. One person can receive several labels, and similar voices can share one. Interruptions, echo, short replies and rapid changes within a single speech chunk are especially difficult. Look for **unknown** and **overlap**. Check any inferred attendee list and action owner before sharing.
 
-1. In **Library**, select the note, choose **Edit speakers**, pick a turn and enter a name.
-2. To merge a duplicate, choose the existing speaker from the list and leave **All matching turns on this source** checked. Clear it for a single turn. Unknown and overlapping turns are edited individually. Select **Save speaker**. After a merge, **Remember limit of…** lets you choose a preset for future recordings. Only the number is saved in settings. Speaker names stay in the note.
-3. Open the book icon for reading mode. Press **Ctrl+F** to find words or follow one speaker. Highlight a phrase and choose **Correct text** to fix a transcription error. Review the summary and saved tasks separately after corrections.
+1. In **Library**, choose **Edit speakers** or right-click a transcript turn and choose **Edit speaker**. In reading mode you can also press **F2**. Pick an existing speaker or type a name. Saving changes just that turn by default.
+2. To merge a duplicate, choose the correct speaker, check the number of matching turns and select the checkbox to include them all. This affects only the same audio source. After a merge, **Remember limit of…** lets you choose a preset for future recordings. Only the number is saved in settings. Speaker names stay in the note.
+3. Open the book icon for reading mode. Press **Ctrl+F** to find words or follow one speaker. Choose **Unassigned or overlapping** to review blank, unknown and overlap labels individually. **Numbers and unclear words** finds numeric details and explicit markers such as “inaudible”. Saved notes have no word-confidence scores.
+
+For a recurring group, open **More (…) → Suggest names from another note** in reading mode. Choose a meeting from the current Library results. Its named speakers become choices in **Edit speaker** until you close this note or clear the suggestions. You choose who spoke. The app saves no voice profiles.
+
+![Assigning one turn to Casey in reading mode, with an optional checkbox to rename both matching turns](images/assign-speaker.png)
 
 If no words are recognized, check the message before closing the app. A recording with a signal but no transcript is kept for recovery on restart. The same applies when a track with detected speech yields no text while another track succeeds. Digital silence can be discarded. An imported file stays where you opened it.
+
+## Correct the transcript
+
+Double-click a spoken word in Library or reading mode. For a phrase, highlight complete words within one turn and press **Ctrl+H**. Enter the correction and choose its scope.
+
+| Choice | What changes |
+| --- | --- |
+| **Replace once** | Only the selection. Use this for a name like “Mae” that sometimes sounds like the verb “may”. |
+| **Replace all in meeting** | The displayed number of whole-word matches across all speakers and sources, ignoring case. Labels, notes and saved tasks stay intact. |
+| **Replace & remember** | This occurrence and a local Dictionary rule for future dictations and meetings. Existing rules with different replacements are protected. |
+
+![Correcting both occurrences of Mira to Meera in this meeting without changing the Dictionary](images/correct-transcript.png)
+
+For a missed speaker change, put the cursor between words, right-click and choose **Split turn at cursor**. Both halves retain the original timestamp. Assign each half separately. **Join with next turn** combines adjacent speech from the same source and speaker and keeps the first timestamp. When multiple turns share a timestamp, source and speaker, citations remain plain text so they cannot take you to the wrong turn.
+
+**Ctrl+Z** and **Ctrl+Y** in the reader undo and redo saved transcript edits. The arrows in **Edit speakers** use the same history. Undo also removes a spelling introduced by that edit if the rule is still unchanged. History stays in memory for the last edited meeting, up to 24 edits and fewer for large notes. Regenerating a summary, changing the file elsewhere, editing another meeting or quitting can end that history.
+
+An edited transcript may leave the summary out of date. Check it before sharing. Use **Refresh summary** or **Refresh excerpts** in reading mode to generate notes again with your local settings. Manually edited drafts and saved tasks are preserved. Review task owners separately.
 
 ## Review, listen and share
 

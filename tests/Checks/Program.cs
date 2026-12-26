@@ -409,6 +409,7 @@ Check(SpokenText.Apply("Create a list: first milk, second eggs.",true,false,fals
 Check(SpokenText.Apply("Create a list of possible dates.",true,false,false)=="Create a list of possible dates.","preserve literal instruction");
 var sampleTurn="# Meeting\n\n## Transcript\n\n[00:00:00] PC · Speaker 1: Aye ush called Aye ush.\n";
 var selectedTurn=Notes.Review(sampleTurn).Single();
+TranscriptEditChecks.Run();
 Check(Notes.CorrectTurn(sampleTurn,selectedTurn,15,"Aye ush","Ayush").EndsWith("Aye ush called Ayush.\n"),"reader changes exact highlighted occurrence");
 bool staleRejected=false;
 try { Notes.CorrectTurn(sampleTurn.Replace("called","emailed"),selectedTurn,15,"Aye ush","Ayush"); } catch(IOException) { staleRejected=true; }

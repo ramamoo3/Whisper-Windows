@@ -109,13 +109,13 @@ public partial class MainWindow
         UpdateSources();
         SaveSettings();
     }
-    private async Task<string> WriteNotes(string path,string model,Notes.Template template,CancellationToken token)
+    private async Task<string> WriteNotes(string path,string model,Notes.Template template,CancellationToken token,string? expected=null)
     {
         var stage=model.Length==0 ? "Selecting excerpts" : "Summarizing";
-        ShowProgress(stage,"Transcript saved");
+        if(!_layoutOnly) ShowProgress(stage,"Transcript saved");
         if(model.Length==0)
         {
-            await Notes.Summarize(path,"",token,template,true);
+            await Notes.Summarize(path,"",token,template,true,expected:expected);
             return "Excerpts saved";
         }
         OfferSavedNote(path);
@@ -140,7 +140,7 @@ public partial class MainWindow
         timer.Tick+=(_,_)=>Report();
         timer.Start();
         Report();
-        try { return await GenerateSummary(path,model,template,token,progress); }
+        try { return await GenerateSummary(path,model,template,token,progress,expected); }
         finally
         {
             timer.Stop();
@@ -149,14 +149,14 @@ public partial class MainWindow
         }
     }
 
-    private async Task<string> GenerateSummary(string path,string model,Notes.Template template,CancellationToken token,IProgress<string> progress)
+    private async Task<string> GenerateSummary(string path,string model,Notes.Template template,CancellationToken token,IProgress<string> progress,string? expected)
     {
         bool prose=false;
         async Task Compose()
         {
             // Model startup may take a while after the user selected a note.
             LocalSummary.CheckPath(path,allowCloud:true);
-            prose=await Notes.Summarize(path,model,token,template,model.Length==0,progress);
+            prose=await Notes.Summarize(path,model,token,template,model.Length==0,progress,expected:expected);
         }
         if(_settings.ManagedId is string id && model.Length>0)
         {
@@ -178,7 +178,7 @@ public partial class MainWindow
             {
                 // Startup failed before generation. Never retry a failed file commit.
                 LocalSummary.CheckPath(path,allowCloud:true);
-                await Notes.Summarize(path,"",token,template,true,progress,startupFailed:true);
+                await Notes.Summarize(path,"",token,template,true,progress,startupFailed:true,expected:expected);
             }
         }
         else await Compose();
@@ -258,6 +258,10 @@ public partial class MainWindow
         Restore.IsEnabled=Teach.IsEnabled=CopyHistory.IsEnabled=idle;
         DeleteNotes.IsEnabled=idle && !_savingLabel && Files.SelectedItems.Count>0;
         ReviewSpeakers.IsEnabled=ApplyLabel.IsEnabled=idle && !_savingLabel;
+        UndoSpeaker.IsEnabled=ApplyLabel.IsEnabled && _reviewSnapshot!=null &&
+            Files.SelectedItem is Entry undo && CanRestoreEdit(undo,_reviewSnapshot,false);
+        RedoSpeaker.IsEnabled=ApplyLabel.IsEnabled && _reviewSnapshot!=null &&
+            Files.SelectedItem is Entry redo && CanRestoreEdit(redo,_reviewSnapshot,true);
         ReviewSpeakers.Visibility=Files.SelectedItems.Count==1 && Files.SelectedItem is Entry { Meeting:true } && ReviewPanel.Visibility!=Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         LibraryTemplate.IsEnabled=idle;
         FollowUps.IsEnabled=NameNote.IsEnabled=idle && !_savingLabel;
@@ -639,9 +643,10 @@ public partial class MainWindow
 
     private void Retry_Click(object sender,RoutedEventArgs e)
     {
-        if (_closing || _deleting || _savingLabel || _work != null || _state != State.Ready || Tour.Visibility == Visibility.Visible) return;
+        if(!CanUpdate || Tour.Visibility==Visibility.Visible) return;
         if (Files.SelectedItems.Count==1 && Files.SelectedItem is Entry {Meeting:true} item && SelectedSummary is string model)
         {
+            if(ReaderBusy(item.Path)) return;
             try { CheckLibraryRead(Folder,item.Path); }
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             { LibraryStatus.Text=ex.Message; return; }
@@ -649,13 +654,32 @@ public partial class MainWindow
         }
     }
 
-    private async Task RetryAsync(string path,string model)
+    internal string SummaryRefreshLabel=>_settings.Excerpts ? "Refresh excerpts" : "Refresh summary";
+
+    internal Task<string> RefreshFromReader(Entry entry,string snapshot,int template)
+    {
+        if(!CanUpdate || _readerPath!=entry.Path || !CanRemove(Folder,entry) || Tour.Visibility==Visibility.Visible)
+            throw new IOException("Finish other work and reopen this meeting before refreshing.");
+        if(SelectedSummary is not string model)
+            throw new IOException("Select a local model or Source excerpts in Settings → Meetings & memos.");
+        CheckLibraryRead(Folder,entry.Path);
+        var task=RetryAsync(entry.Path,model,snapshot,(Notes.Template)Math.Max(0,template));
+        _meetingTask=task;
+        return task;
+    }
+
+    internal void CancelReaderRefresh(ReadingWindow reader)
+    {
+        if(reader==_reader && _work!=null) _work.Cancel();
+    }
+
+    private async Task<string> RetryAsync(string path,string model,string? expected=null,Notes.Template? template=null)
     {
         CloseIndicator();
-        if (_reader != null) _reader.Close();
+        if(expected==null && _readerPath==path) _reader?.Close();
         using var pending = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         _work = pending;
-        ShowPage(false);
+        if(expected==null) ShowPage(false);
         SetStatus(State.Processing,"Writing local summary","Your transcript is already saved.");
         ActivityLabel.Text="Writing notes";
         CancelWork.Content = "Cancel summary";
@@ -664,11 +688,12 @@ public partial class MainWindow
         string? result=null;
         try
         {
-            result=await WriteNotes(path,model,(Notes.Template)LibraryTemplate.SelectedIndex,pending.Token);
+            result=await WriteNotes(path,model,template ?? (Notes.Template)LibraryTemplate.SelectedIndex,pending.Token,expected);
             message=result+" in Library.";
         }
         catch (Exception ex) { message = "Transcript unchanged. " + ex.Message; }
         finally { await RestoreAfterMeeting(); EndWork(message); NotifySaved(path,result); }
+        return message;
     }
 
     private void EndWork(string message)

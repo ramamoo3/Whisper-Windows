@@ -32,11 +32,12 @@ public partial class MainWindow
     {
         if (_closing || _deleting || _savingLabel || _work!=null || Files.SelectedItems.Count!=1 ||
             Files.SelectedItem is not Entry {Meeting:true} entry) return;
+        if(ReaderBusy(entry.Path)) return;
         try
         {
             if (!CanRemove(Folder, entry)) { LibraryStatus.Text="Cannot open this note for editing. Check its folder."; return; }
             var snapshot=await File.ReadAllTextAsync(entry.Path,_shutdown.Token);
-            if (!_closing && !_deleting && _work==null && Files.SelectedItems.Count==1 && ReferenceEquals(entry,Files.SelectedItem))
+            if (CanUpdate && Files.SelectedItems.Count==1 && ReferenceEquals(entry,Files.SelectedItem) && !ReaderBusy(entry.Path))
                 ShowTurns(snapshot,0);
         }
         catch (OperationCanceledException) when (_closing) { }
@@ -48,13 +49,14 @@ public partial class MainWindow
         RememberLimit.Visibility=Visibility.Collapsed;
         var rows=Notes.Review(snapshot);
         if (rows.Count==0) { LibraryStatus.Text="No timestamped speech to edit."; return; }
-        _reader?.Close();
+        if(Files.SelectedItem is Entry item && _readerPath==item.Path) _reader?.Close();
         _reviewSnapshot=snapshot;
         ShowNote(snapshot,true);
         ReadNote.Visibility=Visibility.Collapsed;
         Preview.Visibility=Visibility.Collapsed;
         ReviewPanel.Visibility=Visibility.Visible;
         ReviewTurns.ItemsSource=rows;
+        index=Math.Clamp(index,0,rows.Count-1);
         ReviewTurns.SelectedIndex=index;
         ReviewTurns.ScrollIntoView(rows[index]);
         UpdateControls();
@@ -63,13 +65,42 @@ public partial class MainWindow
     private void Turn_Selected(object sender,SelectionChangedEventArgs e)
     {
         if (ReviewTurns.SelectedItem is not Notes.ReviewLine row) return;
-        SpeakerName.ItemsSource=ReviewTurns.Items.Cast<Notes.ReviewLine>()
-            .Where(r=>r.Source==row.Source && r.Label.Length>0).Select(r=>r.Label)
-            .Append("unknown").Append("overlap").Distinct().ToArray();
-        SpeakerName.Text=row.Label;
-        AllTurns.IsChecked=row.Label is not ("" or "unknown" or "overlap");
-        AllTurns.IsEnabled=row.Label is not ("" or "unknown" or "overlap");
-        AllTurns.Content=AllTurns.IsEnabled ? $"All matching turns on {row.Source}" : "This turn only";
+        ConfigureSpeaker(ReviewTurns.Items.Cast<Notes.ReviewLine>(),row,SpeakerName,AllTurns);
+        ChangeScope(sender,e);
+    }
+
+    internal static void ConfigureSpeaker(IEnumerable<Notes.ReviewLine> rows,Notes.ReviewLine row,
+        System.Windows.Controls.ComboBox names,System.Windows.Controls.CheckBox all,IEnumerable<string>? suggested=null)
+    {
+        var source=rows.Where(r=>r.Source==row.Source).ToArray();
+        names.ItemsSource=source.Select(r=>r.Label).Where(s=>s.Length>0)
+            .Concat(suggested ?? []).Append("unknown").Append("overlap").Distinct().ToArray();
+        names.Text=row.Label;
+        all.IsChecked=false;
+        all.IsEnabled=row.Label is not ("" or "unknown" or "overlap");
+        int count=source.Count(r=>r.Label==row.Label);
+        all.Content=all.IsEnabled
+            ? count==1 ? $"Rename speaker on {row.Source} (1 turn)" : $"All {count} matching turns on {row.Source}"
+            : "This turn only";
+    }
+
+    private void ChangeScope(object sender,RoutedEventArgs e) =>
+        ApplyLabel.Content=AllTurns.IsChecked==true ? "Save all" : "Save this turn";
+
+    private async void History_Click(object sender,RoutedEventArgs e)
+    {
+        if(_savingLabel || _reviewSnapshot is not string snapshot ||
+           Files.SelectedItems.Count!=1 || Files.SelectedItem is not Entry {Meeting:true} entry) return;
+        int index=ReviewTurns.SelectedIndex;
+        try
+        {
+            var result=await RestoreEdit(entry,snapshot,sender==RedoSpeaker);
+            if(_closing || !ReferenceEquals(entry,Files.SelectedItem)) return;
+            if(_reviewSnapshot==snapshot) ShowTurns(result.Text,index);
+            else ShowNote(result.Text,true);
+            LibraryStatus.Text=result.Status;
+        }
+        catch(Exception ex) { if(!_closing) LibraryStatus.Text=ex.Message; }
     }
 
     // A correction is not consent to change future meetings. Only offer the
@@ -86,23 +117,28 @@ public partial class MainWindow
 
     private void RememberLimit_Click(object sender,RoutedEventArgs e)
     {
-        if(RememberLimit.Tag is not int count || _reviewSnapshot==null || _savingLabel || _work!=null) return;
-        var menu=new ContextMenu { PlacementTarget=RememberLimit, Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        if(_reviewSnapshot!=null) OfferSpeakerLimit(RememberLimit,message=>LibraryStatus.Text=message);
+    }
+
+    internal void OfferSpeakerLimit(System.Windows.Controls.Button button,Action<string> report)
+    {
+        if(button.Tag is not int count || !CanUpdate) return;
+        var menu=new ContextMenu { PlacementTarget=button, Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom };
         foreach(var (title,index) in Notes.Templates.Select((title,index)=>(title,index)))
         {
             var item=new MenuItem { Header=$"{title} · up to {count}", IsChecked=_settings.SpeakerLimitFor(index)==count };
             item.Click+=(_,_)=>{
-                if(_closing || _work!=null || _reviewSnapshot==null) return;
+                if(!CanUpdate || button.Visibility!=Visibility.Visible || button.Tag is not int current || current!=count) return;
                 _settings.SetSpeakerLimit(index,count);
                 if(NoteStyle.SelectedIndex==index) VoiceLimit.SelectedIndex=count;
                 bool saved=SaveSettings();
-                RememberLimit.Visibility=Visibility.Collapsed;
-                LibraryStatus.Text=saved ? $"{title} · Up to {count} speakers. Choose Auto on Record to reset." :
-                    "Speaker limit changed for this session. Settings could not be saved.";
+                button.Visibility=Visibility.Collapsed;
+                report(saved ? $"{title} · Up to {count} speakers. Choose Auto on Record to reset." :
+                    "Speaker limit changed for this session. Settings could not be saved.");
             };
             menu.Items.Add(item);
         }
-        RememberLimit.ContextMenu=menu;
+        button.ContextMenu=menu;
         menu.IsOpen=true;
     }
 
@@ -119,7 +155,8 @@ public partial class MainWindow
             bool all=AllTurns.IsChecked==true;
             int count=MergedCount(ReviewTurns.Items.Cast<Notes.ReviewLine>(),row,name,all);
             var updated=Notes.Relabel(snapshot,row,name,all);
-            await SaveNoteEdit(entry,snapshot,updated);
+            var result=await CommitTranscript(entry,snapshot,updated,count>0 ? "Speakers merged. Check the summary and tasks." : "Speaker saved.");
+            updated=result.Text;
             if (!_closing && !_deleting && Files.SelectedItems.Count==1 && ReferenceEquals(entry,Files.SelectedItem))
             {
                 if (_reviewSnapshot==snapshot)
@@ -133,7 +170,7 @@ public partial class MainWindow
                     }
                 }
                 else ShowNote(updated,true);
-                LibraryStatus.Text=count>0 ? "Speakers merged. Check the summary and tasks." : "Speaker saved. Edited summaries stay unchanged.";
+                LibraryStatus.Text=result.Status;
             }
         }
         catch (OperationCanceledException) when (_closing) { }

@@ -341,6 +341,7 @@ public partial class MainWindow
     {
         var picker = new Microsoft.Win32.OpenFolderDialog {Title="Save new meeting notes and dictations here",InitialDirectory=Folder};
         if (picker.ShowDialog(this) != true) return;
+        if(ReaderBusy()) return;
         try { LocalSummary.CheckPath(picker.FolderName, allowCloud: true); }
         catch (IOException ex) { StorageError.Text = ex.Message; return; }
         _search?.Cancel();
@@ -348,6 +349,7 @@ public partial class MainWindow
         var old=_settings.Folder;
         _settings.Folder=picker.FolderName;
         if(!SaveSettings()) { _settings.Folder=old; StorageError.Text="Could not save the new folder."; return; }
+        _edits.Clear();
         FolderLabel.Text=Folder;
         StorageError.Text="New recordings will use this folder. Existing notes stay where they are.";
         CloseReview();

@@ -109,33 +109,21 @@ internal static partial class Notes
     internal static List<ReviewLine> Review(string note)
     {
         var lines=note.Split('\n');
-        int start=Array.FindIndex(lines,line=>line.TrimEnd('\r')=="## Transcript");
+        int start=Array.FindIndex(lines,line=>line.Trim()=="## Transcript");
         List<ReviewLine> result=[];
         if (start<0) return result;
         for(int i=start+1;i<lines.Length;i++)
         {
+            // Stop at the next Markdown section, just as transcript export does.
+            if(lines[i].TrimStart().StartsWith('#')) break;
             var m=TrackLine.Match(lines[i]);
             if (m.Success) result.Add(new(i,m.Groups["source"].Value,m.Groups["speaker"].Value,lines[i].TrimEnd('\r')));
         }
         return result;
     }
 
-    internal static string CorrectTurn(string note,ReviewLine row,int offset,string heard,string replacement)
-    {
-        if(!TextRules.Phrase(heard) || !TextRules.Phrase(replacement) || heard==replacement)
-            throw new ArgumentException("Use two different words or short phrases of up to 64 characters.");
-        if(!Review(note).Contains(row)) throw new IOException("Transcript changed. Reopen this note.");
-        var speech=TrackLine.Match(row.Display).Groups["speech"];
-        if(offset<0 || offset>speech.Length-heard.Length || speech.Value.Substring(offset,heard.Length)!=heard)
-            throw new ArgumentException("Select a word or phrase within one spoken line.");
-        if(offset>0 && char.IsLetterOrDigit(speech.Value[offset-1]) ||
-           offset+heard.Length<speech.Length && char.IsLetterOrDigit(speech.Value[offset+heard.Length]))
-            throw new ArgumentException("Select complete words.");
-        var lines=note.Split('\n');
-        int start=speech.Index+offset;
-        lines[row.Index]=lines[row.Index].Remove(start,heard.Length).Insert(start,replacement);
-        return string.Join("\n",lines);
-    }
+    internal static string CorrectTurn(string note,ReviewLine row,int offset,string heard,string replacement) =>
+        ApplyCorrection(note,row,offset,heard,replacement,false);
 
     internal static string Relabel(string note,ReviewLine selected,string name,bool all)
     {
@@ -252,8 +240,26 @@ internal static partial class Notes
     // User notes and unmarked legacy drafts are preserved on regeneration.
     private const string DraftStart = "<!-- whisper-draft ";
     private const string DraftEnd = "\n<!-- /whisper-draft -->";
+    private const string ReviewMarker = "<!-- whisper-review-summary -->";
+    internal static bool NeedsSummaryReview(string note) =>
+        note.Contains("\n"+ReviewMarker+"\n## Transcript\n",StringComparison.Ordinal) ||
+        note.Contains("\n"+ReviewMarker+"\r\n## Transcript\r\n",StringComparison.Ordinal);
+
+    // Keep the flag outside the draft's integrity check and the user's transcript.
+    // It survives reopening, and restoring an earlier snapshot restores the flag too.
+    internal static string FlagSummary(string note)
+    {
+        int start=note.IndexOf("\n## Transcript",StringComparison.Ordinal);
+        if(start<0 || NeedsSummaryReview(note)) return note;
+        var header=note.AsSpan(0,start);
+        if(!header.Contains(DraftStart,StringComparison.Ordinal) &&
+           !header.Contains("\n## Summary",StringComparison.Ordinal) &&
+           !header.Contains("\n## Source excerpts",StringComparison.Ordinal)) return note;
+        var nl=note.AsSpan(start+1).StartsWith("## Transcript\r\n") ? "\r\n" : "\n";
+        return note.Insert(start+1,ReviewMarker+nl);
+    }
     internal static string ForDisplay(string text) => Regex.Replace(text,
-        @"(?m)^<!-- (?:whisper-draft [A-F0-9]{64}|/whisper-draft) -->\r?\n?", "");
+        @"(?m)^<!-- (?:whisper-draft [A-F0-9]{64}|/whisper-draft|whisper-review-summary) -->\r?\n?", "");
 
     private static string Digest(string text) => Convert.ToHexString(
         System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
@@ -263,6 +269,7 @@ internal static partial class Notes
         int start = original.IndexOf(Divider,StringComparison.Ordinal);
         if (start < 0) throw new InvalidDataException("This file has no meeting transcript.");
         var notes = original[..start];
+        if(notes.EndsWith("\n"+ReviewMarker,StringComparison.Ordinal)) notes=notes[..^ReviewMarker.Length];
         var left = notes.LastIndexOf(DraftStart,StringComparison.Ordinal);
         if (left >= 0)
         {
@@ -276,9 +283,10 @@ internal static partial class Notes
         return notes.TrimEnd('\n')+"\n\n"+DraftStart+Digest(draft)+" -->\n"+draft+DraftEnd+"\n"+original[start..];
     }
 
-    internal static async Task<bool> Summarize(string path,string model,CancellationToken token,Template template=Template.Automatic,bool excerpts=false,IProgress<string>? progress=null,bool startupFailed=false)
+    internal static async Task<bool> Summarize(string path,string model,CancellationToken token,Template template=Template.Automatic,bool excerpts=false,IProgress<string>? progress=null,bool startupFailed=false,string? expected=null)
     {
         var snapshot = await File.ReadAllTextAsync(path,token);
+        if(expected!=null && snapshot!=expected) throw new IOException("This note changed on disk. Reopen it before refreshing.");
         var divMatch = Regex.Match(snapshot, @"\r?\n## Transcript\r?\n");
         if (!divMatch.Success) throw new InvalidDataException("This file has no meeting transcript.");
         var original = snapshot.Replace("\r\n","\n");

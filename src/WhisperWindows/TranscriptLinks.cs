@@ -12,7 +12,7 @@ internal sealed class TranscriptLinks
         @"(?<=\[|; )E[0-9]{1,8} (?<time>[0-9]{2}:[0-5][0-9]:[0-5][0-9]) (?<source>Mic|PC|File)(?: · (?<speaker>[\p{L}\p{M}\p{N} .’'\-]{1,48}))?(?=; |\])");
     private static readonly Regex Bookmark=new(@"^•  \[(?<time>[0-9]{2}:[0-5][0-9]:[0-5][0-9])\]");
     private readonly List<(Run Run,string Time,string? Key)> pending=[];
-    private readonly Dictionary<string,Paragraph> bySpeaker=new();
+    private readonly Dictionary<string,Paragraph?> bySpeaker=new();
     private readonly List<(string Time,Paragraph Target)> ordered=[];
 
     private static string Key(Match m)
@@ -23,7 +23,10 @@ internal sealed class TranscriptLinks
 
     internal void AddTurn(Match track,Paragraph paragraph)
     {
-        bySpeaker.TryAdd(Key(track),paragraph);
+        // A split or two short turns can share a second, source and label.
+        // In that case the citation cannot uniquely identify the words.
+        var key=Key(track);
+        if(!bySpeaker.TryAdd(key,paragraph)) bySpeaker[key]=null;
         ordered.Add((track.Groups["time"].Value,paragraph));
     }
 
@@ -52,7 +55,7 @@ internal sealed class TranscriptLinks
             Paragraph target;
             if(key!=null)
             {
-                if(!bySpeaker.TryGetValue(key,out var exact)) continue;
+                if(!bySpeaker.TryGetValue(key,out var exact) || exact==null) continue;
                 target=exact;
             }
             else

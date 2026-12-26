@@ -27,7 +27,7 @@ Closing the window leaves the app in the tray. Recording continues until you sto
 | Everyday dictation | See a live draft, speak lists and punctuation, teach spellings, insert voice snippets and skip session history. |
 | Personal memos | Save a microphone-only thought directly to Library without changing your meeting preset. |
 | Calls and interviews | Capture your microphone and PC sound together, open live captions, bookmark moments and add private timestamped comments. Import WAV, MP3, M4A or FLAC. |
-| Review | Follow a citation to its source, search by speaker, correct a name, read a summary aloud or listen only to action items. |
+| Review | Follow citations, reassign speakers, [correct words or split turns](docs/Meetings.md#correct-the-transcript), undo saved edits and listen to a summary or action items. |
 | Follow-up | Review suggested tasks, edit owners and dates, then filter Library for open tasks. Preview the recap before copying. Export plain text, SRT or WebVTT. |
 | Your PC | Search Settings, time your speech model, remove unused downloads and release idle model memory. Customize the theme, shortcuts and recording indicator. |
 
