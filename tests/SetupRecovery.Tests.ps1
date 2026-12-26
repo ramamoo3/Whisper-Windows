@@ -3,6 +3,15 @@
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $source = Get-Content -Raw -LiteralPath (Join-Path $repo 'src\Setup\InstallRecovery.cs')
+$registration = Get-Content -Raw -LiteralPath (Join-Path $repo 'src\Setup\InstallRegistration.cs')
+Add-Type -TypeDefinition ("using System; using System.IO;`n" + $registration + @'
+
+public static class RegistrationTest {
+    public static string Startup(string exe) => InstallRegistration.StartupCommand(exe);
+    public static string Remove(string script) => InstallRegistration.UninstallCommand(script);
+    public static string Hash(string script) => InstallRegistration.UninstallerDigest(script);
+}
+'@)
 Add-Type -TypeDefinition ("using System; using System.IO;`n" + $source + @'
 
 public static class RecoveryTest {
@@ -84,6 +93,14 @@ try {
     $scriptFile=Join-Path $folder 'Uninstall-WhisperWindows.ps1'
     [IO.File]::WriteAllText($exe,'test')
     [IO.File]::WriteAllLines($scriptFile,@("`$packageList = @'","WhisperWindows.exe","'@"))
+    $expectedShell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $expected='"'+$expectedShell+'" -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'+$scriptFile+'"'
+    if ([WhisperWindows.Setup.RegistrationTest]::Startup($exe) -cne ('"'+$exe+'" --background') -or
+        [WhisperWindows.Setup.RegistrationTest]::Remove($scriptFile) -cne $expected -or
+        [WhisperWindows.Setup.RegistrationTest]::Hash($scriptFile) -cne (Get-FileHash -LiteralPath $scriptFile).Hash) {
+        throw 'Uninstall command, SHA-256 or sign-in command mismatch'
+    }
+    'PASS absolute Windows PowerShell uninstall command, exact script SHA-256 and background launch'
     [IO.File]::WriteAllText($note,'keep')
     [WhisperWindows.Setup.RecoveryTest]::RemoveUpgrade($folder)
     if(![IO.File]::Exists($note) -or ![IO.File]::Exists($exe)){throw 'Unexpected file lost during upgrade'}

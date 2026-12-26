@@ -13,5 +13,6 @@ desktop.ini
 
 /.local-build/
 /local-data/
+/tests/__pycache__/
 Whisper Meeting *.md
 Whisper Dictation *.md

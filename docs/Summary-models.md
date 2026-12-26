@@ -1,28 +1,60 @@
 # Choose a local summarizer
 
-The installer includes llama.cpp for local summaries. For notes without an AI model, choose **Source excerpts**. For a prose draft, select a summary model.
+Whisper Windows 0.65.0 · [Meeting guide](Meetings.md) · [PC recommendations](Compatibility.md#recommend-for-my-pc)
 
-In **Settings → Meeting summaries**, choose **Download & use**. The app estimates fit from available memory and detected graphics hardware. These are starting points. Check a familiar recording before relying on any model.
+Open **Settings → Meetings & memos → Meeting summaries**. Choose how to turn an existing transcript into notes. Changing this setting does not change speech recognition or speaker labels.
 
-The app uses the active transcription adapter and available system RAM. It checks dedicated memory on that adapter and reserves host memory for CPU fallback. Usage by other programs can change between the estimate and loading. Existing selections stay in place.
+| Choose | What appears in Library |
+| --- | --- |
+| **Transcript only** | Timestamped speech. You can add notes later by changing the summary setting and opening the recording in Library. |
+| **Source excerpts** | Selected quotes with timestamps. No summary model is required. Errors in the transcript carry through to the quotes. |
+| **Local AI model** | A draft based on the transcript, with sections that depend on the template. Generation takes extra memory and time. |
 
-| Available dedicated GPU budget | Suggested model when RAM permits | Other choices |
-|---|---|---|
-| CPU or under 3.5 GB | Qwen 3.5 4B Q4_K_M, then 2B or excerpts | Gemma 4 E2B |
-| 3.5 GB and up | Qwen3 4B Instruct 2507 | Gemma 4 E4B QAT Q4_0 (5.15 GB, partial offload on 4 GB) |
-| 5.5 GB and up | Qwen 3.5 9B Q4_K_M (5.68 GB) | Gemma 4 12B QAT Q4_0 (6.98 GB, prefer 8–12 GB cards) |
-| 11 GB and up | Qwen 3.5 9B Q6_K (7.46 GB) | Gemma 4 12B UD-Q4_K_XL (7.37 GB) |
-| 14 GB and up | Qwen 3.5 9B Q8_0 (9.53 GB) | Use a smaller quantization for more headroom |
+Select **Download & use** for new weights or **Apply** when the option needs no download. Check the removal notice before applying. In Settings, switching to another model, excerpts or transcript only can remove the previous verified summary model. Choosing excerpts in the setup tour keeps the installed model.
 
-Sizes refer to text weights in decimal GB. Projectors are omitted. On startup or inference allocation failure the app closes the GPU worker before a single CPU retry. The 8,192-token context, f16 KV cache, reasoning-off flag and JSON schemas remain enabled. Verify names, dates and decisions against the timestamped transcript.
+**For a first test**, try Source excerpts. If you need a written recap, use **Record → Recommend for my PC** and review the suggested plan. The guide also changes speech and speaker choices. To change just the summary, use the setting above. Qwen3 4B Instruct 2507 is a reasonable first prose model when it fits. On a busy PC, excerpts leave more room for other work.
 
-## Previous release measurements
+## Available models
 
-On our Windows test PC, Qwen3 4B Instruct took 12.76 seconds for an 8-minute discussion and 19.57 seconds for an 18-minute discussion, including local server startup and excluding transcription. It missed the cooling discussion and presented some advice too confidently. The current pipeline uses token-budgeted chunks for all models.
+The picker compares an estimate with **currently available system RAM**. These numbers use decimal GB, rounded to match the app. Weight size excludes the runtime and temporary files. The RAM estimate includes extra space for processing. It is neither a measured peak nor a guarantee that the model fits entirely on a GPU.
 
-## Earlier short-recording tests
+| Model | Download | Estimated RAM |
+| --- | ---: | ---: |
+| Qwen 3.5 2B | 1.28 GB | 4.7 GB |
+| Qwen3 4B Instruct 2507 | 2.50 GB | 6.2 GB |
+| Qwen 3.5 4B | 2.74 GB | 6.6 GB |
+| Gemma 4 E2B | 3.11 GB | 7.0 GB |
+| Gemma 4 E4B QAT Q4_0 | 5.15 GB | 10.2 GB |
+| Qwen 3.5 9B | 5.68 GB | 10.9 GB |
+| Gemma 4 12B QAT Q4_0 | 6.98 GB | 12.6 GB |
+| Gemma 4 12B UD-Q4_K_XL | 7.37 GB | 13.1 GB |
+| Qwen 3.5 9B Q6_K | 7.46 GB | 13.2 GB |
+| Qwen 3.5 9B Q8_0 | 9.53 GB | 15.9 GB |
 
-These measurements come from earlier development builds. LFM3, LokalBot and Granite remain available to people who already have them installed. They are no longer offered as new downloads.
+LFM3 1.7B, LokalBot v4 4B and Granite 4.1 8B appear only for an existing installation of that model. If you switch away, the app no longer offers it as a new download.
+
+The **Balanced** recommendation considers available dedicated GPU memory and system RAM. **Detailed meetings** can suggest larger models or CPU processing. The guide leaves room for other work and may suggest excerpts when memory or disk space is tight. A larger file does not guarantee that a particular meeting will be summarized more accurately.
+
+## Check a draft
+
+**Long meetings.** When a meeting has at least 40 transcript sections and no longer fits in a single model request, the app asks the local model to select source IDs from each part. It reviews those selections for explicit decisions and commitments and looks for later corrections across the whole recording. It uses a short second pass to paraphrase selected points. If a paraphrase fails the evidence checks, you can still read the cited source wording. Check the transcript for missing context. English-language rules for commitments and reversals are conservative and may miss implied assignments or statements in other languages.
+
+1. Open a saved meeting in **Library**. Pick a template and choose **Summarize**, or **Highlights** for excerpts. Voice memos start with excerpts when notes are enabled. Generate a full draft here if needed.
+2. Follow a source reference to the timed transcript. Check whether a suggestion became a decision, an owner was misidentified, a deadline changed or a correction was missed. Overlapping voices can affect both words and attribution.
+3. Compare the main topics with the transcript, especially near the middle and end. Long discussions are processed in sections. A model can omit details, combine separate topics or produce excerpts instead of a complete draft.
+4. Correct names and text before regenerating. Review personal edits separately. **Read summary aloud** plays the saved draft or excerpts in an installed Windows desktop voice. Playback does not check the facts.
+
+The transcript is saved before generation. **Skip summary** leaves the saved text available. If generation fails, look for excerpts or a previous draft. For a fair model comparison, regenerate from the same transcript with the same template and compare the claims as well as elapsed time.
+
+## Downloads and privacy
+
+The app downloads selected weights from Hugging Face, verifies the expected size and SHA-256 and tries to load the replacement before switching. Leave space for both models. Cancelling the download keeps the current selection. Use **Settings → Storage & downloads → Speech, speakers and summaries → Change** to move managed models.
+
+Summaries run in the app's bundled llama.cpp process on this PC. The app passes transcript content to a local loopback endpoint, then closes the worker after use. Speaker labels can be replaced by IDs for generation, but the words themselves may contain sensitive information. Saved Markdown files are unencrypted. Keep confidential notes out of shared or synced folders.
+
+## Historical measurements
+
+These are limited comparisons from **earlier development builds**. They are not 0.65.0 performance targets or a ranking of the current catalog. In a separate test, Qwen3 4B Instruct took 12.76 seconds for an eight-minute discussion and 19.57 seconds for an 18-minute discussion. It omitted a cooling discussion and overstated some advice. Both times included server startup and excluded speech recognition.
 
 | Model | Download | 2 min | 5 min | 8 min 24 s | Peak MiB | What we saw |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -35,5 +67,3 @@ These measurements come from earlier development builds. LFM3, LokalBot and Gran
 | LFM3 1.7B (CPU) | 1.10 GB | 42.21 | 40.40* | 48.53* | 2,068 | Incomplete responses on both longer clips. |
 
 \* No usable prose summary. Times are seconds from one sequential pass using the same podcast transcript truncated by turn start time on a Windows PC with an RTX 5070 Ti. They include local server startup and exclude model downloads and speech recognition. Peak MiB is the highest sampled summary process working set across the three runs. GPU memory and the rest of the app require additional capacity. This sample did not test long meetings or assigned tasks.
-
-The app checks download size and SHA-256, loads the replacement, saves the selection and removes the previous verified model. Allow room for both models during a switch. If you cancel during download, the current model stays available. Change the model folder under **Settings → Storage**. The summary process exits after use.

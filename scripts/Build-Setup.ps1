@@ -1,3 +1,5 @@
+#Requires -Version 7
+param([switch]$Verify, [switch]$KeepIntermediates)
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -14,27 +16,38 @@ if ($null -eq $dotnetCommand) {
     throw 'Install the .NET 10 SDK and make sure dotnet is available on PATH.'
 }
 
-function Reset-GeneratedDirectory([string]$Path) {
+function Reset-GeneratedDirectory([string]$Path, [switch]$RemoveOnly) {
     $fullPath = [IO.Path]::GetFullPath($Path)
     $safePrefix = $artifactRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-    if (!$fullPath.StartsWith($safePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    if (!$fullPath.StartsWith($safePrefix, [StringComparison]::OrdinalIgnoreCase) -or
+        $fullPath -notin @($publish,$setupOutput) -or
+        ((Get-Item -LiteralPath $artifactRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "Refusing to clear a path outside artifacts: $fullPath"
     }
 
     if (Test-Path -LiteralPath $fullPath) {
         $attributes = [IO.File]::GetAttributes($fullPath)
-        if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            (Get-ChildItem -LiteralPath $fullPath -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1)) {
             throw "Refusing to clear a reparse point: $fullPath"
         }
         Remove-Item -LiteralPath $fullPath -Recurse -Force
     }
-    New-Item -ItemType Directory -Path $fullPath -Force | Out-Null
+    if (!$RemoveOnly) { New-Item -ItemType Directory -Path $fullPath -Force | Out-Null }
 }
 
 New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
 Reset-GeneratedDirectory $publish
 Reset-GeneratedDirectory $setupOutput
+if (Test-Path -LiteralPath $package) {
+    $oldPackage=Get-Item -LiteralPath $package -Force
+    if ($oldPackage.PSIsContainer -or ($oldPackage.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Refusing to replace an unexpected package path.'
+    }
+    Remove-Item -LiteralPath $package -Force
+}
 
+try {
 & dotnet publish $appProject -c Release -r win-x64 --self-contained true -o $publish
 if ($LASTEXITCODE -ne 0) { throw 'The app did not compile.' }
 
@@ -83,7 +96,6 @@ $uninstall = Join-Path $publish $uninstallName
 Set-Content -LiteralPath $uninstall -Value $script -Encoding utf8BOM
 Copy-Item -LiteralPath $uninstall -Destination (Join-Path $artifactRoot $uninstallName) -Force
 
-if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($publish, $package, [IO.Compression.CompressionLevel]::SmallestSize, $false)
 if (!(Test-Path -LiteralPath $package)) { throw 'The app package was not created.' }
@@ -99,4 +111,28 @@ $builtSetup = Join-Path $setupOutput 'WhisperWindowsSetup.exe'
 if (!(Test-Path -LiteralPath $builtSetup)) { throw 'The setup executable was not created.' }
 & (Join-Path $PSScriptRoot 'Build-Launcher.ps1') -Output $setupOutput -Package $package -Installer $installer
 
+if ($Verify) {
+    $version=(Get-Item -LiteralPath $installer).VersionInfo.ProductVersion
+    $appVersion=(Get-Item -LiteralPath (Join-Path $publish 'WhisperWindows.exe')).VersionInfo.ProductVersion -split '\+'
+    if ($appVersion[0] -ne $version -or
+        ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$version" -ne $env:GITHUB_REF_NAME)) {
+        throw 'The release tag, installer and application versions must match.'
+    }
+    & (Join-Path $repoRoot 'tests/Payload.Tests.ps1')
+    $uninstallTest=Join-Path $repoRoot 'tests/Uninstall.Tests.ps1'
+    & $uninstallTest
+    & powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File $uninstallTest
+    if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell uninstall tests failed.' }
+}
+$hash=(Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+Set-Content -LiteralPath (Join-Path $artifactRoot 'SHA256SUMS.txt') -Value "$hash  Whisper-Windows-Setup.exe" -Encoding ASCII
 Write-Host "Created $installer"
+} finally {
+    # Keep the installer and checksum. Never sweep the rest of artifacts,
+    # which can also contain manually saved previews and recordings.
+    if (!$KeepIntermediates) {
+        Reset-GeneratedDirectory $publish -RemoveOnly
+        Reset-GeneratedDirectory $setupOutput -RemoveOnly
+        if (Test-Path -LiteralPath $package -PathType Leaf) { Remove-Item -LiteralPath $package -Force }
+    }
+}

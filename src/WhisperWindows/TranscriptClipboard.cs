@@ -10,10 +10,27 @@ internal static class TranscriptClipboard
     private const uint GmemMoveable = 0x0002;
     private const long MaxSnapshotBytes = 8 * 1024 * 1024;
 
-    private static readonly uint FormatExcludeMonitor = RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing");
-    private static readonly uint FormatCanHistory = RegisterClipboardFormatW("CanIncludeInClipboardHistory");
-    private static readonly uint FormatCanCloud = RegisterClipboardFormatW("CanUploadToCloudClipboard");
+    private static readonly PrivacyFormats Privacy = new(
+        RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing"),
+        RegisterClipboardFormatW("CanIncludeInClipboardHistory"),
+        RegisterClipboardFormatW("CanUploadToCloudClipboard"));
     private static readonly HashSet<uint> RestorableFormats = BuildRestorableFormats();
+
+    internal readonly record struct PrivacyFormats(uint ExcludeMonitor,uint History,uint Cloud)
+    {
+        internal bool Available=>ExcludeMonitor!=0 || History!=0 && Cloud!=0;
+        internal bool IsMarker(uint format)=>format==ExcludeMonitor || format==History || format==Cloud;
+
+        // Windows recognizes either the combined opt-out or both zero DWORDs.
+        // Write them before the payload so a failed marker cannot expose text.
+        internal void Apply(Action<uint,byte[]> write)
+        {
+            var zero=new byte[sizeof(uint)];
+            if(ExcludeMonitor!=0) write(ExcludeMonitor,zero);
+            if(History!=0) write(History,zero);
+            if(Cloud!=0) write(Cloud,zero);
+        }
+    }
 
     private static HashSet<uint> BuildRestorableFormats()
     {
@@ -28,38 +45,48 @@ internal static class TranscriptClipboard
 
     internal sealed record Snapshot(List<(uint Format, byte[] Data)> Items, bool WasEmpty, bool HadUnsupported)
     {
-        internal bool CanRestore => WasEmpty || (!HadUnsupported && Items.Count > 0);
+        internal bool CanRestore => !HadUnsupported && (WasEmpty ? Items.Count==0 : Items.Count>0);
     }
 
     internal static uint SequenceNumber => GetClipboardSequenceNumber();
 
     internal static bool HasWords(string text) => text.Any(char.IsLetterOrDigit);
 
+    // EmptyClipboard assigns ownership to the HWND passed to OpenClipboard.
+    // A null owner can clear the old text and then fail to publish the new one.
+    // The main window has a handle even when launched directly into the tray.
+    private static bool OpenForWrite()
+    {
+        var app=System.Windows.Application.Current;
+        if(app==null || !app.CheckAccess() || app.MainWindow is not { } window) return false;
+        return OpenWithOwner(new System.Windows.Interop.WindowInteropHelper(window).Handle,OpenClipboard);
+    }
+
+    internal static bool OpenWithOwner(nint owner,Func<nint,bool> open)=>owner!=0 && open(owner);
+
     // Non-blocking single-attempt Win32 write so CopyAsync's async retry backoff
     // does not stack on top of WPF Clipboard.SetText's synchronous Thread.Sleep loop.
     // Sets Windows history and cloud-sync exclusion formats by default.
     internal static void SetTextDirect(string text) => SetText(text, excludeFromHistory: true);
 
-    internal static void SetText(string text, bool excludeFromHistory)
+    internal static uint SetText(string text, bool excludeFromHistory)
     {
-        if (!OpenClipboard(IntPtr.Zero))
-            throw new ExternalException("Clipboard is currently busy.", Marshal.GetHRForLastWin32Error());
+        if (excludeFromHistory && !Privacy.Available)
+            throw new ExternalException("Windows clipboard privacy options are unavailable.");
+        if(text.Contains('\0')) throw new ExternalException("Cannot copy text containing a null character.");
+        int byteCount = checked((text.Length + 1) * sizeof(char));
+        byte[] utf16 = new byte[byteCount];
+        Buffer.BlockCopy(text.ToCharArray(), 0, utf16, 0, text.Length * sizeof(char));
+        if (!OpenForWrite())
+            throw new ExternalException("Clipboard unavailable or busy.");
         try
         {
             if (!EmptyClipboard())
                 throw new ExternalException("Could not clear clipboard.", Marshal.GetHRForLastWin32Error());
-            int byteCount = checked((text.Length + 1) * sizeof(char));
-            byte[] utf16 = new byte[byteCount];
-            Buffer.BlockCopy(text.ToCharArray(), 0, utf16, 0, text.Length * sizeof(char));
+            if (excludeFromHistory) Privacy.Apply(SetBytes);
             SetBytes(CfUnicodeText, utf16);
-            if (excludeFromHistory)
-            {
-                // Keep dictated text out of clipboard monitors, Win+V history, and cloud sync.
-                ReadOnlySpan<byte> zeroDword = [0, 0, 0, 0];
-                if (FormatExcludeMonitor != 0) SetBytes(FormatExcludeMonitor, zeroDword);
-                if (FormatCanHistory != 0) SetBytes(FormatCanHistory, zeroDword);
-                if (FormatCanCloud != 0) SetBytes(FormatCanCloud, zeroDword);
-            }
+            // A later write by another application must not become our restore token.
+            return GetClipboardSequenceNumber();
         }
         finally { CloseClipboard(); }
     }
@@ -84,7 +111,8 @@ internal static class TranscriptClipboard
                 while ((format = EnumClipboardFormats(format)) != 0)
                 {
                     hadAny = true;
-                    if (format == FormatExcludeMonitor || format == FormatCanHistory || format == FormatCanCloud)
+                    // Restore always adds fresh opt-outs, regardless of the source app.
+                    if (Privacy.IsMarker(format))
                         continue;
                     if (!RestorableFormats.Contains(format))
                     {
@@ -121,12 +149,11 @@ internal static class TranscriptClipboard
     // Restores the pre-dictation clipboard only if no other app modified it since our write.
     internal static bool RestoreSnapshot(Snapshot? snapshot, uint expectedSequence)
     {
-        if (snapshot is null || !snapshot.CanRestore) return false;
-        if (expectedSequence != 0 && GetClipboardSequenceNumber() != expectedSequence) return false;
+        if (snapshot is null || !snapshot.CanRestore || expectedSequence==0) return false;
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            if (expectedSequence != 0 && GetClipboardSequenceNumber() != expectedSequence) return false;
-            if (!OpenClipboard(IntPtr.Zero))
+            if (GetClipboardSequenceNumber() != expectedSequence) return false;
+            if (!OpenForWrite())
             {
                 if (attempt == 2) return false;
                 Thread.Sleep(25);
@@ -134,11 +161,7 @@ internal static class TranscriptClipboard
             }
             try
             {
-                if (expectedSequence != 0 && GetClipboardSequenceNumber() != expectedSequence) return false;
-                if (!EmptyClipboard()) return false;
-                foreach (var (format, data) in snapshot.Items)
-                    SetBytes(format, data);
-                return true;
+                return RestoreLocked(snapshot, expectedSequence, GetClipboardSequenceNumber(), Privacy, EmptyClipboard, SetBytes);
             }
             catch (ExternalException) { return false; }
             finally { CloseClipboard(); }
@@ -146,7 +169,21 @@ internal static class TranscriptClipboard
         return false;
     }
 
-    private static void SetBytes(uint format, ReadOnlySpan<byte> bytes)
+    // Restoring is a new clipboard write, even if the old item was excluded
+    // from history. Never resubmit a recap or another app's text to sync.
+    internal static bool RestoreLocked(Snapshot snapshot,uint expectedSequence,uint currentSequence,
+        PrivacyFormats privacy,Func<bool> clear,Action<uint,byte[]> write)
+    {
+        if(expectedSequence==0 || currentSequence!=expectedSequence || !snapshot.CanRestore ||
+            !snapshot.WasEmpty && !privacy.Available || !clear()) return false;
+        if(snapshot.WasEmpty) return true;
+        privacy.Apply(write);
+        foreach(var (format,data) in snapshot.Items)
+            if(!privacy.IsMarker(format)) write(format,data);
+        return true;
+    }
+
+    private static void SetBytes(uint format, byte[] bytes)
     {
         IntPtr hGlobal = GlobalAlloc(GmemMoveable, (nuint)bytes.Length);
         if (hGlobal == IntPtr.Zero) throw new OutOfMemoryException();
@@ -158,8 +195,8 @@ internal static class TranscriptClipboard
         }
         try
         {
-            if (!bytes.IsEmpty)
-                Marshal.Copy(bytes.ToArray(), 0, ptr, bytes.Length);
+            if (bytes.Length!=0)
+                Marshal.Copy(bytes, 0, ptr, bytes.Length);
         }
         finally { GlobalUnlock(hGlobal); }
         if (SetClipboardData(format, hGlobal) == IntPtr.Zero)

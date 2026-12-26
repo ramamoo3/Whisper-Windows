@@ -16,10 +16,14 @@ public partial class MainWindow
 
     internal void OpenTour()
     {
+        _reviewingPlan=false;
+        _tourLanguage=null;
+        TourLanguages.SelectedIndex=(int)PcPlan.Group(RecognitionLanguage);
         _overlay.HidePreviewIfActive();
         Shell.Visibility = Visibility.Collapsed;
         Tour.Visibility = Visibility.Visible;
         TourAsr.SelectedIndex=MeetingAsr.SelectedIndex;
+        TourCohereLanguage.SelectedValue=_settings.CohereLanguage;
         TourAsrHint.Text=AsrAdvice(TourAsr.SelectedIndex);
         TourModel.ItemsSource = SpeechChoice.All;
         TourModel.SelectedItem = SpeechPicker.SelectedItem ?? SpeechChoice.All[0];
@@ -55,8 +59,7 @@ public partial class MainWindow
             finally { _settingDevice=false; }
             if(Tour.Visibility==Visibility.Visible && _setupCancel==null)
             {
-                TourSummary.Items.Clear();
-                PopulateTourModels();
+                // A late GPU probe must never replace choices made in the tour.
                 if(_step==5) ShowStep(5);
             }
         }
@@ -70,7 +73,16 @@ public partial class MainWindow
 
     private void UpdateNotice()
     {
-        TourNotice.Text = _step==6 ? $"Speech · {(TourModel.SelectedItem as SpeechChoice)?.Label}\nNotes · {TourSummary.SelectedItem}"
+        var model=TourModel.SelectedItem as SpeechChoice;
+        string preferred=_tourLanguage??_settings.Language??"auto";
+        string primary=model?.Name==MeetingBundle.Parakeet.Name ? "auto" : SpeechLanguage.Resolve(model?.Name,preferred);
+        string language=TourAsr.SelectedIndex switch
+        {
+            3 when TourCohereLanguage.SelectedItem is SpeechLocale locale=>" · "+locale.Name,
+            2=>" · "+SpeechLanguage.Label(preferred),
+            _=>""
+        };
+        TourNotice.Text = _step==6 ? $"Speech · {model?.Label} · {SpeechLanguage.Label(primary)}\nMeetings · {TourAsr.SelectedItem}{language} · Speakers {TourVoice.SelectedItem}\nNotes · {TourSummary.SelectedItem}"
             : _step==0 && FirstSetup ? "Skip uses the selected speech model. You can replay setup in Settings."
             : "You can change these choices in Settings or replay the tour.";
     }
@@ -90,14 +102,17 @@ public partial class MainWindow
 
     private void PopulateTourModels()
     {
-        var recommended=LocalSummary.Recommended(Notes.FreeGB(),GpuCapacity);
         var choice=_settings.Excerpts ? null : _installed;
-        if(FirstSetup && !_settings.TourSeen && !_settings.Excerpts && recommended.Fits(Notes.FreeGB()))
-            choice??=recommended;
+        bool excerpts=_settings.Excerpts;
+        if(FirstSetup && !_settings.TourSeen && !excerpts && choice==null)
+        {
+            choice=BalancedSummary();
+            excerpts=choice==null;
+        }
         foreach(var option in SummaryOptions())
         {
             TourSummary.Items.Add(option);
-            if(option.Choice==choice && option.Excerpts==(_settings.Excerpts && choice==null)) TourSummary.SelectedItem=option;
+            if(option.Choice==choice && option.Excerpts==excerpts) TourSummary.SelectedItem=option;
         }
     }
 
@@ -161,22 +176,25 @@ public partial class MainWindow
         TourScroll.ScrollToTop();
         TourShortcutPanel.Visibility = step is 1 or 2 ? Visibility.Visible : Visibility.Collapsed;
         UpdateTourShortcut();
-        StepText.Text = $"Step {step + 1} of 7";
+        bool review=_reviewingPlan && step==6;
+        StepText.Text = review?"Recommend for my PC":$"Step {step + 1} of 7";
+        StepProgress.Visibility=review?Visibility.Hidden:Visibility.Visible;
         StepProgress.Value = step + 1;
         TourBack.Visibility = step == 0 ? Visibility.Collapsed : Visibility.Visible;
-        SkipTour.Visibility = step == 6 ? Visibility.Collapsed : Visibility.Visible;
-        TourAsrOptions.Visibility=TourModel.Visibility = step == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SkipTour.Content=_reviewingPlan?"Cancel":"Skip tour";
+        SkipTour.Visibility = step == 6 && !_reviewingPlan ? Visibility.Collapsed : Visibility.Visible;
+        TourAdvisor.Visibility=TourAsrOptions.Visibility=TourModel.Visibility = step == 0 ? Visibility.Visible : Visibility.Collapsed;
         TourNext.Content = step < 6 ? "Next" : "Apply & start";
         TourRecording.Visibility=step==3 ? Visibility.Visible : Visibility.Collapsed;
         TourStorage.Visibility=step==4 ? Visibility.Visible : Visibility.Collapsed;
         TourSummary.Visibility=step==5 ? Visibility.Visible : Visibility.Collapsed;
-        TourStartup.Visibility=step==6 ? Visibility.Visible : Visibility.Collapsed;
+        TourStartup.Visibility=step==6 && !review ? Visibility.Visible : Visibility.Collapsed;
         (TourIcon.Text,TourTitle.Text,TourBody.Text,TourTip.Text,TourDetail.Text) = step switch
         {
             0 => ("\uE720","Your voice, processed on this PC",
                 "Choose one model for dictation, live captions and meeting transcripts.",
                 "Choose your speech model",
-                "Try Parakeet for 25 European languages on CPU or Whisper Turbo for wider coverage."),
+                "Get a suggestion or pick a model yourself. Change speakers and summaries in later steps."),
             1 => ("\uE765","Hold to talk, release to type",
                 "Click where you want text. Hold the shortcut to see the recording indicator near your text box (changeable in Settings). Release to transcribe. If the app cannot paste safely, the text stays on your clipboard.",
                 "Quick dictation · hold to speak",
@@ -195,11 +213,19 @@ public partial class MainWindow
                 $"App data · {_data}\nSettings and temporary audio stay here."),
             5 => ("\uE8F1","Choose meeting summaries",
                 "The app includes llama.cpp. Apply setup to download the selected model. Switching removes the previous model once the new one is ready.",
-                LocalSummary.Recommended(Notes.FreeGB(),GpuCapacity).Fits(Notes.FreeGB()) ? "Suggested for this PC · "+LocalSummary.Recommended(Notes.FreeGB(),GpuCapacity).Name : "Low memory · Try source excerpts",""),
+                "Balanced choice · "+(BalancedSummary()?.Name.Replace("llama.cpp · ","")??"Source excerpts"),""),
             _ => ("\uE713","Ready to start",
                 "Launch at sign-in to keep shortcuts available. Closing the window leaves Whisper Windows in the tray. Choose Quit there to exit.",
                 "Windows startup","Recording always requires a button or shortcut. Review speaker labels and action items in Library.")
         };
+        if(review)
+        {
+            TourTitle.Text="Review your local setup";
+            TourBody.Text="Apply to download missing models. Speaker detection files download on first use. Use Back to customize your choices.";
+            TourTip.Text="Model storage";
+            TourDetail.Text="Switching Whisper or AI models removes the previous model of that type. Source excerpts keep your installed summary model.";
+            TourNext.Content="Apply setup";
+        }
         TourOptions_Changed(this,null!);
         UpdateNotice();
         if(TourScroll.ActualHeight>610) TourNext.Focus();
@@ -216,6 +242,16 @@ public partial class MainWindow
     private void TourFinish_Click(object sender,RoutedEventArgs e)
     {
         if(_setupCancel!=null) { _setupCancel.Cancel(); return; }
+        if(sender==SkipTour && _reviewingPlan)
+        {
+            CancelShortcutChange();
+            TourModel.SelectionChanged-=TourModelChanged;
+            Tour.Visibility=Visibility.Collapsed;
+            Shell.Visibility=Visibility.Visible;
+            _reviewingPlan=false;
+            ReviewPlan.Focus();
+            return;
+        }
         if(sender==SkipTour) { CloseTour(FirstSetup ? TourModel.SelectedItem as SpeechChoice : null); return; }
         if(_modelTask is { IsCompleted:false }) { TourNotice.Text="Finishing speech setup. Try again shortly."; return; }
         var choice=(SummaryOption)TourSummary.SelectedItem;

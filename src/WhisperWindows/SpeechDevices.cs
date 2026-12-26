@@ -135,7 +135,7 @@ internal record SpeechDevice(string Id, string Name, int Index, bool Dedicated, 
             });
             try
             {
-                var model = WhisperFactory.FromPath(path,options);
+                var model = SpeechStartup.Allocate(device,path,()=>WhisperFactory.FromPath(path,options));
                 if (Volatile.Read(ref allocated) != 0) return (model,device,warning);
                 model.Dispose();
             }

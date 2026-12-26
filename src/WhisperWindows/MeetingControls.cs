@@ -42,11 +42,26 @@ public partial class MainWindow
     {
         if(_closing || result==null || _floating==null) { CloseIndicator(); return; }
         _floating.Saved(path,result);
+        OfferSavedNote(path);
         _savedTimer.Tick+=CloseIndicator;
         _savedTimer.Start();
     }
+
+    private bool _writingNotes;
+    private void OfferSavedNote(string path)
+    {
+        if(!string.Equals(Path.GetDirectoryName(path),Path.TrimEndingDirectorySeparator(Folder),StringComparison.OrdinalIgnoreCase)) return;
+        _floating?.OfferNote(()=>{
+            if(_closing || _answer!=null || Tour.Visibility==Visibility.Visible) return;
+            BringToFront();
+            LibraryNav.IsChecked=true;
+            LibraryFilter.SelectedIndex=0;
+            Query.Clear();
+            Search(path);
+        });
+    }
     private string? _voice;
-    private string? _parakeet,_qwenWeights;
+    private string? _parakeet,_qwenWeights,_cohere;
     private string _vadPath="";
     private string? _path;
     private DateTime _started;
@@ -87,12 +102,44 @@ public partial class MainWindow
     {
         var stage=model.Length==0 ? "Selecting excerpts" : "Summarizing";
         ShowProgress(stage,"Transcript saved");
+        if(model.Length==0)
+        {
+            await Notes.Summarize(path,"",token,template,true);
+            return "Excerpts saved";
+        }
+        OfferSavedNote(path);
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        var timer=new DispatcherTimer { Interval=TimeSpan.FromSeconds(1) };
+        string detail="Loading local model";
+        void Report()
+        {
+            if(_closing || _work?.Token!=token || token.IsCancellationRequested) return;
+            string clock=watch.Elapsed.ToString(@"hh\:mm\:ss");
+            MeetingStatus.Text=$"{detail} · {clock} · Transcript in Library";
+            _floating?.Processing(stage,clock+" · "+detail.Split('·').Last().Trim());
+        }
         var progress=new Progress<string>(s=>
         {
-            if(_work?.Token!=token) return;
-            MeetingStatus.Text=s;
-            _floating?.Processing(stage,s.Split('·').Last().Trim());
+            if(!_writingNotes || _work?.Token!=token) return;
+            detail=s;
+            Report();
         });
+        _writingNotes=true;
+        UpdateControls();
+        timer.Tick+=(_,_)=>Report();
+        timer.Start();
+        Report();
+        try { return await GenerateSummary(path,model,template,token,progress); }
+        finally
+        {
+            timer.Stop();
+            _writingNotes=false;
+            if(!_closing) UpdateControls();
+        }
+    }
+
+    private async Task<string> GenerateSummary(string path,string model,Notes.Template template,CancellationToken token,IProgress<string> progress)
+    {
         bool prose=false;
         async Task Compose() => prose=await Notes.Summarize(path,model,token,template,model.Length==0,progress);
         if(_settings.ManagedId is string id && model.Length>0)
@@ -114,7 +161,7 @@ public partial class MainWindow
                 ex is IOException or OperationCanceledException or System.ComponentModel.Win32Exception or System.Net.Http.HttpRequestException)
             {
                 // Startup failed before generation. Never retry a failed file commit.
-                await Notes.Summarize(path,"",token,template,true,progress);
+                await Notes.Summarize(path,"",token,template,true,progress,startupFailed:true);
             }
         }
         else await Compose();
@@ -142,9 +189,21 @@ public partial class MainWindow
     private void UpdateControls()
     {
         bool idle = !_closing && !_deleting && _work == null && _state is State.Ready or State.SetupError;
+        IdleTimeout.IsEnabled=idle;
         DictationKeys.IsEnabled = MeetingKeys.IsEnabled = idle;
         ReplayTour.IsEnabled = idle;
+        UpdateModelStorageControls();
+        SkipHistory.IsEnabled=LivePreview.IsEnabled=idle;
+        SkipHistory.Visibility=LivePreview.Visibility=_state==State.Recording ? Visibility.Collapsed : Visibility.Visible;
+        DiscardDictation.Visibility=_state==State.Recording ? Visibility.Visible : Visibility.Collapsed;
+        LibraryAudio.IsEnabled=idle || !_closing && _writingNotes;
+        if(_reader!=null) _reader.ReaderAudio.IsEnabled=LibraryAudio.IsEnabled;
+        OpenAdvisor.Visibility=idle ? Visibility.Visible : Visibility.Collapsed;
+        ReviewPlan.IsEnabled=idle && NoteStyle.SelectedIndex>=0;
+        TestSpeed.IsEnabled=_testing!=null ? !_quickTest : idle && _state==State.Ready;
+        QuickTest.IsEnabled=_testing!=null ? _quickTest : idle && _state==State.Ready;
         MeetingAsr.IsEnabled=SpeechPicker.IsEnabled = idle;
+        CohereLanguage.IsEnabled=idle;
         bool current = _state != State.SetupError && SpeechPicker.SelectedItem is SpeechChoice choice && choice.Name == _settings.Speech;
         SwitchModel.Content = _speechDownload!=null ? "Cancel" : current ? "In use" : "Download & use";
         SwitchModel.IsEnabled = _speechDownload!=null || idle && !current && SpeechPicker.SelectedItem != null;
@@ -155,14 +214,18 @@ public partial class MainWindow
         MeetingToggle.Tag = _state == State.Meeting ? "stop" : "record";
         MeetingAction.Text = _state switch
         {
-            State.Meeting => "Stop meeting",
+            State.Meeting => _quickMemo ? "Stop memo" : "Stop meeting",
             State.Preparing => "Preparing…",
             State.SetupError => "Speech model required",
             State.Processing => "Processing…",
             State.Recording => "Dictation in progress",
             _ => "Record meeting"
         };
-        ImportAudio.IsEnabled=idle && _state==State.Ready;
+        ImportAudio.IsEnabled=RecordMemo.IsEnabled=idle && _state==State.Ready;
+        RecordMemo.Visibility=_state==State.Meeting ? Visibility.Collapsed : Visibility.Visible;
+        bool memoActive=_quickMemo && _state is State.Preparing or State.Meeting or State.Processing;
+        MeetingHeading.Text=memoActive?"Voice memo":"Meeting";
+        MeetingOptions.Visibility=memoActive?Visibility.Collapsed:Visibility.Visible;
         ImportAudio.Visibility=_state==State.Meeting ? Visibility.Collapsed : Visibility.Visible;
         BrowseModels.IsEnabled=!_closing && !_deleting;
         if(idle && _nextFolder!=null && !_moveScheduled)
@@ -180,6 +243,8 @@ public partial class MainWindow
         ReviewSpeakers.IsEnabled=ApplyLabel.IsEnabled=idle && !_savingLabel;
         ReviewSpeakers.Visibility=Files.SelectedItems.Count==1 && Files.SelectedItem is Entry { Meeting:true } && ReviewPanel.Visibility!=Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         LibraryTemplate.IsEnabled=idle;
+        FollowUps.IsEnabled=NameNote.IsEnabled=idle && !_savingLabel;
+        CopyRecap.IsEnabled=LibraryAudio.IsEnabled && !_savingLabel;
         LibraryTemplate.Visibility=RetrySummary.Visibility = Files.SelectedItems.Count==1 && Files.SelectedItem is Entry { Meeting: true } ? Visibility.Visible : Visibility.Collapsed;
         RetrySummary.IsEnabled = idle && !_savingLabel && Files.SelectedItem is Entry {Meeting:true} && SelectedSummary!=null;
         RetrySummary.Content=_settings.Excerpts ? "Highlights" : "Summarize";
@@ -218,7 +283,7 @@ public partial class MainWindow
             StopMeeting();
             return;
         }
-        var title = $"Recording · {_meeting.Elapsed:hh\\:mm\\:ss}";
+        var title = (_quickMemo ? "Memo · Mic only" : "Recording")+$" · {_meeting.Elapsed:hh\\:mm\\:ss}";
         _floating?.SetTime(_meeting.Elapsed.ToString(@"hh\:mm\:ss"));
         _tray.Text = "Whisper Windows · " + title;
         bool silent=_meeting.SilentMic;
@@ -228,6 +293,14 @@ public partial class MainWindow
     }
 
     private void Meeting_Click(object sender,RoutedEventArgs e) => ToggleMeeting();
+
+    private bool _quickMemo;
+    private void Memo_Click(object sender,RoutedEventArgs e)
+    {
+        if(_closing || _deleting || _savingLabel || _answer!=null || _work!=null ||
+           Tour.Visibility==Visibility.Visible || _state!=State.Ready) return;
+        _meetingTask=StartMeeting(quickMemo:true);
+    }
 
     private void ToggleMeeting()
     {
@@ -244,32 +317,43 @@ public partial class MainWindow
         else _work?.Cancel();
     }
 
-    private async Task PrepareRecognition(IProgress<string> setupProgress,CancellationToken token)
+    private async Task PrepareRecognition(IProgress<string> setupProgress,CancellationToken token,bool primaryOnly=false)
     {
         _vadPath=await MeetingBundle.Vad.Ensure(Models,setupProgress,token);
-        _qwenWeights=_settings.QwenAsr ? await MeetingBundle.Qwen.Install(Models,setupProgress,token) : null;
-        _parakeet=_qwenWeights==null && _settings.Parakeet && !PrimaryParakeet ? await MeetingBundle.Parakeet.Install(Models,setupProgress,token) : null;
+        _cohere=!primaryOnly && _settings.CohereAsr ? await MeetingBundle.Cohere.Install(Models,setupProgress,token) : null;
+        _qwenWeights=!primaryOnly && _cohere==null && _settings.QwenAsr ? await MeetingBundle.Qwen.Install(Models,setupProgress,token) : null;
+        _parakeet=!primaryOnly && _cohere==null && _qwenWeights==null && _settings.Parakeet && !PrimaryParakeet ? await MeetingBundle.Parakeet.Install(Models,setupProgress,token) : null;
     }
 
-    private async Task StartMeeting(string? import=null)
+    internal record CapturePlan(Notes.Template Template,bool Mic,bool PC,int VoiceMode,string? Summary)
+    {
+        internal static CapturePlan Choose(bool memo,UserSettings settings,int selected,string? summary) =>
+            memo ? new(Notes.Template.Personal,true,false,3,summary==null?null:"") :
+                new((Notes.Template)Math.Max(0,selected),settings.MeetingMic,settings.MeetingPC,
+                    settings.DetectSpeakers?settings.VoiceMode:3,summary);
+    }
+
+    private async Task StartMeeting(string? import=null,bool quickMemo=false)
     {
         CloseIndicator();
+        _quickMemo=quickMemo;
+        var plan=CapturePlan.Choose(quickMemo,_settings,NoteStyle.SelectedIndex,SelectedSummary);
         using var pending = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         _work = pending;
-        SetStatus(State.Preparing,import==null?"Preparing meeting":"Opening recording",import==null?"Recording starts when the timer appears.":"The source file stays on your PC.");
+        SetStatus(State.Preparing,quickMemo?"Preparing memo":import==null?"Preparing meeting":"Opening recording",import==null?"Recording starts when the timer appears.":"The source file stays on your PC.");
         CancelWork.Visibility = Visibility.Visible;
         MeetingStatus.Text = "Checking audio settings…";
         _detailed=VoiceMode.SelectedIndex==2 || VoiceMode.SelectedIndex==0 &&
             File.Exists(Path.Combine(Models,ModelFile.Voices.Name)) && Notes.FreeGB()>=8 && Environment.ProcessorCount>=8;
         var voiceFile=_detailed || VoiceMode.SelectedIndex==0 && File.Exists(Path.Combine(Models,ModelFile.Voices.Name)) &&
             !File.Exists(Path.Combine(Models,ModelFile.FastVoices.Name)) ? ModelFile.Voices : ModelFile.FastVoices;
-        if (_settings.DetectSpeakers && (!File.Exists(Path.Combine(Models,voiceFile.Name)) || !File.Exists(Path.Combine(Models,ModelFile.Segmentation.Name)))) ShowPage(false);
+        if (plan.VoiceMode!=3 && (!File.Exists(Path.Combine(Models,voiceFile.Name)) || !File.Exists(Path.Combine(Models,ModelFile.Segmentation.Name)))) ShowPage(false);
         try
         {
             var setupProgress = new Progress<string>(s => { if (_work == pending) MeetingStatus.Text = s; });
-            await PrepareRecognition(setupProgress,pending.Token);
-            if(import==null) await WakeSpeech(pending.Token);
-            _voice = _settings.DetectSpeakers
+            await PrepareRecognition(setupProgress,pending.Token,quickMemo);
+            if(import==null) await EnsureSpeech(pending.Token);
+            _voice = plan.VoiceMode!=3
                 ? await voiceFile.Ensure(Models, setupProgress, pending.Token) : null;
             pending.Token.ThrowIfCancellationRequested();
             if (_voice!=null) await ModelFile.Segmentation.Ensure(Models, setupProgress, pending.Token);
@@ -277,16 +361,16 @@ public partial class MainWindow
             var folder = Folder;
             _started=DateTime.Now;
             _path = Path.Combine(folder,$"Whisper Meeting {_started:yyyy-MM-dd HH-mm-ss} {Guid.NewGuid():N}.md");
-            _summaryModel = SelectedSummary;
-            _meetingTemplate=(Notes.Template)Math.Max(0,NoteStyle.SelectedIndex);
-            int? device = import==null && _settings.MeetingMic ? GetCurrentMicrophone() : null;
-            var playback = _settings.MeetingPC;
+            _summaryModel = plan.Summary;
+            _meetingTemplate=plan.Template;
+            int? device = import==null && plan.Mic ? GetCurrentMicrophone() : null;
+            var playback = plan.PC;
             _meeting = await Task.Run(() =>
             {
                 Directory.CreateDirectory(folder);
                 using (new FileStream(_path,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)) { }
                 pending.Token.ThrowIfCancellationRequested();
-                return import!=null ? new Meeting(import) : new Meeting(Path.Combine(_data,"Temp"),device,playback,(int)_meetingTemplate,_settings.VoiceMode);
+                return import!=null ? new Meeting(import) : new Meeting(Path.Combine(_data,"Temp"),device,playback,(int)_meetingTemplate,plan.VoiceMode,quickMemo);
             },pending.Token);
             pending.Token.ThrowIfCancellationRequested();
             if(import!=null)
@@ -295,14 +379,17 @@ public partial class MainWindow
                 return;
             }
             _cutoffMinutes=_settings.AutoCutoffMinutes;
-            SetStatus(State.Meeting,"Recording meeting",device == null ? "PC audio only · Microphone off" : playback ? "Microphone and PC audio · Dictation paused" : "Microphone only · Dictation paused");
-            _floating = new MeetingIndicator(StopMeeting) { Icon=Icon, Moved=SaveBarPosition, ToggleCaptions=ToggleLive };
+            SetStatus(State.Meeting,quickMemo?"Recording memo":"Recording meeting",device == null ? "PC audio only · Microphone off" : playback ? "Microphone and PC audio · Dictation paused" : "Microphone only · Dictation paused");
+            _floating = new MeetingIndicator(StopMeeting,()=>_meeting?.Elapsed??TimeSpan.Zero,quickMemo)
+                { Icon=Icon, Moved=SaveBarPosition, ToggleCaptions=ToggleLive,
+                    AnnotationsChanged=items=>{ _=_meeting?.SaveAnnotations(items); } };
+            _floating.SizeChanged+=(_,_)=>{ if(_captions!=null) _floating?.PlaceCaptions(_captions); };
             _floating.Place(_settings.MeetingPosition);
             _floating.Show();
             DrawFeedback();
             _timer.Tick += TickMeeting;
             _timer.Start();
-            MeetingStatus.Text = "Recording · Stop to save and transcribe.";
+            MeetingStatus.Text = quickMemo?"Microphone only · Stop to save in Library.":"Recording · Stop to save and transcribe.";
         }
         catch (Exception ex)
         {
@@ -310,8 +397,10 @@ public partial class MainWindow
             _floating = null;
             try { _meeting?.Dispose(); } catch (IOException) { /* Preserve the startup error. */ }
             _meeting = null;
-            MeetingStatus.Text = ex is OperationCanceledException ? "Setup cancelled." : ex.Message + (import==null ? " Check your audio devices or set Voice analysis to Off." : " Check the file and its Windows audio codec.");
-            SetStatus(State.Ready,"Ready to dictate","Meeting recording did not start.");
+            _quickMemo=false;
+            MeetingStatus.Text = ex is OperationCanceledException ? "Setup cancelled." : ex.Message + (import==null ? " Check your audio devices or set Speakers to Off." : " Check the file and its Windows audio codec.");
+            if(SpeechReady) SetStatus(State.Ready,"Ready to dictate","Meeting recording did not start.");
+            else SetStatus(State.SetupError,"Retry speech setup",MeetingStatus.Text=DeviceStatus.Text);
             if (!_closing && ex is not OperationCanceledException) ShowPage(false);
         }
         finally
@@ -319,16 +408,19 @@ public partial class MainWindow
             _work = null;
             CancelWork.Visibility = Visibility.Collapsed;
             UpdateControls();
+            CheckRecoveryWhenReady();
         }
     }
 
     private async Task RecoverMeetingAsync(Meeting.RecoverySession session)
     {
         CloseIndicator();
+        _quickMemo=session.Memo && session.Template==(int)Notes.Template.Personal && session.VoiceMode==3 &&
+            session.Tracks is [{ Label:"Mic" }];
         var folder = Folder;
         _started = session.StartedUtc.ToLocalTime();
         _path = Path.Combine(folder, $"Whisper Meeting {_started:yyyy-MM-dd HH-mm-ss} {Guid.NewGuid():N}.md");
-        _summaryModel = SelectedSummary;
+        _summaryModel = _quickMemo && SelectedSummary!=null ? "" : SelectedSummary;
         _meetingTemplate = (Notes.Template)Math.Clamp(session.Template, 0, Notes.Templates.Length - 1);
         _detailed = session.VoiceMode == 2;
         var voiceFile = _detailed || session.VoiceMode == 0 && File.Exists(Path.Combine(Models, ModelFile.Voices.Name)) && !File.Exists(Path.Combine(Models, ModelFile.FastVoices.Name))
@@ -341,7 +433,7 @@ public partial class MainWindow
             using var pending=CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
             _work=pending;
             SetStatus(State.Preparing,"Recovering meeting","Checking speech models…");
-            await PrepareRecognition(new Progress<string>(s=>{ if(_work==pending) MeetingStatus.Text=s; }),pending.Token);
+            await PrepareRecognition(new Progress<string>(s=>{ if(_work==pending) MeetingStatus.Text=s; }),pending.Token,_quickMemo);
             _meeting = new Meeting(session);
             await FinishMeeting(imported: false, recovered: true);
         }
@@ -357,6 +449,7 @@ public partial class MainWindow
     {
         _captions?.Close();
         var session = _meeting!;
+        string personal=recovered ? session.RecoveredNotes : imported ? "" : _floating?.PersonalNotes()??"";
         _meeting = null;
         _timer.Stop();
         _timer.Tick -= TickMeeting;
@@ -398,7 +491,7 @@ public partial class MainWindow
                 var created = CreateTranscriptFile(path);
                 path = created.Path;
                 await using (var header=new StreamWriter(created.Stream))
-                    await header.WriteAsync($"# Meeting · {_started:g}\n{message}"+Notes.Divider+"\n");
+                    await header.WriteAsync($"# {(_quickMemo?"Memo":"Meeting")} · {_started:g}\n{message}"+personal+Notes.Divider+"\n");
                 using var skip=new CancellationTokenSource();
                 const int limit=0;
                 if (_voice!=null)
@@ -430,19 +523,22 @@ public partial class MainWindow
                     var rules=new TextRules(_settings.Spellings);
                     var prompt=TextRules.BuildWhisperPrompt(_settings.Spellings);
                     int cleanup=_settings.CleanupLevel;
-                    if(_voice!=null || _parakeet!=null || _qwenWeights!=null) await ReleaseSpeech();
+                    // Segmentation runs on CPU. Avoid hashing and reloading the same
+                    // recognizer on every recording if there is ample host RAM.
+                    bool separate=_parakeet!=null || _qwenWeights!=null || _cohere!=null;
+                    if(separate || _voice!=null && Notes.FreeGB()<8) await ReleaseSpeech();
                     var speakers=await Task.Run(()=>session.AnalyzeSpeakers(_voice,progress,pending.Token,limit,skip.Token,_detailed),pending.Token);
-                    if(_parakeet==null && _qwenWeights==null) await WakeSpeech(pending.Token);
-                    var language=PickerLanguage;
+                    if(!separate) await EnsureSpeech(pending.Token);
+                    string cohereLanguage=_settings.CohereLanguage;
+                    var language=_quickMemo ? RecognitionLanguage : PickerLanguage;
                     var backend=SummaryBackend;
-                    var runtime=_qwenWeights!=null && _settings.ManagedId is string id &&
-                        LocalSummary.Owned(ActiveRoot,id,_settings.Summary,true) ? Path.Combine(ActiveRoot,id) : null;
                     if(await Task.Run(()=>_qwenWeights!=null ?
-                        session.RunQwen(_qwenWeights,runtime,language,new(backend),_vadPath,speakers,path,progress,pending.Token,rules,cleanup) :
-                        _parakeet==null && _model is ParakeetSpeech shared ?
+                        session.RunQwen(_qwenWeights,language,new(backend),_vadPath,speakers,path,progress,pending.Token,rules,cleanup) :
+                        !separate && _model is ParakeetSpeech shared ?
                         session.Recognize(shared,_vadPath,speakers,path,progress,pending.Token,rules,cleanup) :
                         session.RunRecognition(
-                        ()=>_parakeet!=null ? new ParakeetSpeech(_parakeet) :
+                        ()=>_cohere!=null ? new CohereSpeech(_cohere,cohereLanguage) :
+                            _parakeet!=null ? new ParakeetSpeech(_parakeet) :
                             new WhisperSpeech((Whisper.net.WhisperFactory)_model!,language,speakers.Turns[0]!=null,prompt),
                         _vadPath,speakers,path,progress,pending.Token,rules,cleanup),pending.Token))
                         message += skip.IsCancellationRequested ? "Speaker detection skipped. " : "Speaker detection failed. Using audio source labels. ";
@@ -470,6 +566,15 @@ public partial class MainWindow
                 CancelWork.Visibility = Visibility.Visible;
                 ActivityLabel.Text="Writing notes";
                 MeetingStatus.Text = "Transcript saved · Writing local summary…";
+                if(_summaryModel.Length>0)
+                {
+                    // Make the new recording usable before the local model
+                    // loads. Library regeneration does not replace old notes
+                    // with this intermediate draft.
+                    await Notes.Summarize(path,"",pending.Token,_meetingTemplate,true);
+                    result="Excerpts saved";
+                    if(!_closing && LibraryNav.IsChecked==true) Search();
+                }
                 result=await WriteNotes(path,_summaryModel,_meetingTemplate,pending.Token);
                 message += result+" in Library.";
             }
@@ -477,11 +582,15 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            if (imported && !saved && ex is OperationCanceledException)
+            if (saved && ex is OperationCanceledException)
+                message+=(result??"Transcript saved")+". Summary skipped.";
+            else if (imported && !saved && ex is OperationCanceledException)
                 message+="Import cancelled. Any partial transcript is in Library. The original file is unchanged.";
+            else if(imported && !saved)
+                message+="Import incomplete. The original file is unchanged. Check Library for partial text. "+ex.Message;
             else message += (saved ? "Transcript saved. Retry summary in Library. " : "Meeting incomplete. Temporary audio was kept in Temp. ") + ex.Message;
         }
-        finally { _transcribing=false; await RestoreSpeech(); EndWork(message); NotifySaved(path,result); }
+        finally { _transcribing=false; await RestoreAfterMeeting(); EndWork(message); NotifySaved(path,result); }
     }
 
     private void Retry_Click(object sender,RoutedEventArgs e)
@@ -510,16 +619,17 @@ public partial class MainWindow
             message=result+" in Library.";
         }
         catch (Exception ex) { message = "Transcript unchanged. " + ex.Message; }
-        finally { await RestoreSpeech(); EndWork(message); NotifySaved(path,result); }
+        finally { await RestoreAfterMeeting(); EndWork(message); NotifySaved(path,result); }
     }
 
     private void EndWork(string message)
     {
+        _quickMemo=false;
         _work = null;
         CancelWork.Visibility = Visibility.Collapsed;
         CancelWork.Content = "Cancel";
         MeetingStatus.Text = message;
-        if(_model==null && !_sleeping) SetStatus(State.SetupError,"Retry speech setup",DeviceStatus.Text);
+        if(!SpeechReady) SetStatus(State.SetupError,"Retry speech setup",DeviceStatus.Text);
         else SetStatus(State.Ready,"Ready to dictate","Hold your shortcut in a text field, then release to transcribe.");
         if (!_closing && LibraryPage.IsVisible) Search();
     }

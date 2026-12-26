@@ -114,8 +114,13 @@ public partial class MainWindow
         IsVisibleChanged += (_, _) => DrawFeedback();
         StateChanged += (_, _) => DrawFeedback();
         HomePage.IsVisibleChanged += (_, _) => DrawFeedback();
+        Activity.IsVisibleChanged += (_, _) => DrawFeedback();
         SampleArt.IsVisibleChanged += (_, _) => DrawFeedback();
         OverlayPreviewFrame.IsVisibleChanged += (_, _) => DrawFeedback();
+        OverlayStyleChoice.IsVisibleChanged += (_, _) =>
+        {
+            if (OverlayStyleChoice.IsVisible) UpdateGallery();
+        };
         IndicatorThemeChoice.SelectionChanged += (_, _) =>
         {
             if (_initializingVisuals || IndicatorThemeChoice.SelectedIndex < 0) return;
@@ -221,8 +226,9 @@ public partial class MainWindow
             : _preset != FeedbackTheme.Default ? FeedbackPalette.Paint(FeedbackPalette.For(_preset).First, 24)
             : FeedbackPalette.Paint(light ? 0x162036 : 0xffffff, 14);
 
-        if (_lastGalleryTheme != indicatorTheme || _lastGalleryLight != light || _lastGalleryHc != hc)
-            RefreshStyleGallery(light, hc, indicatorTheme);
+        // Defer styling all seven thumbnails at tray startup. Offscreen WPF
+        // checks still need the fully populated gallery without showing a HWND.
+        if (_layoutOnly || OverlayStyleChoice.IsVisible) UpdateGallery();
 
         var (w, h, r) = RecordingOverlay.DimensionsFor(_overlayStyle);
         OverlayPreviewFrame.Width = w;
@@ -252,6 +258,13 @@ public partial class MainWindow
             OverlayPosition.Cursor => "Follows your mouse pointer smoothly across all monitors.",
             _ => "Fixed at the bottom center of your primary display."
         };
+    }
+
+    private void UpdateGallery()
+    {
+        var theme = EffectiveIndicatorTheme;
+        if (_lastGalleryTheme != theme || _lastGalleryLight != _previewIsLight || _lastGalleryHc != _previewHc)
+            RefreshStyleGallery(_previewIsLight, _previewHc, theme);
     }
 
     private void RefreshStyleGallery(bool light, bool hc, FeedbackTheme indicatorTheme)
@@ -380,12 +393,13 @@ public partial class MainWindow
 
     private void RefreshAnimationState()
     {
-        _activityTime.Restart();
+        if (HasActivity) _activityTime.Restart();
+        else _activityTime.Reset();
         if (!HasActivity) HeroArt.Update(RibbonPhase.Listening, .8, .46, false);
         Activity.Visibility = HasActivity ? Visibility.Visible : Visibility.Collapsed;
         ActivityLabel.Text = _state switch
         {
-            State.Meeting => "Recording meeting", State.Recording => "Listening",
+            State.Meeting => _quickMemo?"Recording memo":"Recording meeting", State.Recording => "Listening",
             State.Processing => "Transcribing", _ => ""
         };
         DrawFeedback();
@@ -410,6 +424,18 @@ public partial class MainWindow
         DrawFeedback();
     }
 
+    // WPF leaves IsVisible true for children scrolled outside a viewport.
+    // The Record and Settings pages only scroll vertically.
+    internal static bool InViewport(double top, double height, double viewportHeight) =>
+        height > 0 && viewportHeight > 0 && top < viewportHeight && top + height > 0;
+
+    private static bool OnScreen(FrameworkElement element, ScrollViewer viewport) =>
+        element.IsVisible && viewport.IsVisible &&
+        InViewport(element.TranslatePoint(new System.Windows.Point(), viewport).Y, element.ActualHeight, viewport.ActualHeight);
+
+    internal static bool AnimateActivity(bool motion, bool active, bool mainArt, bool floatingArt) =>
+        motion && active && (mainArt || floatingArt);
+
     private void DrawFeedback()
     {
         if (_closing) { _animationClock.Stop(); return; }
@@ -419,7 +445,7 @@ public partial class MainWindow
         double preview = _sampleTime.Elapsed.TotalSeconds;
         if (_sampleTime.IsRunning)
         {
-            if (!visible || !SampleArt.IsVisible || preview >= 5 || !motion)
+            if (!visible || !OnScreen(SampleArt, SettingsPage) || preview >= 5 || !motion)
             {
                 _sampleTime.Reset();
                 _lastSampleListen = null;
@@ -446,7 +472,7 @@ public partial class MainWindow
             var procOverride = EffectiveProcessingOverride;
             bool customOverlay = OverlayVisual.IsCustom(_overlayStyle);
             double duration = _previewProcessingOnly ? 3.6 : 5.0;
-            if (!visible || !OverlayPreviewFrame.IsVisible || indPreview >= duration || !motion)
+            if (!visible || !OnScreen(OverlayPreviewFrame, SettingsPage) || indPreview >= duration || !motion)
             {
                 _indicatorSampleTime.Reset();
                 _previewProcessingOnly = false;
@@ -532,26 +558,46 @@ public partial class MainWindow
         }
 
         double seconds = _activityTime.Elapsed.TotalSeconds;
-        bool metering = motion && _preset != FeedbackTheme.Default;
-        if (_meeting != null && _meeting.MeterEnabled != metering) _meeting.MeterEnabled = metering;
-        double level = _state == State.Recording ? _capture?.Level ?? 0 : _meeting?.Level ?? 0;
-        if (visible && HasActivity)
+        // A minimized WPF window remains IsVisible. The Library also hides
+        // the title-bar waveform. Resume via visibility/state events rather
+        // than waking the dispatcher 25 times a second to check again.
+        _floating?.ObserveFeedback(this);
+        bool recorder = _floating is { IsVisible: true, WindowState: not WindowState.Minimized };
+        bool main = visible && HasActivity && Activity.IsVisible;
+        bool animate = AnimateActivity(motion, HasActivity, main, recorder);
+        if (_meeting != null && _meeting.MeterEnabled != animate) _meeting.MeterEnabled = animate;
+        double level = !animate ? 0 : _state == State.Recording ? _capture?.Level ?? 0 : _meeting?.Level ?? 0;
+        if (main)
         {
-            bool hero = HeroArt.IsVisible && HomePage.IsVisible;
+            bool hero = OnScreen(HeroArt, HomePage);
             ActivityArt.Visibility = hero ? Visibility.Collapsed : Visibility.Visible;
             var art = hero ? HeroArt : ActivityArt;
             art.LightTheme = !hero && Foreground is Media.SolidColorBrush ink && ink.Color.R < 128;
             art.Update(_state == State.Processing ? RibbonPhase.Processing : RibbonPhase.Listening,
                 seconds, level, motion);
         }
-        _floating?.DrawFeedback(_preset, seconds, motion, level);
+        if (recorder) _floating!.DrawFeedback(_preset, seconds, motion, level);
         _animationClock.IsEnabled = !_closing && motion &&
-            (_sampleTime.IsRunning || _indicatorSampleTime.IsRunning || HasActivity && (visible || _floating?.IsVisible == true));
+            (_sampleTime.IsRunning || _indicatorSampleTime.IsRunning || animate);
+    }
+
+    internal void RecorderVisibilityChanged(MeetingIndicator sender)
+    {
+        if (sender == _floating) DrawFeedback();
     }
 }
 
 public partial class MeetingIndicator
 {
+    private bool _watchingFeedback;
+    internal void ObserveFeedback(MainWindow host)
+    {
+        if (_watchingFeedback) return;
+        _watchingFeedback = true;
+        StateChanged += (_, _) => host.RecorderVisibilityChanged(this);
+        IsVisibleChanged += (_, _) => host.RecorderVisibilityChanged(this);
+    }
+
     internal void DrawFeedback(FeedbackTheme theme, double seconds, bool motion, double level = .32)
     {
         if (_savedFolder != null) return;

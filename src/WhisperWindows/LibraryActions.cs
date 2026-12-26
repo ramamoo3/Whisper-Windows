@@ -16,6 +16,8 @@ public partial class MainWindow
 
     private void ClearPreview()
     {
+        LibraryAudio.SetNote(null);
+        CopyRecap.Visibility=Visibility.Collapsed;
         ReadNote.Visibility=Visibility.Collapsed;
         Preview.Document.Tag=null;
         Preview.Document.Blocks.Clear();
@@ -39,12 +41,15 @@ public partial class MainWindow
             _reader.Closed+=(_,_)=>{ _reader=null; _readerPath=null; };
         }
         _readerPath=entry.Path;
+        _reader.ReaderAudio.IsEnabled=LibraryAudio.IsEnabled;
         _reader.OpenNote(this,entry,markdown);
         return _reader;
     }
 
     internal void ShowNote(string text,bool meeting)
     {
+        LibraryAudio.SetNote(meeting?text:null);
+        CopyRecap.Visibility=meeting && Notes.Recap(text).Length>0?Visibility.Visible:Visibility.Collapsed;
         Preview.Document=RenderNote(text,meeting,false);
         Preview.Document.Tag=meeting ? text : null;
         ReadNote.Visibility=meeting ? Visibility.Visible : Visibility.Collapsed;
@@ -61,6 +66,8 @@ public partial class MainWindow
             var turns=reading ? Notes.Review(text) : null;
             int next=0;
             bool transcript=false;
+            var references=new TranscriptLinks();
+            bool personal=false,checklist=false;
             foreach(var raw in body.Split('\n',StringSplitOptions.RemoveEmptyEntries))
             {
                 var line=raw.Trim();
@@ -75,6 +82,21 @@ public partial class MainWindow
                     paragraph.Margin=new Thickness(0,title?0:reading?22:10,0,reading?10:6);
                     paragraph.Inlines.Add(new Run(line.TrimStart('#',' ')));
                     transcript=line=="## Transcript";
+                    personal=line=="## My notes";
+                    checklist=line=="## My tasks";
+                }
+                else if(checklist && (line.StartsWith("- [ ] ",StringComparison.Ordinal) ||
+                    line.StartsWith("- [x] ",StringComparison.OrdinalIgnoreCase)))
+                {
+                    bool done=line[3]!=' ';
+                    var icon=new Run(done?"✓  ":"○  ") {FontWeight=FontWeights.SemiBold};
+                    icon.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty,"TextFillColorSecondaryBrush");
+                    var task=new Run(line[6..]);
+                    if(done) task.TextDecorations=TextDecorations.Strikethrough;
+                    paragraph.Inlines.Add(icon);
+                    paragraph.Inlines.Add(task);
+                    paragraph.Padding=new Thickness(20,0,0,0);
+                    paragraph.TextIndent=-20;
                 }
                 else if(transcript && Notes.MatchTrackLine(line) is { Success: true } track)
                 {
@@ -95,6 +117,7 @@ public partial class MainWindow
                         }
                     }
                     paragraph.Inlines.Add(words);
+                    references.AddTurn(track,paragraph);
                 }
                 else
                 {
@@ -106,16 +129,17 @@ public partial class MainWindow
                     }
                     if(!transcript && line.StartsWith('_') && line.EndsWith('_')) { line=line.Trim('_'); paragraph.FontSize=reading?14:12; paragraph.FontStyle=FontStyles.Italic; }
                     if(transcript) paragraph.Inlines.Add(new Run(line));
-                    else AddInlineText(paragraph,line);
+                    else references.Format(paragraph,line,personal);
                 }
                 doc.Blocks.Add(paragraph);
             }
+            references.Connect();
         }
         return doc;
     }
 
     // Treat notes as plain data. Style emphasis and code without loading external resources.
-    private static void AddInlineText(Paragraph paragraph,string line)
+    internal static void AddInlineText(Paragraph paragraph,string line)
     {
         int index=0;
         foreach(Match m in Regex.Matches(line,@"\*\*([^*\n]+)\*\*|\x60([^\x60\n]+)\x60|\*([^*\n]+)\*"))

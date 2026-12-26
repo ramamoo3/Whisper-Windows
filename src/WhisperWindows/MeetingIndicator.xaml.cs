@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using DockPanel = System.Windows.Controls.DockPanel;
+using Dock = System.Windows.Controls.Dock;
 
 namespace WhisperWindows;
 
@@ -22,10 +24,15 @@ public partial class MeetingIndicator : Window
     private bool _finished;
     private bool _processing;
     private string? _savedFolder;
+    private readonly MeetingAnnotations _notes=new();
+    private readonly Func<TimeSpan> _elapsed;
+    private TimeSpan? _typingAt;
 
     internal void Processing(string stage,string detail)
     {
+        SetEditor(false);
         _processing=true;
+        MarkButton.Visibility=NoteButton.Visibility=Visibility.Collapsed;
         CaptionButton.Visibility=Stop.Visibility=Halo.Visibility=RedDot.Visibility=Visibility.Collapsed;
         StageIcon.Visibility=MeetingArt.Visibility==Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         Stage.Text=stage;
@@ -36,7 +43,7 @@ public partial class MeetingIndicator : Window
 
     internal void Saved(string path,string result)
     {
-        Processing(result,"Meeting · Library");
+        Processing(result,_memo?"Memo · Library":"Meeting · Library");
         MeetingArt.Visibility=Visibility.Collapsed;
         LightHost.Width=28;
         StageIcon.Text="\uE73E";
@@ -44,6 +51,14 @@ public partial class MeetingIndicator : Window
         _savedFolder=System.IO.Path.GetDirectoryName(path);
         OpenSaved.ToolTip=_savedFolder;
     }
+
+    private Action? _readNote;
+    internal void OfferNote(Action readNote)
+    {
+        _readNote=readNote;
+        OpenNote.Visibility=Visibility.Visible;
+    }
+    private void OpenNote_Click(object sender,RoutedEventArgs e)=>_readNote?.Invoke();
 
     private void OpenSaved_Click(object sender,RoutedEventArgs e)
     {
@@ -60,10 +75,15 @@ public partial class MeetingIndicator : Window
         catch(Exception ex) when(ex is System.IO.IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { Clock.Text="Folder unavailable"; }
     }
 
-    internal MeetingIndicator(Action stop)
+    private readonly bool _memo;
+    private string RecordingLabel=>_memo?"Memo · Mic only":"Recording meeting";
+    internal MeetingIndicator(Action stop,Func<TimeSpan>? elapsed=null,bool memo=false)
     {
         _stop = stop;
+        _elapsed=elapsed??(()=>TimeSpan.Zero);
         InitializeComponent();
+        _memo=memo;
+        Title=Stage.Text=RecordingLabel;
         if (SystemParameters.HighContrast)
         {
             Stop.Foreground = System.Windows.SystemColors.ControlTextBrush;
@@ -72,19 +92,108 @@ public partial class MeetingIndicator : Window
             Shadow.Visibility = Visibility.Collapsed;
             Surface.Background = System.Windows.SystemColors.WindowBrush;
             Surface.BorderBrush = System.Windows.SystemColors.WindowTextBrush;
+            NoteInput.Background = System.Windows.SystemColors.WindowBrush;
+            NoteInput.BorderBrush = System.Windows.SystemColors.WindowTextBrush;
             Foreground = System.Windows.SystemColors.WindowTextBrush;
         }
     }
 
+    private void Mark_Click(object sender,RoutedEventArgs e)
+    {
+        if(_processing) return;
+        _notes.Mark(_elapsed());
+        UpdateNotes();
+    }
+
+    private void Note_Click(object sender,RoutedEventArgs e)
+    {
+        if(!_processing) SetEditor(Editor.Visibility!=Visibility.Visible);
+    }
+
+    private void SetEditor(bool open)
+    {
+        if(open==(Editor.Visibility==Visibility.Visible)) return;
+        // Open toward available space and keep the recording controls under
+        // the pointer. The monitor work area and Win32 bounds are in pixels.
+        var handle=new WindowInteropHelper(this).Handle;
+        if(handle!=IntPtr.Zero && GetWindowRect(handle,out var rect))
+        {
+            var work=System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+            int delta=(int)Math.Round(Editor.Height*GetDpiForWindow(handle)/96d);
+            if(open) DockPanel.SetDock(Editor,rect.Top-work.Top>=delta ? Dock.Top : Dock.Bottom);
+            if(DockPanel.GetDock(Editor)==Dock.Top)
+                SetWindowPos(handle,IntPtr.Zero,rect.Left,rect.Top+(open ? -delta : delta),0,0,0x0015);
+        }
+        Editor.Visibility=open ? Visibility.Visible : Visibility.Collapsed;
+        Height+=open ? Editor.Height : -Editor.Height;
+        NoteButton.ToolTip=open ? "Hide notes (Esc)" : "Write a timestamped note";
+        if(open) NoteInput.Focus();
+        else if(NoteInput.IsKeyboardFocused) NoteButton.Focus();
+    }
+
+    private void Note_Changed(object sender,System.Windows.Controls.TextChangedEventArgs e)
+    {
+        AddNote.IsEnabled=!string.IsNullOrWhiteSpace(NoteInput.Text);
+        if(AddNote.IsEnabled) _typingAt??=_elapsed();
+        else _typingAt=null;
+    }
+
+    private void Note_KeyDown(object sender,System.Windows.Input.KeyEventArgs e)
+    {
+        if(e.Key==Key.Enter) SaveEntry();
+        else if(e.Key==Key.Escape) SetEditor(false);
+        else return;
+        e.Handled=true;
+    }
+
+    private void SaveEntry()
+    {
+        if(_processing || !_typingAt.HasValue) return;
+        _notes.Add(_typingAt.Value,NoteInput.Text);
+        NoteInput.Clear();
+        UpdateNotes();
+    }
+
+    private void AddNote_Click(object sender,RoutedEventArgs e)
+    {
+        SaveEntry();
+        NoteInput.Focus();
+    }
+
+    private void UndoNote_Click(object sender,RoutedEventArgs e)
+    {
+        if(_processing) return;
+        _notes.Undo();
+        UpdateNotes();
+        NoteInput.Focus();
+    }
+
+    internal Action<MeetingAnnotations.Item[]>? AnnotationsChanged {get;init;}
+    private void UpdateNotes()
+    {
+        AnnotationsChanged?.Invoke(_notes.Snapshot());
+        NoteCount.Text=_notes.Count==0 ? "" : _notes.Count>99 ? " 99+" : " "+_notes.Count;
+        System.Windows.Automation.AutomationProperties.SetName(NoteButton,$"Toggle personal notes, {_notes.Count} saved on stop");
+        LastNote.Text=_notes.Count==0 ? "Enter to add · Esc to hide" : _notes.Last;
+        UndoNote.Visibility=_notes.Count==0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal string PersonalNotes()
+    {
+        // Capture unfinished text on shortcut, device failure and auto-stop.
+        SaveEntry();
+        return _notes.Markdown();
+    }
+
     internal void WarnSilent(bool silent,int secondsLeft=0)
     {
-        if(!_processing) Stage.Text=secondsLeft is >0 and <=60 ? $"Stopping in {secondsLeft}s" : silent ? "Check mic · REC" : "Recording meeting";
+        if(!_processing) Stage.Text=secondsLeft is >0 and <=60 ? $"Stopping in {secondsLeft}s" : silent ? "Check mic · REC" : RecordingLabel;
     }
 
     internal void SetTime(string time)
     {
         Clock.Text = time;
-        Title = "Recording meeting · " + time;
+        Title = RecordingLabel+" · " + time;
     }
 
     internal Action<BarPlacement>? Moved { get; set; }

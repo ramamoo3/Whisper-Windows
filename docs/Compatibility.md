@@ -1,44 +1,64 @@
-# Whisper Windows v0.63 · compatibility report
+# Windows compatibility and PC recommendations
 
-13 December 2026 · Windows desktop, English transcription
+Whisper Windows 0.65.0 · [Installation](INSTALLATION.md) · [Recording guide](Meetings.md) · [Summary models](Summary-models.md)
 
-**Best fit** is a Windows 11 x64 laptop or desktop with a current Intel or AMD CPU. A dedicated GPU is optional. Start with Base or Tiny and source excerpts on a memory-constrained PC. Try a larger speech model and local AI summaries independently after confirming that recording works.
+The desktop release targets **Windows 11 x64 on Intel or AMD**. A dedicated GPU is optional. On an unfamiliar PC, start with a short dictation and a meeting recorded with permission. Check the words, speaker changes and time to finish before trying a larger model.
 
-This assessment combines the build configuration, upstream requirements, community issue reports and local tests. There is no fleet survey, market coverage percentage or device certification.
+The installer includes the .NET runtime and checks for the Microsoft Visual C++ 2015–2022 x64 Redistributable. It can offer to install that dependency through Windows Package Manager. The PC guide checks for AVX2. Older CPUs without it may be incompatible, even with the smallest model. The package has no native ARM64, 32-bit or separate non-AVX speech build.
+
+## Recommend for my PC
+
+1. Open **Record → Recommend for my PC** or **Settings → Speech & language → Recommend for my PC**. The first-run tour also offers a balanced recommendation.
+2. Choose **Automatic / mixed**, **English only** or **25 European languages**. If you switch between languages outside the listed group, use **Automatic / mixed**.
+3. Pick a priority. **Balanced** considers recent speed. **Quick dictation** favors a responsive speech model. **Detailed meetings** considers larger local summary models. **Small downloads** favors Tiny and source excerpts.
+4. Select **Review setup**. Check the speech model, speaker labels, summary choice and download location. Use **Back** to change them, then **Apply setup** when ready.
+
+The plan proposes **one speech model** for dictation, live captions and final transcripts. Applying it resets a separate meeting recognizer to **Same as dictation** unless you change that choice during review. To use Cohere or Qwen for completed meetings and imports, see [Recording preferences](Meetings.md#recording-preferences).
+
+The guide considers available RAM, logical processors, the active device's dedicated graphics memory budget and recent speech timings when available. On fixed drives it checks free space if Windows reports it. Its 500 MB working reserve is separate from the space you need for long recordings. Close heavy apps and refresh the recommendation if resources change. A suggested configuration is an estimate. Accuracy depends on the audio and language.
+
+### Measure the active speech model
+
+- **Quick test** uses synthetic English speech. Choose English or automatic detection for this test.
+- **Test with audio file** uses the first 12 seconds or less of a local recording. Pick a clip that starts with at least two seconds of clear speech in your usual language.
+- Compare the **first pass** and **repeat**. A repeat of 2× real time means that processing ten seconds of audio took about five seconds. Test the same clip again after switching models to compare.
+
+These tests use the active dictation model. They do not measure a separate meeting model, speaker analysis, summary generation or the total time to finish a meeting. The app keeps timing data and a sample match in memory for comparison. It does not save the test transcript or upload the clip.
 
 ## Hardware guidance
 
-| Configuration | Expected behavior and first choices |
+| Situation | First choice to try |
 | --- | --- |
-| Windows 11 x64, 8 GB RAM or heavily loaded system | Try Tiny or Base, CPU, Fast or Off, and source excerpts. Close competing heavy workloads. This is a suggested starting point, not a measured minimum. |
-| Windows 11 x64, 16 GB RAM, integrated graphics | Try Base or Small, then Large v3 Turbo if responsive. Compare CPU with Automatic. Use a small summary model only when free memory permits. |
-| Windows 11 x64, 32 GB or more, dedicated GPU | Try Large v3 Turbo and Fast. Compare Detailed on difficult speech. For multi-topic summaries, start with Qwen3 4B Instruct 2507 (or Gemma 4 E2B for faster drafts). See the [model comparison](../README.md#choose-a-local-summarizer). |
-| Hybrid NVIDIA laptops, including Razer Blade | Check the active speech device in Settings while plugged in and after resume. Explicit GPU selection is available. The llama.cpp backend handles summaries separately. No Razer hardware was tested here. |
-| AMD or Intel integrated graphics | Test CPU first if Vulkan causes instability. A device being listed does not establish that a workload will complete. |
-| Windows 10, Windows on ARM, 32-bit Windows, older x64 CPUs | Outside this package’s supported target. No native ARM64, x86 or NoAvx speech binaries ship here. |
-| Managed or locked-down PCs | The unsigned installer, PowerShell uninstaller, local server or first-use downloads may be restricted by policy. Check with the administrator. |
+| Limited available RAM or disk | Whisper Tiny in the right language, Fast or Off for speakers, and Source excerpts. |
+| CPU or shared graphics | Whisper Base or, for supported European languages, Parakeet v3 Q4. Compare the same sample on both. |
+| Dedicated GPU with memory available | Try Whisper Large v3 Turbo. Check the active device after switching power modes, docking or waking the PC. |
+| Difficult two-person conversation | Compare Fast and Detailed speaker labels on the same imported file. Review interruptions by hand. |
+| Managed PC | Ask IT about the unsigned installer, PowerShell uninstaller, local model process and access to model downloads. Follow your organization's recording and storage rules. |
 
-The self-contained .NET 10 app targets win-x64. The bundled [Whisper.net runtime](https://github.com/sandrohanea/whisper.net) lists Windows 11, a Visual C++ 2022 or newer x64 redistributable and AVX, AVX2, FMA and F16C for its normal CPU path. Shipping .NET does not guarantee that each native dependency is installed.
+**Settings → Performance → Processing device** offers automatic selection, CPU and detected adapters. Automatic prefers a dedicated Vulkan GPU. Some initialization failures allow a CPU fallback. A driver crash can still close the app. If graphics are unstable, try **CPU only** and follow any restart prompt. Parakeet and Cohere use the CPU.
 
-## What the community reports tell us
-
-- [ggml issue 1437](https://github.com/ggml-org/ggml/issues/1437) reports a Vulkan crash on a Radeon 890M in a different application using ggml. This is a reason to test that hardware, not evidence of a crash rate for Whisper Windows. Recoverable initialization failures can fall back to CPU. A native driver crash can terminate the process.
-- [Microsoft’s WASAPI guidance](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) explains why PC capture depends on the shared output endpoint. Protected audio can be silent. Headphones reduce microphone echo. Check the selected output after changing docks or headsets.
+**Unload speech model when idle** defaults to five minutes on new profiles. Older profiles without this preference retain **Always ready**. A timeout can release memory between sessions and add a delay on the next use. The installer option **Use CPU transcription and source excerpts** selects CPU processing, Fast speaker analysis and quotes instead of generated prose.
 
 ## Storage and offline use
 
-The speech download is 74–547 MiB. Initial voice analysis adds roughly 31–34 MiB. Trying both modes retains the two small embeddings and one shared segmentation model. Temporary meeting audio uses ~115 MB per hour per track (16 kHz mono int16). Allow extra room for copies during moves, model replacement and installation.
+| Component | Approximate space |
+| --- | ---: |
+| One Whisper model | 74–547 MiB |
+| Parakeet v3 Q4 | 698 MB |
+| Cohere Transcribe 2 Nano | 518 MB |
+| Qwen3-ASR with its audio projector | 2.81 GB |
+| Silero voice activity detection | 2.2 MB |
+| First speaker analysis model and shared segmentation | 31–34 MiB |
+| One optional [summary model](Summary-models.md) | 1.28–9.53 GB |
+| Temporary recording audio | 115 MB per hour per track |
 
-AI summaries are optional. The build bundles llama.cpp. Download a model (1.28–5.68 GB) to the selected models folder. Allow space for both models during a switch. Notes have a separate location.
+A meeting with both mic and PC audio uses about 230 MB per hour for temporary audio. Allow extra room for files in use, downloads, replacement models and moves. **Settings → Storage & downloads** shows the notes, model and temporary folders. They may be on different drives.
 
-Once provisioned, transcription and local summaries can work offline. Test offline with the selected speech, speaker and summary models before relying on them. First use, switching to uncached models and repairing missing files need network access.
+Before going offline, complete a short recording with the exact speech, speaker and summary settings you plan to use. Some files download on first use. Try again offline, including playback if you rely on a Windows voice. Missing models, repairs and update checks need network access.
 
-## Recommended community validation
+## Check a PC before deployment
 
-Use the same consented sample across devices. Record OS build, CPU, RAM, graphics driver, active speech backend, model names, available storage, elapsed time and failures. Share only non-sensitive results.
-
-1. Test a fresh profile, a non-system drive, an upgrade with an existing personal model, and an offline restart.
-2. Compare a minute of dictation and a 30-minute two-person call. Check transcription time, speaker changes and unsupported claims against a reference.
-3. Repeat on battery and AC power, after sleep, with Bluetooth, integrated audio and a USB headset. Verify the visible timer and stop control.
-4. Measure private bytes, handles, VRAM and disk after repeated runs and after idle. Test cancellation, a failed download and low disk space. Confirm personal models and user files survive switching and uninstall.
-5. Verify keyboard-only navigation and scaling at 100%, 150% and 200%. A user with a different keyboard layout should test reassignment and conflicts.
+- Test a fresh profile and an upgrade with existing notes and model files. Confirm that the right notes folder opens.
+- Check the selected microphone and Windows playback output after changing headsets or docks. PC audio includes other apps and notifications. Headphones help reduce echo.
+- Compare a short dictation and a longer two-person call. Check transcript accuracy, speaker labels, summary claims, memory use after idle and recovery from interrupted work.
+- Test keyboard navigation, shortcut conflicts, display scaling and screen sharing with non-sensitive content. Record the Windows build, CPU, available RAM, driver, active model and timings when reporting issues. Keep private recordings and transcripts out of public reports.

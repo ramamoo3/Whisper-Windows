@@ -44,24 +44,55 @@ public partial class MainWindow
     }
 
     private TaskCompletionSource<bool>? _answer;
-    internal async Task<bool> ConfirmAsync(string title,string message,string action)
+    internal void ShowConfirmation(string title,string message,string action,string? input,bool multiline,double height)
     {
-        if(_answer!=null || _closing) return false;
-        var previous=System.Windows.Input.Keyboard.FocusedElement;
-        _answer=new(TaskCreationOptions.RunContinuationsAsynchronously);
         ConfirmTitle.Text=title;
         ConfirmDetails.Text=message;
+        if(input!=null)
+        {
+            ConfirmBox.MaxWidth=multiline?620:440;
+            ConfirmInput.AcceptsReturn=multiline;
+            ConfirmInput.MaxLength=multiline?0:72;
+            ConfirmInput.Height=multiline?Math.Clamp(height-275,120,380):36;
+            ConfirmInput.VerticalContentAlignment=multiline?VerticalAlignment.Top:VerticalAlignment.Center;
+            ConfirmInput.Text=input;
+            ConfirmInput.Visibility=Visibility.Visible;
+        }
         ConfirmAccept.Content=action;
         ConfirmAccept.SetResourceReference(ForegroundProperty,action=="Delete" ? "DeleteInk" : "TextFillColorPrimaryBrush");
         Shell.IsEnabled=false;
         Confirmation.Visibility=Visibility.Visible;
-        ConfirmCancel.Focus();
-        try { return await _answer.Task; }
+    }
+
+    internal void HideConfirmation()
+    {
+        Confirmation.Visibility=Visibility.Collapsed;
+        ConfirmBox.MaxWidth=440;
+        ConfirmInput.Visibility=Visibility.Collapsed;
+        ConfirmInput.Text="";
+        ConfirmDetails.Text="";
+        Shell.IsEnabled=true;
+    }
+
+    internal async Task<bool> ConfirmAsync(string title,string message,string action,string? input=null,Action<string>? accepted=null,bool multiline=false,string cancel="Cancel")
+    {
+        if(_answer!=null || _closing) return false;
+        var previous=System.Windows.Input.Keyboard.FocusedElement;
+        _answer=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ShowConfirmation(title,message,action,input,multiline,ActualHeight);
+        ConfirmCancel.Content=cancel;
+        if(input==null) ConfirmCancel.Focus();
+        else { ConfirmInput.Focus(); if(!multiline) ConfirmInput.SelectAll(); }
+        try
+        {
+            var ok=await _answer.Task;
+            if(ok && input!=null) accepted?.Invoke(ConfirmInput.Text.Trim());
+            return ok;
+        }
         finally
         {
-            Confirmation.Visibility=Visibility.Collapsed;
-            ConfirmDetails.Text="";
-            Shell.IsEnabled=true;
+            HideConfirmation();
+            ConfirmCancel.Content="Cancel";
             _answer=null;
             if(!_closing && previous is UIElement { IsVisible:true } control) control.Focus();
         }
@@ -142,17 +173,80 @@ public partial class MainWindow
         }
     }
 
-    private void SectionPicker_Changed(object sender,SelectionChangedEventArgs e)
+    private (Button Link,StackPanel Panel)[] SettingGroups=>[
+        (GoSpeechPanel,SpeechPanel),(GoMeetingPanel,MeetingPanel),(GoDictationPanel,DictationPanel),(GoPerformancePanel,PerformancePanel),
+        (GoPrivacyPanel,PrivacyPanel),(GoStoragePanel,StoragePanel),(GoAppearancePanel,AppearancePanel),(GoGeneralPanel,GeneralPanel)];
+    private Button? _previousSetting;
+
+    private void SettingsLink_Click(object sender,RoutedEventArgs e)=>OpenSettingsGroup((Button)sender);
+
+    internal void OpenSettingsGroup(Button? link=null)
     {
-        if(sender is not System.Windows.Controls.ComboBox {SelectedIndex: >0} picker) return;
-        var target=picker.SelectedIndex switch
+        foreach(var row in SettingGroups)
+            row.Panel.Visibility=row.Link==link ? Visibility.Visible : Visibility.Collapsed;
+        SettingsIndex.Visibility=FindSettings.Visibility=link==null?Visibility.Visible:Visibility.Collapsed;
+        BackSettings.Visibility=SettingsHeading.Visibility=link==null?Visibility.Collapsed:Visibility.Visible;
+        SettingsHeading.Text=link?.Content?.ToString()??"";
+        if(link!=null) _previousSetting=link;
+        if(link==GoPrivacyPanel) UsageToggle.IsChecked=_settings.CountUsage;
+        if(link==GoSpeechPanel) ShowHardwareGuide();
+        SettingsPage.ScrollToTop();
+        if(link!=null && SettingsPage.IsVisible) BackSettings.Focus();
+    }
+
+    private void BackSettings_Click(object sender,RoutedEventArgs e)
+    {
+        OpenSettingsGroup();
+        if(_previousSetting?.Visibility==Visibility.Visible) _previousSetting.Focus();
+        else SettingsQuery.Focus();
+    }
+
+    private void SettingsQuery_Changed(object sender,TextChangedEventArgs e)
+    {
+        if(SettingsIndex==null) return;
+        string[] terms=SettingsQuery.Text.Split(' ',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
+        SettingsPlaceholder.Visibility=SettingsQuery.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
+        int visible=0;
+        foreach(var (link,_) in SettingGroups)
         {
-            2=>InputSection, 3=>SpeechSection, 4=>DeviceSection, 5=>CleanupSection,
-            6=>MeetingSection, 7=>StorageSection, 8=>BackupSection, _=>null
-        };
-        picker.SelectedIndex=0;
-        double offset=target==null ? 0 : target.TranslatePoint(new System.Windows.Point(),SettingsPage).Y+SettingsPage.VerticalOffset-16;
-        SettingsPage.ScrollToVerticalOffset(Math.Max(0,offset));
+            string keywords=$"{link.Content} {System.Windows.Automation.AutomationProperties.GetHelpText(link)} {link.CommandParameter}";
+            bool show=terms.All(term=>keywords.Contains(term,StringComparison.OrdinalIgnoreCase));
+            link.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+            if(show) visible++;
+        }
+        SettingsEmpty.Visibility=visible==0?Visibility.Visible:Visibility.Collapsed;
+        SettingsPage.ScrollToTop();
+    }
+
+    private bool SettingsKey(System.Windows.Input.KeyEventArgs e)
+    {
+        if(!SettingsPage.IsVisible || !Shell.IsEnabled || Tour.Visibility==Visibility.Visible) return false;
+        var key=e.Key==System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+        var modifiers=System.Windows.Input.Keyboard.Modifiers;
+        if(key==System.Windows.Input.Key.Left && modifiers==System.Windows.Input.ModifierKeys.Alt && BackSettings.IsVisible)
+            BackSettings_Click(this,e);
+        else if(key==System.Windows.Input.Key.F && modifiers==System.Windows.Input.ModifierKeys.Control)
+        {
+            OpenSettingsGroup();
+            SettingsQuery.Focus();
+            SettingsQuery.SelectAll();
+        }
+        else if(SettingsQuery.IsKeyboardFocused && key==System.Windows.Input.Key.Escape) SettingsQuery.Clear();
+        else if(SettingsQuery.IsKeyboardFocused && key==System.Windows.Input.Key.Enter)
+        {
+            var link=SettingGroups.FirstOrDefault(row=>row.Link.IsVisible).Link;
+            if(link!=null) OpenSettingsGroup(link);
+        }
+        else return false;
+        return true;
+    }
+
+    private void UsageToggle_Click(object sender,RoutedEventArgs e)
+    {
+        UsageEnabled.IsChecked=UsageToggle.IsChecked;
+        CountUsage_Click(sender,e);
+        if(_settings.CountUsage!=UsageToggle.IsChecked) SettingsMessage.Text=UsageMessage.Text;
+        UsageToggle.IsChecked=_settings.CountUsage;
     }
 
     private void Switch_Click(object sender,RoutedEventArgs e)
@@ -212,8 +306,7 @@ public partial class MainWindow
             $"{model.Description} {(model.Fits(free)?"Likely to fit":"Low memory")} · {model.EstimatedGB:0.0} GB estimated, {free:0.0} GB available.";
         InstallHint.ToolTip=DownloadHint;
         InstallHint.Text=DifferentSummary && _installed!=null ? "Applying this choice removes the previous summary model after setup succeeds." :
-            model==null ? (LocalSummary.Recommended(free,GpuCapacity).Fits(free)
-                ? "Suggested · "+LocalSummary.Recommended(free,GpuCapacity).Name : "Low memory · Try source excerpts") : "";
+            model==null ? "Balanced choice · "+(BalancedSummary()?.Name.Replace("llama.cpp · ","")??"Source excerpts") : "";
     }
 
     internal static string AsrRecommendation(ulong gpu,double ram)=>gpu>=6_000_000_000 && ram>=6
@@ -224,12 +317,13 @@ public partial class MainWindow
     {
         string detail=choice switch {
             1=>"25 European languages · CPU · 698 MB.",
-            2=>"30 languages + 22 Chinese dialects · strong accent coverage · 2.8 GB download · 4–5 GB VRAM recommended.",
-            _=>"One speech model handles all three tasks."
+            2=>"30 languages + 22 Chinese dialects · 2.8 GB · chunk timing.",
+            3=>"Choose the audio language · 14 languages · 518 MB · chunk timing.",
+            _=>"One speech model for dictation, captions and transcripts."
         };
         if(choice==0) return detail;
-        if(choice==1 && PrimaryParakeet) return "Parakeet already handles dictation and captions. One copy is loaded.";
-        return detail+(choice==2 ? " "+AsrRecommendation(GpuCapacity,Notes.FreeGB()) : " Only one speech model runs at a time.");
+        if(choice==1 && PrimaryParakeet) return "Dictation, captions and meetings share one Parakeet model.";
+        return detail;
     }
 
     private SpeechDevice? _setupDevice;
@@ -350,8 +444,9 @@ public partial class MainWindow
         LibraryStatus.Text="";
         LibraryResults.Visibility=LibraryEmpty.Visibility=Visibility.Collapsed;
         LibraryPersist.Visibility=history ? Visibility.Visible : Visibility.Collapsed;
+        LibraryFilter.Visibility=history ? Visibility.Collapsed : Visibility.Visible;
         EmptyAction.Content=history ? "View recent dictations" : "Go to Record";
-        Query.ToolTip=history ? "Search dictations" : "Search meeting notes";
+        Query.ToolTip=history ? "Search dictations · Ctrl+F" : "Search titles, tasks, notes and transcripts · Ctrl+F";
         System.Windows.Automation.AutomationProperties.SetName(Files,history ? "Dictations" : "Meeting notes");
         Query.Clear();
         LibraryPage.Visibility = Visibility.Visible;
@@ -361,10 +456,16 @@ public partial class MainWindow
     }
 
     private readonly HashSet<Guid> _saving = [];
+    internal enum NoteFilter { All, Meetings, Memos, OpenTasks }
     internal sealed record Entry(string Path,string Title,bool Meeting,Dictation? Session=null)
     {
-        public string Kind => Meeting ? "Meeting" : "Quick dictation";
-        public string Glyph => Meeting ? "\uE716" : "\uE720";
+        internal NoteHeading? Heading {get;init;}
+        internal int PendingTasks {get;init;}
+        public string TaskLabel=>PendingTasks==1 ? "1 open task" : $"{PendingTasks} open tasks";
+        public Visibility TaskVisibility=>PendingTasks==0 ? Visibility.Collapsed : Visibility.Visible;
+        public string Kind => Meeting ? Heading?.Memo==true?"Voice memo":"Meeting" : "Quick dictation";
+        public string DisplayName => Heading?.Name is { Length:>0 } name ? name : Kind;
+        public string Glyph => Meeting ? Heading?.Memo==true?"\uE720":"\uE716" : "\uE720";
         public string Storage => "Session only";
         public Visibility SessionVisibility => Session == null ? Visibility.Collapsed : Visibility.Visible;
         public string DateLabel => DateTime.TryParseExact(Title[(Title.IndexOf(' ')+1)..], "yyyy-MM-dd HH-mm-ss",
@@ -375,7 +476,8 @@ public partial class MainWindow
     private sealed record CachedNote(long ModifiedTicks,long Length,string Content);
     private static readonly ConcurrentDictionary<string,CachedNote> SearchCache = new(StringComparer.OrdinalIgnoreCase);
 
-    internal static List<Entry> LibraryEntries(string folder,Dictation[] session,string query,bool history,CancellationToken token)
+    internal static List<Entry> LibraryEntries(string folder,Dictation[] session,string query,bool history,CancellationToken token,
+        NoteFilter filter=NoteFilter.All)
     {
         if (!string.IsNullOrWhiteSpace(folder))
         {
@@ -406,7 +508,13 @@ public partial class MainWindow
                 bool meeting = title.StartsWith("Meeting ",StringComparison.Ordinal);
                 if (history ? !title.StartsWith("Dictation ",StringComparison.Ordinal) : !meeting) continue;
                 if (pendingPaths.Contains(path)) continue;
-                if (!title.Contains(query,StringComparison.OrdinalIgnoreCase))
+                int open=0;
+                NoteHeading? heading=meeting ? NoteHeading.Read(path,filter==NoteFilter.OpenTasks,token,out open) : null;
+                if(meeting && (filter==NoteFilter.Meetings && heading?.Memo==true ||
+                    filter==NoteFilter.Memos && heading?.Memo!=true || filter==NoteFilter.OpenTasks && open==0)) continue;
+                if (!title.Contains(query,StringComparison.OrdinalIgnoreCase) &&
+                    !(heading?.Memo==true && "Voice memo".Contains(query,StringComparison.OrdinalIgnoreCase)) &&
+                    heading?.Name.Contains(query,StringComparison.OrdinalIgnoreCase)!=true)
                 {
                     bool matched;
                     try
@@ -417,8 +525,13 @@ public partial class MainWindow
                         if (!SearchCache.TryGetValue(path, out var cached) ||
                             cached.ModifiedTicks != modifiedTicks || cached.Length != fileLength)
                         {
-                            cached = new CachedNote(modifiedTicks, fileLength, File.ReadAllText(path));
-                            SearchCache[path] = cached;
+                            var text=File.ReadAllText(path);
+                            token.ThrowIfCancellationRequested();
+                            cached = new CachedNote(modifiedTicks, fileLength, text);
+                            // Repeated keystrokes should not retain the full
+                            // contents of an arbitrarily large notes folder.
+                            if(text.Length<=131072 && SearchCache.Count<64) SearchCache[path] = cached;
+                            else SearchCache.TryRemove(path,out _);
                         }
                         matched = cached.Content.Contains(query,StringComparison.OrdinalIgnoreCase);
                     }
@@ -429,7 +542,7 @@ public partial class MainWindow
                     }
                     if (!matched) continue;
                 }
-                result.Add(new Entry(path,title,meeting));
+                result.Add(new Entry(path,title,meeting){Heading=heading,PendingTasks=open});
             }
         }
         if (!SearchCache.IsEmpty && !string.IsNullOrWhiteSpace(folder))
@@ -443,8 +556,12 @@ public partial class MainWindow
     }
 
     private void Refresh_Click(object sender,RoutedEventArgs e) => Search();
+    private void LibraryFilter_Changed(object sender,SelectionChangedEventArgs e)
+    {
+        if(LibraryPage?.Visibility==Visibility.Visible && LibraryNav.IsChecked==true && Query!=null) Search();
+    }
     private void Search_Changed(object sender,TextChangedEventArgs e) => Search();
-    private async void Search()
+    private async void Search(string? focusPath=null)
     {
         if (_deleting) return;
         _search?.Cancel();
@@ -453,25 +570,46 @@ public partial class MainWindow
         var token = pending.Token;
         var folder = Folder;
         var query = Query.Text.Trim();
+        if(query.Length==0) SearchCache.Clear();
         try
         {
             await Task.Delay(200,token);
             var session = _history.ToArray();
             bool history=HistoryNav.IsChecked==true;
-            var entries = await Task.Run(() => LibraryEntries(folder,session,query,history,token),token);
+            var filter=history ? NoteFilter.All : (NoteFilter)LibraryFilter.SelectedIndex;
+            var entries = await Task.Run(() => LibraryEntries(folder,session,query,history,token,filter),token);
             token.ThrowIfCancellationRequested();
-            var selected = (Files.SelectedItem as Entry)?.Path;
+            var selected = focusPath??(Files.SelectedItem as Entry)?.Path;
             Files.ItemsSource = entries;
             LibraryResults.Visibility = entries.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             LibraryEmpty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            string kind=history ? "dictation" : "meeting";
+            string kind=history ? "dictation" : filter==NoteFilter.Memos ? "voice memo" : filter==NoteFilter.Meetings ? "meeting" : "note";
             EmptyTitle.Text=query.Length==0 ? $"No {kind}s yet" : $"No matching {kind}s";
             EmptyHelp.Text=query.Length>0 ? "Try another search." : history
                 ? "Find saved dictations and the last 50 from this session. Enable auto-save to keep new ones after quitting."
-                : "Record a meeting or import audio to see its transcript and notes here.";
+                : "Record a meeting, make a voice memo or import audio to see notes here.";
             LibraryStatus.Text=entries.Count switch { 0=>"", 1=>$"1 {kind}", _=>$"{entries.Count} {kind}s · newest first" };
+            if(filter==NoteFilter.OpenTasks)
+            {
+                int pendingTasks=entries.Sum(entry=>entry.PendingTasks);
+                EmptyTitle.Text=query.Length==0 ? "No open tasks" : "No matching notes with open tasks";
+                EmptyHelp.Text=query.Length==0 ? "Select All notes, open a note and choose Tasks to add a follow-up." : "Try another search or select All notes.";
+                if(pendingTasks>0) LibraryStatus.Text+=$" · {pendingTasks} open {(pendingTasks==1?"task":"tasks")}";
+            }
+            else if(filter!=NoteFilter.All && entries.Count==0) EmptyHelp.Text="Try another search or select All notes.";
             if (entries.Any(e=>e.Session!=null)) LibraryStatus.Text += " · Save session items before quitting.";
-            if (entries.Count > 0) Files.SelectedIndex = Math.Max(0,entries.FindIndex(entry=>entry.Path==selected));
+            int target=entries.FindIndex(entry=>entry.Path==selected);
+            if(focusPath!=null && target<0)
+            {
+                Files.SelectedIndex=-1;
+                ClearPreview();
+                LibraryStatus.Text="This note is outside the current Library. Choose Open folder on the recorder.";
+            }
+            else if (entries.Count > 0)
+            {
+                Files.SelectedIndex=Math.Max(0,target);
+                if(focusPath!=null) Files.ScrollIntoView(Files.SelectedItem);
+            }
             else ClearPreview();
         }
         catch (OperationCanceledException) { }
@@ -493,6 +631,7 @@ public partial class MainWindow
             return;
         }
         if (Files.SelectedItem is not Entry item) return;
+        if(item.Meeting) LibraryTemplate.SelectedIndex=item.Heading?.Memo==true ? (int)Notes.Template.Personal : Math.Max(0,NoteStyle.SelectedIndex);
         if (item.Session != null)
         {
             ShowNote(item.Session.Transcript,false);

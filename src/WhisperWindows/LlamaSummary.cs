@@ -123,12 +123,13 @@ internal static partial class LocalSummary
     {
         var bundled=Path.Combine(AppContext.BaseDirectory,"llama");
         CheckPath(bundled);
-        foreach(var name in new[]{"llama-server.exe","mtmd.dll"})
+        foreach(var name in new[]{"llama-server.exe","llama-server-impl.dll","llama.dll","mtmd.dll","ggml.dll","ggml-base.dll"})
         {
             var file=Path.Combine(bundled,name);
             if(!File.Exists(file)) throw new IOException("Reinstall Whisper Windows to restore llama.cpp.");
-            CheckPath(file);
         }
+        // Include dynamically selected CPU and GPU backends in the link check.
+        foreach(var file in Directory.EnumerateFiles(bundled)) CheckPath(file);
         return bundled;
     }
 
@@ -142,14 +143,6 @@ internal static partial class LocalSummary
             CheckPath(file);
             File.Copy(file,Path.Combine(path,name));
         }
-    }
-
-    // Qwen ASR can use the packaged server even without a summary model.
-    internal static Task WithServer(string? installed,Func<string,Task> action,CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        return action(installed!=null && File.Exists(Path.Combine(installed,"mtmd.dll")) &&
-            File.Exists(Path.Combine(installed,"llama-server.exe")) ? installed : BundledServer());
     }
 
     internal static async Task<string> InstallLlama(string root,string tag,IProgress<string> progress,CancellationToken token,string? backend=null)
@@ -297,18 +290,43 @@ internal static partial class LocalSummary
     private static readonly SemaphoreSlim ServerSlot=new(1,1);
 
     internal static Task RunLlama(string path,string tag,Func<Task> action,CancellationToken token,ServerOptions? options=null)=>
-        Host(path,options?.TestWeights??Path.Combine(path,"summary.gguf"),null,tag==Downloads[3].Name,
+        Host(options?.TestWeights??Path.Combine(path,"summary.gguf"),null,tag==Downloads[3].Name,
             (_,_,_)=>action(),token,options);
 
-    internal static async Task Host(string path,string model,string? projector,bool forceCpu,
+    internal static async Task Host(string model,string? projector,bool forceCpu,
         Func<HttpClient,string,bool,Task> action,CancellationToken token,ServerOptions? options)
     {
         await ServerSlot.WaitAsync(token);
-        try { await RunWorker(path,model,projector,forceCpu,action,token,options); }
+        try { await RunWorker(model,projector,forceCpu,action,token,options); }
         finally { ServerSlot.Release(); }
     }
 
-    private static async Task RunWorker(string path,string model,string? projector,bool forceCpu,
+    // Model folders may contain older server copies and are user-selectable.
+    // Only the current application supplies executable code and the working directory.
+    internal static ProcessStartInfo ServerStartInfo(string model,string? projector)
+    {
+        var runtime=BundledServer();
+        var info=new ProcessStartInfo(Path.Combine(runtime,"llama-server.exe"))
+            {WorkingDirectory=runtime,UseShellExecute=false,CreateNoWindow=true};
+        foreach(var name in info.Environment.Keys.Where(x=>
+            x.StartsWith("LLAMA_",StringComparison.OrdinalIgnoreCase) ||
+            x.StartsWith("HF_",StringComparison.OrdinalIgnoreCase) ||
+            x.Equals("GGML_BACKEND_PATH",StringComparison.OrdinalIgnoreCase)).ToArray())
+            info.Environment.Remove(name);
+        AddFile("--model",model);
+        if(projector!=null) AddFile("--mmproj",projector);
+        return info;
+
+        void AddFile(string option,string path)
+        {
+            var file=Path.GetFullPath(path);
+            CheckPath(file);
+            info.ArgumentList.Add(option);
+            info.ArgumentList.Add(file);
+        }
+    }
+
+    private static async Task RunWorker(string model,string? projector,bool forceCpu,
         Func<HttpClient,string,bool,Task> action,CancellationToken token,ServerOptions? options)
     {
         bool cpu=forceCpu || options?.Device=="none";
@@ -321,14 +339,9 @@ internal static partial class LocalSummary
             listener.Stop();
             var key=RandomNumberGenerator.GetHexString(32);
             var alias=RandomNumberGenerator.GetHexString(32);
-            var info=new ProcessStartInfo(Path.Combine(path,"llama-server.exe"))
-                {WorkingDirectory=path,UseShellExecute=false,CreateNoWindow=true};
-            foreach(var name in info.Environment.Keys.Where(x=>
-                x.StartsWith("LLAMA_",StringComparison.OrdinalIgnoreCase) ||
-                x.StartsWith("HF_",StringComparison.OrdinalIgnoreCase)).ToArray())
-                info.Environment.Remove(name);
+            var info=ServerStartInfo(model,projector);
             info.Environment["LLAMA_API_KEY"]=key;
-            foreach(var arg in new[]{"--model",model,"--host","127.0.0.1","--port",port.ToString(),
+            foreach(var arg in new[]{"--host","127.0.0.1","--port",port.ToString(),
                 "--alias",alias,"--offline","--no-webui","--no-slots","--parallel","1",
                 "--ctx-size",ContextSize.ToString(System.Globalization.CultureInfo.InvariantCulture),"--cache-ram","0","--threads",Math.Clamp(Environment.ProcessorCount/2,1,8).ToString()})
                 info.ArgumentList.Add(arg);
@@ -337,12 +350,7 @@ internal static partial class LocalSummary
                 info.ArgumentList.Add("--reasoning");
                 info.ArgumentList.Add("off");
             }
-            else
-            {
-                info.ArgumentList.Add("--mmproj");
-                info.ArgumentList.Add(projector);
-                if(attempt==1) info.ArgumentList.Add("--no-mmproj-offload");
-            }
+            else if(attempt==1) info.ArgumentList.Add("--no-mmproj-offload");
             if(attempt==1 || options?.Device!=null)
             {
                 info.ArgumentList.Add("--device");

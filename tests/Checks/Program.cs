@@ -6,6 +6,26 @@ using Whisper.net.LibraryLoader;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
+if(args is ["--preview-audio"]) { await PreviewChecks.Live(Check); return; }
+if(args is ["--memo-replay"]) { await NoteSharingChecks.Replay(Check); return; }
+if(args is ["--local-voices"]) { VoiceChecks.Live(); return; }
+if(args is ["--quick-test"]) { await SpeechProbeChecks.Live(); return; }
+if(args is ["--screen-privacy"]) { ScreenPrivacyChecks.Live(); return; }
+if(args is ["--gpu-startup"]) { await SpeechStartupChecks.Live(Check); return; }
+if(args is ["--gpu-standby"]) { SleepChecks.Live(Path.GetFullPath("local-data/Models"),gpu:true); return; }
+if(args is ["--standby-model",var standbyFolder]) { SleepChecks.Live(Path.GetFullPath(standbyFolder)); return; }
+if(args is ["--cohere"]) { await CohereChecks.Live(Check); return; }
+if(args is ["--compare-asr"]) { await CohereChecks.Live(Check,true); return; }
+if(args is ["--cohere-workflow"]) { CohereWorkflow.Run(); return; }
+if(args is ["--long-recording"]) { await LongRecordingChecks.Run(Check); return; }
+if(args is ["--long-call",var recording,var speakerMode,var asrEngine])
+{
+    await LongCallChecks.Run(Path.GetFullPath(recording),speakerMode,asrEngine);
+    return;
+}
+if(args is ["--pc-speed"]) { await PcGuideChecks.Live(); return; }
+if(args is ["--pc-plan"]) { PcGuideChecks.Apply(); return; }
+if(args is ["--pc-quick-ui"]) { PcGuideChecks.Apply(true); return; }
 if(args is ["--wave4-assets"])
 {
     var progress=new Progress<string>(Console.WriteLine);
@@ -62,13 +82,15 @@ if(args is ["--avx2-gate"])
         var labels=new[]{2,5,10,13}.Select(t=>SpeakerAnalysis.Match(turns,t,t+.3)).ToArray();
         if(labels.Any(l=>!l.StartsWith("Speaker ")) || labels[0]!=labels[1] || labels[2]!=labels[3] || labels[0]==labels[2])
             throw new Exception("Two-speaker regression");
+        DiarizationUpgrade.QuietFixture(detector,voice==ModelFile.Voices,Check);
     }
     return;
 }
 
 if(args is ["--wave2",var directory,var index,var weights,var device,var cache,..])
 {
-    await WaveTwo.Compare(Path.GetFullPath(directory),int.Parse(index),Path.GetFullPath(weights),device,cache=="q8_0",args.ElementAtOrDefault(6));
+    await WaveTwo.Compare(Path.GetFullPath(directory),int.Parse(index),Path.GetFullPath(weights),device,cache=="q8_0",args.ElementAtOrDefault(6),
+        args.Length>7?Enum.Parse<Notes.Template>(args[7],true):Notes.Template.Meeting);
     return;
 }
 
@@ -201,6 +223,7 @@ if(args is ["--release-live"])
     finally { File.Delete(path); }
     return;
 }
+if(args is ["--update-ui"]) { UpdateChecks.Ui(); return; }
 
 if(args is ["--storage-live"]) { await StorageChecks.Run(); return; }
 
@@ -345,6 +368,8 @@ static void Check(bool ok,string name)
 }
 
 WaveTwo.CheckCatalog(Check);
+await UpdateChecks.Run(Check);
+UninstallChecks.Run(Check);
 var releaseJson="""
 {"tag_name":"v0.63","prerelease":false,"draft":false,"assets":[{"name":"Whisper-Windows-Setup.exe","size":3,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","browser_download_url":"https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.63/Whisper-Windows-Setup.exe"}]}
 """;
@@ -404,6 +429,7 @@ Check(boundedAd.Count==2 && boundedAd[^1].Speech=="We are back.","bounded sponso
 Check(Notes.EvidenceFor("Premium subscription is recommended for safety and to support creators, while adblock piracy remains a contentious choice.",
     "I pay for Premium. It's worth paying for. Adblock piracy is a separate discussion. I recommend it too. For safety on the internet.")==null,"keep unrelated recommendations separate");
 var caps=new CaptionHistory();
+await PreviewChecks.Run(Check);
 for(int sec=0;sec<7200;sec+=3) caps.Add(TimeSpan.FromSeconds(sec),"caption "+sec);
 Check(caps.ToString().Split(Environment.NewLine).Length==60 && !caps.ToString().Contains("caption 0"),"three-minute captions after two hours");
 var audioRing=new CaptionAudio(new WaveFormat(16000,16,1));
@@ -447,13 +473,28 @@ foreach(string keep in new[]{"Friday, sorry, no tickets left.","Wednesday, Frida
     "Friday, sorry no, 4 PM.","Friday, sorry no,\nMonday.","Sorry, no, no. Very, very busy."})
     Check(Notes.Clean(keep)==keep,"preserve unrelated words and boundaries "+keep);
 var initial=new MainWindow.UserSettings {Folder="secret",ManagedId="owner",CleanupLevel=2,AutoCutoffMinutes=45,SmartEdit=true,Spellings=new(){{"aye ush","Ayush"}},ActivityDays=[usage]};
-Check(initial.IdleMinutes==0 && !initial.FollowCursor && !initial.CompactIndicator,"idle release and legacy indicators default off");
+Check(initial.IdleMinutes==5 && !initial.FollowCursor && !initial.CompactIndicator,"new profiles release speech memory after five minutes");
 initial.IdleMinutes=5;
 initial.FollowCursor=initial.CompactIndicator=true;
 var backup=MainWindow.Portable.From(initial).Export();
 var restored=new MainWindow.UserSettings {Folder="existing"};
 MainWindow.Portable.Read(backup).Apply(restored);
 Check(restored.IdleMinutes==5 && restored.CompactIndicator && restored.FollowCursor,"restore idle and indicator preferences");
+var nanoBackup=MainWindow.Portable.From(new MainWindow.UserSettings{CohereAsr=true,CohereLanguage="fr"}).Export();
+var nanoSettings=new MainWindow.UserSettings{QwenAsr=true,Parakeet=true};
+MainWindow.Portable.Read(nanoBackup).Apply(nanoSettings);
+Check(nanoSettings.CohereAsr && !nanoSettings.QwenAsr && !nanoSettings.Parakeet && nanoSettings.CohereLanguage=="fr",
+    "restore a separate Cohere meeting engine with its own language");
+var oldMeeting=System.Text.Json.Nodes.JsonNode.Parse(backup)!.AsObject();
+oldMeeting.Remove("CohereAsr");
+oldMeeting.Remove("CohereLanguage");
+oldMeeting["Parakeet"]=true;
+MainWindow.Portable.Read(oldMeeting.ToJsonString()).Apply(nanoSettings);
+Check(nanoSettings.Parakeet && !nanoSettings.CohereAsr && nanoSettings.CohereLanguage=="fr",
+    "older meeting preferences replace Nano and preserve its language for later");
+oldMeeting["CohereLanguage"]="auto";
+try { MainWindow.Portable.Read(oldMeeting.ToJsonString()); throw new Exception("Accepted invalid Cohere language"); }
+catch(InvalidDataException) { Check(true,"reject unsupported automatic language selection for Cohere"); }
 restored.MigrateIndicatorOptions();
 Check(restored.OverlayPosition=="Cursor" && restored.OverlayStyle=="Frosted" && restored.IndicatorTheme=="TheOG" &&
     !restored.CompactIndicator && !restored.FollowCursor,"migrate legacy settings once into independent indicator controls");
@@ -484,6 +525,7 @@ try
     await WaveThree.Checks(sandbox,Check);
     await WaveFour.Checks(sandbox,Check);
     var savedNote=Path.Combine(sandbox,"Whisper Meeting 2026-12-12 17-12-12 "+Guid.NewGuid().ToString("N")+".md");
+    NoteSharingChecks.Run(savedNote,Check);
     File.WriteAllText(savedNote,"test");
     var selectedNote=new MainWindow.Entry(savedNote,"Meeting",true);
     Check(MainWindow.CanRemove(sandbox,selectedNote) && !MainWindow.CanRemove(Path.Combine(sandbox,"other"),selectedNote),"only listed notes in the active folder are eligible");
@@ -564,6 +606,21 @@ finally {Directory.Delete(sandbox,true);}
 List<SpeakerAnalysis.Turn> ranges=[new(0,2,"Speaker 1"),new(1.6,3,"Speaker 2"),new(3,5,"Speaker 1")];
 Check(SpeakerAnalysis.MatchWord(ranges,1,1.65)=="Speaker 1" && SpeakerAnalysis.MatchWord(ranges,1.6,2)=="overlap",
     "resolve edge overlap only with a clear central voice");
+DiarizationUpgrade.Checks(Check);
+MeetingBookmarks.Checks(Check);
+SnippetChecks.Run(Check);
+SummarySpeechChecks.Run(Check);
+ExportChecks.Run(Check);
+PcGuideChecks.Checks(Check);
+SpeechProbeChecks.Run(Check);
+ScreenPrivacyChecks.Run(Check);
+SpeechStartupChecks.Run(Check);
+SleepChecks.Run(Check);
+StandbyChecks.Run(Check);
+CohereChecks.Run(Check);
+ModelStorageChecks.Run(Check);
+FollowUpChecks.Run(Check);
+WorkflowChecks.Run(Check);
 Check(SpeakerAnalysis.Match(ranges,0,1)=="Speaker 1" && SpeakerAnalysis.Match(ranges,1.6,1.9)=="overlap","speaker and simultaneous voices");
 Check(SpeakerAnalysis.Match(ranges,2.6,3.2)=="unknown" && SpeakerAnalysis.Match(ranges,7,8)=="unknown","ambiguous and unsupported times stay unknown");
 List<SpeakerAnalysis.Turn> pauseRanges=[new(0,1,"Speaker 1"),new(0.1,1.1,"Speaker 2"),new(2.05,2.5,"Speaker 3")];
@@ -586,6 +643,7 @@ Check(Notes.Relabel(reviewNote,firstTurn,"Speaker 2",false).Contains("PC · Spea
 Check(Notes.Passages(updatedNote.Split("## Transcript")[1])[0].Speech=="Hello.","manual names excluded from summary input");
 try { Notes.Relabel(reviewNote,firstTurn,"Bad\nlabel",false); throw new Exception(); }
 catch(ArgumentException) { Check(true,"prevent label injection"); }
+await ClipboardPrivacyChecks.Run(Check);
 Check(!TranscriptClipboard.HasWords(".") && !TranscriptClipboard.HasWords(" …?! ") &&
     !TranscriptClipboard.HasWords(Notes.Clean("Umm.")), "reject punctuation-only dictation before copying");
 Check(TranscriptClipboard.HasWords("7") && TranscriptClipboard.HasWords("I."), "keep short words and numbers");
@@ -606,12 +664,8 @@ Check(!await TranscriptClipboard.CopyAsync("Report", _ => throw busy, () => "Rep
 Check(!await TranscriptClipboard.MatchesAsync("Report", () => "New item", default),
     "detect replacement during paste target validation");
 
-Check(MainWindow.SpeechAdvice(SpeechDevice.Cpu,3,4,null).Meeting.Contains("Source excerpts") &&
-    MainWindow.SpeechAdvice(SpeechDevice.Cpu,16,8,.92).Speed.Contains("Tiny English"),"low-memory and measured slow speech guidance");
 var integrated = new SpeechDevice("i","Integrated",0,false,16000000000,"Vulkan0");
 var dedicated = new SpeechDevice("d","Dedicated",1,true,8000000000,"Vulkan1");
-Check(MainWindow.SpeechAdvice(dedicated,24,16,.12).Meeting.Contains("Large v3 Turbo") &&
-    !MainWindow.SpeechAdvice(integrated,24,16,null).Meeting.Contains("Large v3 Turbo"),"shared GPU memory is not dedicated speech memory");
 SpeechDevice[] hybrid = [SpeechDevice.Auto, integrated, dedicated, SpeechDevice.Cpu];
 Check(SpeechDevice.Candidates(hybrid,"auto").SequenceEqual([dedicated,integrated,SpeechDevice.Cpu]),
     "dedicated GPU ahead of integrated even when integrated is device zero");
@@ -925,13 +979,12 @@ Check(nullFallback==bc,"overlay null target falls back to BottomCenter");
 var profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 var logEntry=AppLog.FormatEntry(new DateTimeOffset(2026,12,19,8,0,0,TimeSpan.Zero),"Test",new IOException($"Failed at {profile}\\secret.txt"),"Note");
 Check(!logEntry.Contains(profile,StringComparison.OrdinalIgnoreCase) && logEntry.Contains("%USERPROFILE%\\secret.txt") && logEntry.Contains("[Test]"),"AppLog redacts user profile path");
-var unicodeInputs=PasteTarget.BuildUnicodeInputs("Hi\r\n\tA");
-Check(unicodeInputs.Length==10
+var unicodeInputs=PasteTarget.BuildUnicodeInputs("HiA");
+Check(unicodeInputs.Length==6
     && unicodeInputs[0].Data.Keyboard.ScanCode=='H' && unicodeInputs[0].Data.Keyboard.Flags==0x0004
     && unicodeInputs[1].Data.Keyboard.Flags==0x0006
-    && unicodeInputs[4].Data.Keyboard.VirtualKey==0x0D
-    && unicodeInputs[6].Data.Keyboard.VirtualKey==0x09
-    && unicodeInputs[8].Data.Keyboard.ScanCode=='A',"BuildUnicodeInputs maps text, newlines, tabs, and skips bare CR");
+    && unicodeInputs[4].Data.Keyboard.ScanCode=='A'
+    && PasteTarget.BuildUnicodeInputs("Hi\r\n\tA").Length==0,"direct typing only emits Unicode, never Enter or Tab");
 var dtJson=MainWindow.Portable.From(new MainWindow.UserSettings{DirectType=true}).Export();
 Check(MainWindow.Portable.Read(dtJson).DirectType==true,"portable preferences roundtrip DirectType");
 var dtLegacy=System.Text.Json.Nodes.JsonNode.Parse(dtJson)!.AsObject();
@@ -945,6 +998,14 @@ try
     var seed=new MainWindow.UserSettings{CleanupLevel=3,DirectType=true,Spellings=new(){{"aye ush","Ayush"}}};
     Check(MainWindow.WriteSettingsBytes(settingsDir,System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(seed)),"WriteSettingsBytes succeeds");
     Check(File.Exists(Path.Combine(settingsDir,"settings.lastgood.json")),"WriteSettingsBytes maintains settings.lastgood.json");
+    Check(MainWindow.IsSettingsPath(settingsDir,Path.Combine(settingsDir,"Settings.LastGood.JSON")) &&
+        MainWindow.IsSettingsPath(settingsDir,Path.Combine(settingsDir,"settings.json")) &&
+        !MainWindow.IsSettingsPath(settingsDir,Path.Combine(settingsDir,"export.json")),"prevent overwriting settings or recovery file during export");
+    using(var busyBackup=File.Open(Path.Combine(settingsDir,"settings.lastgood.json"),FileMode.Open,FileAccess.Read,FileShare.None))
+    {
+        Check(MainWindow.WriteSettingsBytes(settingsDir,System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new MainWindow.UserSettings{CleanupLevel=2})) &&
+            MainWindow.LoadSettingsFrom(settingsDir,out _).CleanupLevel==2,"locked recovery copy cannot undo a committed live settings change");
+    }
     File.WriteAllText(Path.Combine(settingsDir,"settings.json"),"{broken json");
     var rec=MainWindow.LoadSettingsFrom(settingsDir,out var recNotice);
     Check(rec.CleanupLevel==3 && rec.DirectType && rec.Spellings.GetValueOrDefault("aye ush")=="Ayush"
@@ -1060,6 +1121,27 @@ try
         Check(recovered.Elapsed.TotalSeconds is >=0.95 and <=1.05,"recovered meeting reports accurate duration from sidecar");
     }
     Check(Meeting.FindRecoverableSessions(recDir).Length==0,"disposing recovered meeting cleans up both .pcm and .meta.json");
+    using(var memo=new Meeting(recDir,new Fake(stereo48,oneSec),null,(int)Notes.Template.Personal,3,memo:true))
+    {
+        memo.PreserveAudio();
+        var comments=new MeetingAnnotations();
+        comments.Add(TimeSpan.FromMilliseconds(300),"Private reminder");
+        comments.Mark(TimeSpan.FromMilliseconds(900));
+        await memo.SaveAnnotations(comments.Snapshot());
+        Check(Meeting.FindRecoverableSessions(recDir).Single().Annotations?.Length==2,"submitted notes and bookmarks checkpoint during capture");
+        comments.Undo();
+        _=memo.SaveAnnotations(comments.Snapshot());
+        await memo.Stop();
+    }
+    var memoSession=Meeting.FindRecoverableSessions(recDir).Single();
+    Check(memoSession.Memo && memoSession.Tracks is [{Label:"Mic"}] && memoSession.VoiceMode==3 &&
+        memoSession.Template==(int)Notes.Template.Personal,"mic-only voice memo keeps recovery metadata");
+    using(var restoredMemo=new Meeting(memoSession))
+        Check(restoredMemo.RecoveredNotes.Contains("Private reminder") && !restoredMemo.RecoveredNotes.Contains("Bookmark"),
+            "recovery waits for the latest undo, then restores only submitted comments");
+    Check(Directory.GetFiles(recDir).Length==0,"recovered voice memo leaves no annotation sidecars");
+    Check(!MeetingAnnotations.Recover([new(TimeSpan.Zero,"ok\n## Transcript\n<!-- whisper-draft 123 -->")]).Contains(Notes.Divider),
+        "tampered recovery text cannot inject a transcript section");
 
     using(var m2=new Meeting(recDir,null,()=>new Fake(stereo48,oneSec)))
     {
@@ -1068,6 +1150,15 @@ try
     }
     var s2=Meeting.FindRecoverableSessions(recDir);
     Check(s2.Length==1,"second recoverable session created");
+    using(var later=new Meeting(recDir,null,()=>new Fake(stereo48,oneSec)))
+    {
+        later.PreserveAudio();
+        await later.Stop();
+    }
+    var remaining=Meeting.FindRecoverableSessions(recDir,new HashSet<string>{s2[0].SessionId});
+    Check(remaining.Length==1 && remaining[0].SessionId!=s2[0].SessionId,"deferring one recording still offers the next recovery");
+    Meeting.DiscardRecovery(remaining.Single());
+    Check(Meeting.FindRecoverableSessions(recDir).Single().SessionId==s2[0].SessionId,"deferred recording remains for next launch");
     Meeting.DiscardRecovery(s2[0]);
     Check(Meeting.FindRecoverableSessions(recDir).Length==0,"DiscardRecovery removes both .pcm and .meta.json");
 }

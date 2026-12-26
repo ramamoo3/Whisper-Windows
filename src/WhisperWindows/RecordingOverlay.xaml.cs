@@ -11,7 +11,7 @@ using WinForms = System.Windows.Forms;
 
 namespace WhisperWindows;
 
-internal enum OverlayResult { PasteSent, Copied, TranscriptReady, TooShort, NoSignal, NoSpeech }
+internal enum OverlayResult { PasteSent, Copied, TranscriptReady, TooShort, NoSignal, NoSpeech, CheckClipboard }
 
 public partial class RecordingOverlay : Window
 {
@@ -366,6 +366,7 @@ public partial class RecordingOverlay : Window
             OverlayResult.TooShort => ("Too short", "Hold the shortcut longer. Nothing copied."),
             OverlayResult.NoSignal => ("Check mic", "No microphone signal. Nothing copied."),
             OverlayResult.NoSpeech => ("No words", "No words recognized. Nothing copied."),
+            OverlayResult.CheckClipboard => ("Check copy", "Copy unconfirmed. Check the clipboard."),
             _ => ("See recent", "Copy unconfirmed. Open Record, then Recent dictations to retry.")
         };
         _statusText = label;

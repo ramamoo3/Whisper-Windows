@@ -1,4 +1,5 @@
 <Window x:Class="WhisperWindows.ReadingWindow"
+ xmlns:local="clr-namespace:WhisperWindows"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="Meeting notes  ·  Reading mode" WindowStartupLocation="CenterOwner" MinWidth="420" MinHeight="340"
@@ -9,11 +10,27 @@
   <DockPanel Margin="24,16,24,12">
    <Button DockPanel.Dock="Right" Content="Done" Padding="16,5" Click="Done_Click" ToolTip="Close reading mode (Esc)"/>
    <WrapPanel x:Name="Actions">
+    <Button Content="Top" Click="Top_Click" Margin="0,0,8,4" ToolTip="Back to the top of the note"/>
+    <Button x:Name="JumpTranscript" Content="Transcript" Click="JumpTranscript_Click" Margin="0,0,8,4"/>
+    <Button x:Name="ShowFind" Content="Find" Click="ShowFind_Click" Margin="0,0,8,4" ToolTip="Search transcript by words or speaker (Ctrl+F)"/>
     <Button Content="Edit speaker" Click="EditSpeaker_Click" Margin="0,0,8,0" ToolTip="Click a transcript turn, then edit its speaker"/>
     <Button Content="Correct text" Click="Correct_Click" ToolTip="Select a transcript phrase to replace it and learn the spelling"/>
    </WrapPanel>
   </DockPanel>
   <StackPanel Grid.Row="1" Margin="22,0,22,4">
+   <local:SummaryPlayer x:Name="ReaderAudio" Margin="0,0,0,4"/>
+   <StackPanel x:Name="FindBar" Visibility="Collapsed" Margin="0,0,0,6">
+    <DockPanel>
+     <Button DockPanel.Dock="Right" Content="Close" Click="CloseFind_Click" Margin="6,0,0,0"/>
+     <Button DockPanel.Dock="Right" x:Name="FindNext" Content="Next" Click="FindNext_Click" Margin="6,0,0,0" ToolTip="Next match (Enter)"/>
+     <Button DockPanel.Dock="Right" x:Name="FindPrevious" Content="Previous" Click="FindPrevious_Click" Margin="6,0,0,0" ToolTip="Previous match (Shift+Enter)"/>
+     <TextBox x:Name="Query" TextChanged="QueryChanged" MaxLength="200" AutomationProperties.Name="Find words in the transcript" ToolTip="Find words in the transcript"/>
+    </DockPanel>
+    <WrapPanel Margin="0,6,0,0">
+     <ComboBox x:Name="FindSpeaker" MaxWidth="250" SelectionChanged="SpeakerChanged" AutomationProperties.Name="Filter by speaker"/>
+     <TextBlock x:Name="ResultCount" Margin="10,0,0,0" VerticalAlignment="Center" Style="{StaticResource Secondary}" AutomationProperties.LiveSetting="Polite"/>
+    </WrapPanel>
+   </StackPanel>
    <StackPanel x:Name="Editing" Visibility="Collapsed">
     <TextBlock x:Name="EditLabel" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,6"/>
     <DockPanel>
@@ -25,7 +42,7 @@
    </StackPanel>
    <TextBlock x:Name="Notice" TextWrapping="Wrap" Style="{StaticResource Secondary}" AutomationProperties.LiveSetting="Polite"/>
   </StackPanel>
-  <RichTextBox x:Name="Article" Grid.Row="2" IsReadOnly="True" IsReadOnlyCaretVisible="True" IsUndoEnabled="False" IsDocumentEnabled="False"
+  <RichTextBox x:Name="Article" Grid.Row="2" IsReadOnly="True" IsReadOnlyCaretVisible="True" IsUndoEnabled="False" IsDocumentEnabled="True" IsInactiveSelectionHighlightEnabled="True"
                MaxWidth="844" Background="Transparent" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                Padding="32,22,32,48" BorderThickness="0" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Meeting notes">
    <RichTextBox.Template><ControlTemplate TargetType="RichTextBox"><ScrollViewer x:Name="PART_ContentHost" Focusable="False"/></ControlTemplate></RichTextBox.Template>

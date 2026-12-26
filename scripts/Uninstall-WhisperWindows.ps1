@@ -1,12 +1,121 @@
 # Per-user removal. Build-Setup embeds the package file list below.
 # No administrator access, wildcard deletes, recursive deletes or external model library operations.
-param([switch]$Silent)
+param([switch]$Silent,[ValidateRange(0,2147483647)][int]$WaitForExit=0)
 $packageList = @'
 __WHISPER_PACKAGE_FILES__
 '@
 $runtimeHashes = @'
 __WHISPER_RUNTIME_HASHES__
 '@
+
+$script:WhisperProgress = $null
+function Show-WhisperProgress([string]$Text) {
+    if (!$script:WhisperProgress) {
+        $form = [Windows.Forms.Form]::new()
+        $form.Text = 'Uninstall Whisper Windows'
+        $form.StartPosition = 'CenterScreen'
+        $form.FormBorderStyle = 'FixedDialog'
+        $form.ControlBox = $false
+        $form.ClientSize = [Drawing.Size]::new(420,110)
+        $form.Font = [Drawing.Font]::new('Segoe UI',10)
+        $label = [Windows.Forms.Label]::new()
+        $label.SetBounds(22,19,380,42)
+        $bar = [Windows.Forms.ProgressBar]::new()
+        $bar.SetBounds(22,69,376,14)
+        $bar.Style = 'Marquee'
+        $form.Controls.AddRange(@($label,$bar))
+        $script:WhisperProgress = @{Form=$form;Label=$label}
+        $form.Show()
+    }
+    $script:WhisperProgress.Label.Text = $Text
+    [Windows.Forms.Application]::DoEvents()
+}
+
+function Close-WhisperProgress {
+    if ($script:WhisperProgress) {
+        $script:WhisperProgress.Form.Dispose()
+        $script:WhisperProgress = $null
+    }
+}
+
+function Get-WhisperDigest([string]$File) {
+    if (!$script:WhisperProgress) {
+        return (Get-FileHash -LiteralPath $File -Algorithm SHA256 -ErrorAction Stop).Hash
+    }
+    # Keep the marquee and the window alive while verifying multi-GB weights.
+    $stream=[IO.File]::OpenRead($File)
+    $sha=$null
+    try {
+        $sha=[Security.Cryptography.SHA256]::Create()
+        $buffer=[byte[]]::new([int][Math]::Min([long]4194304,[Math]::Max([long]1,$stream.Length)))
+        while (($read=$stream.Read($buffer,0,$buffer.Length)) -gt 0) {
+            [void]$sha.TransformBlock($buffer,0,$read,$buffer,0)
+            [Windows.Forms.Application]::DoEvents()
+        }
+        [void]$sha.TransformFinalBlock($buffer,0,0)
+        return [BitConverter]::ToString($sha.Hash).Replace('-','')
+    } finally {
+        if ($sha) { $sha.Dispose() }
+        $stream.Dispose()
+    }
+}
+
+function Test-WhisperStartup([string]$Command,[string]$Executable) {
+    $value=$Command.Trim()
+    return $value -eq $Executable -or $value -eq ('"'+$Executable+'"') -or
+        $value -eq ('"'+$Executable+'" --background')
+}
+
+function Get-WhisperFileStamp([string]$Path) {
+    $item = [IO.FileInfo]::new($Path)
+    if (!$item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
+    return "$($item.Length)-$($item.CreationTimeUtc.Ticks)-$($item.LastWriteTimeUtc.Ticks)"
+}
+
+function Test-WhisperRunning {
+    return $null -ne (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue)
+}
+
+function Wait-WhisperShutdown([int]$RequestedProcess,[switch]$Quiet) {
+    if ($RequestedProcess -gt 0) {
+        # The in-app action starts this script and then closes gracefully.
+        $target=Get-Process -Id $RequestedProcess -ErrorAction SilentlyContinue
+        if ($target -and $target.ProcessName -eq 'WhisperWindows') {
+            # Only a successfully started script asks the parent to exit.
+            # A missing handshake from an older caller is harmless.
+            $ready=$null
+            try {
+                if ([Threading.EventWaitHandle]::TryOpenExisting('Local\WhisperWindows.UninstallReady.'+$RequestedProcess,[ref]$ready)) {
+                    [void]$ready.Set()
+                }
+            } catch [UnauthorizedAccessException] { }
+            finally { if ($ready) { $ready.Dispose() } }
+            if (!$Quiet) { Show-WhisperProgress 'Waiting for Whisper Windows to close...' }
+            try {
+                for ($i=0; $i -lt 150 -and !$target.WaitForExit(200); $i++) {
+                    if (!$Quiet) { [Windows.Forms.Application]::DoEvents() }
+                }
+            } finally { $target.Dispose(); Close-WhisperProgress }
+        }
+    } elseif (Test-WhisperRunning) {
+        if (!$Quiet -and [Windows.Forms.MessageBox]::Show(
+            'Close Whisper Windows to continue? Save any unsaved dictations and finish recording first.',
+            'Uninstall Whisper Windows','YesNo','Question','Button2') -ne 'Yes') { return $false }
+        $evt = $null
+        if ([Threading.EventWaitHandle]::TryOpenExisting('Local\WhisperWindows.Shutdown',[ref]$evt)) {
+            try { [void]$evt.Set() } finally { $evt.Dispose() }
+            if (!$Quiet) { Show-WhisperProgress 'Waiting for Whisper Windows to close...' }
+            try {
+                for ($i=0; $i -lt 75 -and (Test-WhisperRunning); $i++) {
+                    if (!$Quiet) { [Windows.Forms.Application]::DoEvents() }
+                    Start-Sleep -Milliseconds 200
+                }
+            } finally { Close-WhisperProgress }
+        }
+    }
+    if (Test-WhisperRunning) { throw 'Whisper Windows is still open. Finish recording and quit it from the notification area. Then try Uninstall again.' }
+    return $true
+}
 
 function Assert-WhisperPath([string]$Path) {
     if (![IO.Path]::IsPathRooted($Path) -or $Path -notmatch '^[a-zA-Z]:[\\/]' -or $Path.Substring(2).Contains(':')) {
@@ -62,12 +171,12 @@ function Get-WhisperInstallPlan([string]$Install, [string]$List, [string]$Runtim
         if ($line -notmatch '^([0-9a-f]{64}) (LICENSE|llama\\[^\\/:]+)$') { throw 'Invalid runtime file list.' }
         $digest = $Matches[1]
         $path = Get-WhisperPackagePaths $Install $Matches[2] -IncludeMissing
-        $paths[$path] = [IO.File]::Exists($path) -and (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash -eq $digest
+        $paths[$path] = [IO.File]::Exists($path) -and (Get-WhisperDigest $path) -eq $digest
     }
     return @{ Files = @($paths.Keys | Where-Object { $paths[$_] }); Paths = @($paths.Keys) }
 }
 
-function Get-WhisperDataPlan([string]$Data) {
+function Get-WhisperDataPlan([string]$Data,[switch]$PersonalOnly) {
     Assert-WhisperPath $Data
     $default = [IO.Path]::Combine($Data,'Notes')
     $folders = @($default)
@@ -110,54 +219,53 @@ function Get-WhisperDataPlan([string]$Data) {
             }
         } catch { $warnings += "Some notes could not be checked in $folder." }
     }
-    foreach ($sub in 'Models','Temp') {
-        $folder = [IO.Path]::Combine($Data,$sub)
-        Assert-WhisperPath $folder
-        if (![IO.Directory]::Exists($folder)) { continue }
+    $folder = [IO.Path]::Combine($Data,'Temp')
+    Assert-WhisperPath $folder
+    if ([IO.Directory]::Exists($folder)) {
         foreach ($file in [IO.Directory]::EnumerateFiles($folder)) {
             $name = [IO.Path]::GetFileName($file)
             if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { continue }
-            if ($sub -eq 'Models' -and $name -match '^(ggml-(large-v3-turbo-q5_0|small\.en|base\.en|tiny\.en)\.bin|wespeaker_en_voxceleb_resnet34\.onnx|3dspeaker_speech_campplus_sv_en_voxceleb_16k\.onnx|pyannote-segmentation-3\.0\.onnx)((\.[a-f0-9]{32})?\.download|\.part)?$') {
-                $plan.Models += $file
-            }
-            if ($sub -eq 'Temp' -and $name -cmatch '^WhisperUpdate-[a-f0-9]{32}\.exe$') { $plan.Models += $file }
-            if ($sub -eq 'Temp' -and $name -match '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\.pcm$') {
+            if ($name -cmatch '^WhisperUpdate-[a-f0-9]{32}\.exe(\.part)?$') { $plan.Models += $file }
+            if ($name -match '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\.pcm$') {
                 $plan.Audio += $file
                 $meta = $file + '.meta.json'
                 if ([IO.File]::Exists($meta)) { Assert-WhisperPath $meta; $plan.AudioMetadata += $meta }
             }
         }
     }
-    if ($config.ModelFolder -and [IO.Path]::GetFileName($config.ModelFolder) -eq 'Whisper Windows Models') {
+    # A user can edit a note while the dialog is open or while large weights
+    # are being verified. A changed selection needs fresh confirmation.
+    $plan.PersonalStamps=@{}
+    foreach ($file in $plan.Meeting + $plan.Dictation + $plan.Audio + $plan.AudioMetadata) {
+        $plan.PersonalStamps[$file]=Get-WhisperFileStamp $file
+    }
+    $plan.Warnings=$warnings
+    if ($config.ModelFolder -is [string] -and $config.ModelFolder) {
         try {
             Assert-WhisperPath $config.ModelFolder
-            if ([IO.Directory]::Exists($config.ModelFolder)) {
-                $plan.ModelDirs += $config.ModelFolder
-                $hashes = @{
-                    'ggml-large-v3-turbo-q5_0.bin'='394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'
-                    'ggml-small.en.bin'='c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d'
-                    'ggml-base.en.bin'='a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002'
-                    'ggml-tiny.en.bin'='921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f'
-                    'wespeaker_en_voxceleb_resnet34.onnx'='6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8'
-                    '3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx'='98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5'
-                    'pyannote-segmentation-3.0.onnx'='220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079'
-                }
-                foreach ($partial in [IO.Directory]::EnumerateFiles($config.ModelFolder,'*.download')) {
-                    $leaf = [IO.Path]::GetFileName($partial)
-                    if ($leaf -match '^(.+)\.[0-9a-f]{32}\.download$' -and $hashes.ContainsKey($Matches[1])) {
-                        Assert-WhisperPath $partial
-                        $plan.Models += $partial
-                    }
-                }
-                foreach ($name in $hashes.Keys) {
-                    $file = [IO.Path]::Combine($config.ModelFolder,$name)
-                    if ([IO.File]::Exists($file+'.part')) { Assert-WhisperPath ($file+'.part'); $plan.Models += ($file+'.part') }
-                    if (![IO.File]::Exists($file)) { continue }
-                    Assert-WhisperPath $file
-                    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $hashes[$name]) { $plan.Models += $file }
-                }
-            }
-        } catch { $warnings += 'Could not verify some custom models. Unverified files will be kept.' }
+            $modelFolder=[IO.Path]::GetFullPath($config.ModelFolder).TrimEnd('\')
+            if ([IO.Path]::GetFileName($modelFolder) -eq 'Whisper Windows Models') { $plan.CustomModels=$modelFolder }
+        } catch { $plan.Warnings += 'Custom model location unavailable or unsafe. Its files will be kept.' }
+    }
+    if (!$PersonalOnly) { Add-WhisperModels $plan $Data }
+    return $plan
+}
+
+function Add-WhisperModels($Plan,[string]$Data) {
+    $warnings=$Plan.Warnings
+    $modelRoots=@([IO.Path]::Combine($Data,'Models'))
+    if ($Plan.CustomModels) { $modelRoots += $Plan.CustomModels }
+    $hashes = @{
+        'ggml-large-v3-turbo-q5_0.bin'='394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'
+        'ggml-small.en.bin'='c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d'
+        'ggml-base.en.bin'='a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002'
+        'ggml-base.bin'='60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe'
+        'ggml-tiny.bin'='be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21'
+        'ggml-tiny.en.bin'='921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f'
+        'wespeaker_en_voxceleb_resnet34.onnx'='6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8'
+        '3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx'='98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5'
+        'pyannote-segmentation-3.0.onnx'='220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079'
+        'silero_vad.onnx'='f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31'
     }
     # Only exact meeting model assets belong to us. A damaged or partial
     # installation must not prevent cleanup of its other verified members.
@@ -165,36 +273,42 @@ function Get-WhisperDataPlan([string]$Data) {
         'Qwen3-ASR-1.7B-Q8_0.gguf'='cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d'
         'mmproj-Qwen3-ASR-1.7B-BF16.gguf'='bcce9cc8214aa8b853e379df109f9c809d65857e2f20e26603d600a89f0e0ec2'
     }
+    $cohereFiles=@{
+        'decoder.onnx'='0550d6079c2e8e8dcf459efc915d31592a711d627bf4e480d1ae7bb74d160a4f'
+        'decoder.onnx.data'='edcf36a57a2e885e1c1b0af3748481a068bc768226ec23b06d9307e14482a866'
+        'encoder.onnx'='c4ef6ee9a3f15c99b3ee709de848e1336fc1cc4d64480ab2edae7abecf9bf76c'
+        'encoder.onnx.data'='3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece'
+        'LICENSE'='cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'
+        'NOTICE.md'='032d6b7202b96d6f708662346551715ecb09d52557b560efaf6a09ece9ff9701'
+        'tokens.txt'='21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899'
+    }
     $parakeetFiles=@{
         'encoder.onnx'='7ba528101e57769816216e35cbb3fb4fdeaac18b01eed54cc4e97d8fc01e43b5'
         'decoder.int8.onnx'='0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5'
         'joiner.int8.onnx'='cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98'
         'tokens.txt'='d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d'
     }
-    $modelRoots=@([IO.Path]::Combine($Data,'Models'))
-    if ($config.ModelFolder -and [IO.Path]::GetFileName($config.ModelFolder) -eq 'Whisper Windows Models') {
-        $modelRoots+=$config.ModelFolder
-    }
     foreach ($rootPath in $modelRoots) {
         try {
             Assert-WhisperPath $rootPath
             if (![IO.Directory]::Exists($rootPath)) { continue }
-            $vad=[IO.Path]::Combine($rootPath,'silero_vad.onnx')
-            Assert-WhisperPath $vad
-            if ([IO.File]::Exists($vad+'.part')) { Assert-WhisperPath ($vad+'.part'); $plan.Models += ($vad+'.part') }
-            if ([IO.File]::Exists($vad) -and (Get-FileHash -LiteralPath $vad -Algorithm SHA256).Hash -eq 'f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31') {
-                $plan.Models+=$vad
-            }
-            foreach ($partial in [IO.Directory]::EnumerateFiles($rootPath,'silero_vad.onnx.*.download')) {
-                if ([IO.Path]::GetFileName($partial) -match '^silero_vad\.onnx\.[a-f0-9]{32}\.download$') {
-                    Assert-WhisperPath $partial
-                    $plan.Models+=$partial
+            $plan.ModelDirs += $rootPath
+            foreach ($file in [IO.Directory]::EnumerateFiles($rootPath)) {
+                $leaf=[IO.Path]::GetFileName($file)
+                if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { continue }
+                if ($hashes.ContainsKey($leaf)) {
+                    if ((Get-WhisperDigest $file) -eq $hashes[$leaf]) { $plan.Models += $file }
+                } elseif ($leaf -match '^(.+)\.([a-f0-9]{32}\.download|part)$' -and $hashes.ContainsKey($Matches[1])) {
+                    $plan.Models += $file
+                } elseif ($rootPath -ne $Plan.CustomModels -and $leaf -match '^(.+)\.download$' -and $hashes.ContainsKey($Matches[1])) {
+                    $plan.Models += $file
                 }
             }
             foreach ($dir in [IO.Directory]::EnumerateDirectories($rootPath)) {
                 $modelName=[IO.Path]::GetFileName($dir)
                 if ($modelName -match '^Parakeet-v3-q4(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$parakeetFiles }
                 elseif ($modelName -match '^Qwen3-ASR-1\.7B-Q8_0(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$qwenFiles }
+                elseif ($modelName -match '^Cohere-2-Nano-int8(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$cohereFiles }
                 else { continue }
                 Assert-WhisperPath $dir
                 $plan.ModelDirs+=$dir
@@ -213,7 +327,7 @@ function Get-WhisperDataPlan([string]$Data) {
                         Assert-WhisperPath ($member+'.part')
                         $plan.Models+=($member+'.part')
                     }
-                    if ([IO.File]::Exists($member) -and (Get-FileHash -LiteralPath $member -Algorithm SHA256).Hash -eq $meetingFiles[$key]) {
+                    if ([IO.File]::Exists($member) -and (Get-WhisperDigest $member) -eq $meetingFiles[$key]) {
                         $plan.Models+=$member
                     }
                 }
@@ -223,9 +337,7 @@ function Get-WhisperDataPlan([string]$Data) {
     # Older releases kept app-owned runtime files directly under app data.
     $roots=@([IO.Path]::Combine($Data,'LocalOllama'),[IO.Path]::Combine($Data,'LocalSummaries'),
              [IO.Path]::Combine($Data,'Models','LocalSummaries'))
-    if ($config.ModelFolder -and [IO.Path]::GetFileName($config.ModelFolder) -eq 'Whisper Windows Models') {
-        $roots += [IO.Path]::Combine($config.ModelFolder,'LocalSummaries')
-    }
+    if ($Plan.CustomModels) { $roots += [IO.Path]::Combine($Plan.CustomModels,'LocalSummaries') }
     foreach ($privateRoot in $roots) {
         try { Assert-WhisperPath $privateRoot } catch { $warnings += 'Linked summary folder kept.'; continue }
         if ([IO.Directory]::Exists($privateRoot)) {
@@ -252,7 +364,7 @@ function Get-WhisperDataPlan([string]$Data) {
                         $item = [IO.FileInfo]::new($file)
                         if ($item.Length -ne $asset.Size -or $item.LastWriteTimeUtc.Ticks -ne $asset.Modified) { throw 'Changed file' }
                         if ($asset.PSObject.Properties['Sha256'] -and $asset.Sha256) {
-                            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $asset.Sha256) { throw 'Changed file' }
+                            if ((Get-WhisperDigest $file) -ne $asset.Sha256) { throw 'Changed file' }
                         }
                         $owned += $file
                         $dir = $item.DirectoryName
@@ -268,11 +380,11 @@ function Get-WhisperDataPlan([string]$Data) {
         }
     }
     $plan.Warnings=$warnings
-    return $plan
 }
 
 function Remove-WhisperFiles([string[]]$Files) {
     foreach ($file in $Files) {
+        if ($script:WhisperProgress) { [Windows.Forms.Application]::DoEvents() }
         Assert-WhisperPath $file
         if ([IO.File]::Exists($file)) { Remove-Item -LiteralPath $file -Force -ErrorAction Stop }
     }
@@ -285,12 +397,17 @@ function Remove-WhisperEmptyDirectory([string]$Path) {
 }
 
 function Remove-WhisperContent($Plan,[string[]]$Selected,[string[]]$Package,[string]$Install,[string]$Data,[string[]]$DirectoryPaths=$Package) {
+    $personal=@()
     foreach ($kind in 'Meeting','Dictation','Audio') {
-        if ($Selected -contains $kind) { Remove-WhisperFiles $Plan[$kind] }
+        if ($Selected -contains $kind) { $personal+=$Plan[$kind] }
     }
-    if ($Selected -contains 'Audio') { Remove-WhisperFiles $Plan.AudioMetadata }
-    Remove-WhisperFiles $Plan.Models
-    foreach ($dir in ($Plan.ModelDirs | Sort-Object Length -Descending)) { Remove-WhisperEmptyDirectory $dir }
+    if ($Selected -contains 'Audio') { $personal+=$Plan.AudioMetadata }
+    foreach ($file in $personal) {
+        Assert-WhisperPath $file
+        if (!$Plan.PersonalStamps[$file] -or (Get-WhisperFileStamp $file) -ne $Plan.PersonalStamps[$file]) {
+            throw 'A selected note or recording changed. Review the files and try uninstalling again.'
+        }
+    }
     # Retry only packaged files, never user data or models. Keep the uninstaller
     # registered if Windows still has a runtime file open.
     for ($attempt=0; $attempt -lt 4; $attempt++) {
@@ -303,6 +420,13 @@ function Remove-WhisperContent($Plan,[string[]]$Selected,[string[]]$Package,[str
             if ($attempt -eq 3) { throw }
             Start-Sleep -Milliseconds 350
         }
+    }
+    # A failed package retry must not have removed personal content or models.
+    Remove-WhisperFiles $Plan.Models
+    foreach ($dir in ($Plan.ModelDirs | Sort-Object Length -Descending)) { Remove-WhisperEmptyDirectory $dir }
+    foreach ($file in $personal) {
+        if ((Get-WhisperFileStamp $file) -eq $Plan.PersonalStamps[$file]) { Remove-WhisperFiles @($file) }
+        else { $Plan.Warnings += 'A personal file changed during uninstall and was left in place.' }
     }
     Remove-WhisperFiles $Plan.Settings
     $dirs = @{}
@@ -318,7 +442,7 @@ function Remove-WhisperContent($Plan,[string[]]$Selected,[string[]]$Package,[str
     Remove-WhisperEmptyDirectory $Data
 }
 
-function Confirm-WhisperRemoval($Plan) {
+function New-WhisperRemovalDialog($Plan) {
     $form = [Windows.Forms.Form]::new()
     $form.Text = 'Uninstall Whisper Windows'
     $form.StartPosition = 'CenterScreen'
@@ -330,13 +454,13 @@ function Confirm-WhisperRemoval($Plan) {
     $form.MinimizeBox = $false
     $info = [Windows.Forms.Label]::new()
     $info.SetBounds(22,16,525,92)
-    $info.Text = "Remove Whisper Windows, its settings, startup entry and local speech and speaker models. Private summary downloads will be removed. Other apps and their models are untouched.`n`nKeep your files by leaving the following boxes unchecked."
+    $info.Text = "This removes the app, settings, startup entry and verified speech, speaker and summary downloads.`n`nKeep your personal files by leaving these boxes unchecked."
     $form.Controls.Add($info)
     $checks = @{}
     $y = 108
     foreach ($kind in 'Meeting','Dictation','Audio') {
         $check = [Windows.Forms.CheckBox]::new()
-        $label = @{Meeting='Meeting notes and transcripts';Dictation='Saved quick dictations';Audio='Remaining temporary audio files'}[$kind]
+        $label = @{Meeting='meeting notes, memos and transcripts';Dictation='saved dictations';Audio='remaining temporary recordings'}[$kind]
         $check.Text = "Permanently delete $label ($($Plan[$kind].Count))"
         $check.Enabled = $Plan[$kind].Count -gt 0
         $check.SetBounds(22,$y,530,31)
@@ -349,8 +473,8 @@ function Confirm-WhisperRemoval($Plan) {
     $details.ReadOnly = $true
     $details.Multiline = $true
     $details.ScrollBars = 'Vertical'
-    $details.Lines = @('Notes folders checked (other folders are left alone):') + $Plan.Folders + $Plan.Warnings +
-        @('','Recordings include their recovery metadata. Personal files:') + $Plan.Meeting + $Plan.Dictation + $Plan.Audio + $Plan.AudioMetadata
+    $details.Lines = @('Notes folders checked') + $Plan.Folders + $Plan.Warnings +
+        @('','Recordings include their recovery metadata.','Personal files found') + $Plan.Meeting + $Plan.Dictation + $Plan.Audio + $Plan.AudioMetadata
     $form.Controls.Add($details)
     $cancel = [Windows.Forms.Button]::new()
     $cancel.Text = 'Cancel'
@@ -364,6 +488,13 @@ function Confirm-WhisperRemoval($Plan) {
     $form.CancelButton = $cancel
     $form.AcceptButton = $cancel
     $form.ActiveControl = $cancel
+    return @{ Form=$form; Checks=$checks; Remove=$remove }
+}
+
+function Confirm-WhisperRemoval($Plan) {
+    $dialog=New-WhisperRemovalDialog $Plan
+    $form=$dialog.Form
+    $checks=$dialog.Checks
     try {
         if ($form.ShowDialog() -ne 'OK') { return }
         $selected = @($checks.Keys | Where-Object { $checks[$_].Checked })
@@ -397,21 +528,15 @@ try {
     $scriptFile = [IO.Path]::Combine($install,'Uninstall-WhisperWindows.ps1')
     if (![IO.File]::Exists($exe) -and ![IO.File]::Exists($scriptFile)) { throw 'No Whisper Windows installation was found.' }
     Assert-WhisperUninstaller $scriptFile $PSCommandPath
-    if ($Silent -and (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue)) {
-        $evt = $null
-        if ([Threading.EventWaitHandle]::TryOpenExisting('Local\WhisperWindows.Shutdown',[ref]$evt)) {
-            try { [void]$evt.Set() } finally { $evt.Dispose() }
-            for ($i=0; $i -lt 30 -and (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue); $i++) {
-                Start-Sleep -Milliseconds 200
-            }
-        }
-    }
-    if (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue) { throw 'Quit Whisper Windows from the system tray first. Save any session dictations you want to keep.' }
-    $plan = Get-WhisperDataPlan $data
+    if (!(Wait-WhisperShutdown $WaitForExit -Quiet:$Silent)) { return }
+    $plan = Get-WhisperDataPlan $data -PersonalOnly
     $answer = if ($Silent) { @{ Delete = @() } } else { Confirm-WhisperRemoval $plan }
     if (!$answer) { return }
-    if (Get-Process -Name WhisperWindows -ErrorAction SilentlyContinue) { throw 'Quit Whisper Windows before uninstalling.' }
+    if (!$Silent) { Show-WhisperProgress 'Verifying downloaded models and application files...' }
+    Add-WhisperModels $plan $data
     $package = Get-WhisperInstallPlan $install $packageList $runtimeHashes
+    if (Test-WhisperRunning) { throw 'Quit Whisper Windows before uninstalling.' }
+    if (!$Silent) { Show-WhisperProgress 'Removing Whisper Windows...' }
     Set-Location -LiteralPath $local
     [Environment]::CurrentDirectory = $local
     Remove-WhisperContent $plan $answer.Delete $package.Files $install $data $package.Paths
@@ -428,11 +553,15 @@ try {
                     else { [IO.File]::Delete($entry.Link) }
                 }
             }
-        } catch { if ($entry.Strict) { throw } }
+        } catch {
+            # WScript.Shell can be unavailable on managed PCs. Keep an
+            # unverified shortcut instead of blocking registry cleanup.
+            $plan.Warnings += 'A shortcut could not be verified and was left in place.'
+        }
     }
     $run = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run',$true)
     if ($run) {
-        try { if (([string]$run.GetValue($title)).Trim('"') -eq $exe) { $run.DeleteValue($title,$false) } }
+        try { if (Test-WhisperStartup ([string]$run.GetValue($title)) $exe) { $run.DeleteValue($title,$false) } }
         finally { $run.Dispose() }
     }
     # Retain the registered retry path while any packaged file is locked.
@@ -442,8 +571,10 @@ try {
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($key,$false)
     }
     Remove-WhisperEmptyDirectory $install
+    Close-WhisperProgress
     if (!$Silent) {
         $message = 'Whisper Windows was removed. Unselected personal files and unrelated files were left in place.'
+        if ($plan.Warnings.Count) { $message += "`n`n" + (($plan.Warnings | Select-Object -Unique) -join "`n") }
         if ([IO.Directory]::Exists($install)) {
             $message += "`n`nFiles or folders remain here. Review them before reinstalling.`n$install"
         }
@@ -451,9 +582,11 @@ try {
     }
 } catch {
     $exitCode = 1
+    Close-WhisperProgress
     if ($Silent) { [Console]::Error.WriteLine($_.Exception.Message) }
     else { [void][Windows.Forms.MessageBox]::Show("Uninstall did not finish.`n$($_.Exception.Message)",$title,'OK','Warning') }
 } finally {
+    Close-WhisperProgress
     if ($locked) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
 }

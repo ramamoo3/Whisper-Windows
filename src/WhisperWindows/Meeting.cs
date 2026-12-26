@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using NAudio.Wave;
@@ -13,11 +14,13 @@ internal sealed class Meeting : IDisposable
 {
     internal static readonly WaveFormat StorageFormat = new(16000, 16, 1);
 
-    internal sealed record TrackMeta(string SessionId, string Label, int SampleRate, int Channels, int BitsPerSample, DateTime StartedUtc, int Template, int VoiceMode);
+    internal sealed record TrackMeta(string SessionId, string Label, int SampleRate, int Channels, int BitsPerSample, DateTime StartedUtc, int Template, int VoiceMode, bool Memo=false,
+        MeetingAnnotations.Item[]? Annotations=null,int Revision=0);
 
     internal sealed record RecoveryTrack(string Label, string PcmPath, string MetaPath, int SampleRate, int Channels, int BitsPerSample);
 
-    internal sealed record RecoverySession(string SessionId, DateTime StartedUtc, int Template, int VoiceMode, RecoveryTrack[] Tracks)
+    internal sealed record RecoverySession(string SessionId, DateTime StartedUtc, int Template, int VoiceMode, RecoveryTrack[] Tracks, bool Memo=false,
+        MeetingAnnotations.Item[]? Annotations=null)
     {
         internal TimeSpan EstimatedDuration => Tracks.Length == 0 ? TimeSpan.Zero : Tracks.Max(t =>
         {
@@ -28,10 +31,41 @@ internal sealed class Meeting : IDisposable
     }
 
     private readonly Stopwatch clock = new();
+    private readonly Func<TimeSpan>? captureTime;
     private readonly List<Track> tracks = [];
+    private readonly object noteLock=new();
+    private int revision;
+    private Task checkpoint=Task.CompletedTask;
+    private bool closed;
+    internal string RecoveredNotes {get;}="";
+
+    // An idle loopback endpoint might not deliver its first packet until
+    // after the microphone has already captured minutes of speech.
+    internal static long WritePosition(bool loopback,long lastMs,long nowMs,long elapsedBytes,long written,int packet)
+    {
+        long start=elapsedBytes-packet;
+        bool gap=lastMs>0 ? nowMs-lastMs>250 : loopback;
+        return gap && start-written>StorageFormat.AverageBytesPerSecond/4 ? start : written;
+    }
+
+    // Never block the audio callback on note I/O. Checkpoint only submitted
+    // entries in the existing temporary files. Undo also writes a new revision.
+    internal Task SaveAnnotations(MeetingAnnotations.Item[] items)
+    {
+        lock(noteLock)
+        {
+            if(closed || tracks.Count==0) return Task.CompletedTask;
+            int version=++revision;
+            checkpoint=checkpoint.ContinueWith(_=>{
+                if(version!=Volatile.Read(ref revision)) return;
+                foreach(var track in tracks) track.Checkpoint(items,version);
+            },CancellationToken.None,TaskContinuationOptions.None,TaskScheduler.Default);
+            return checkpoint;
+        }
+    }
     private readonly WaveStream? imported;
     private readonly TimeSpan? recoveredDuration;
-    public TimeSpan Elapsed => imported?.TotalTime ?? recoveredDuration ?? clock.Elapsed;
+    public TimeSpan Elapsed => imported?.TotalTime ?? recoveredDuration ?? captureTime?.Invoke() ?? clock.Elapsed;
     internal bool SilentMic => tracks.Count>0 && tracks[0].Label=="Mic" && tracks[0].Silent;
     internal IOException? CloseError { get; private set; }
 
@@ -182,19 +216,22 @@ internal sealed class Meeting : IDisposable
     }
     public string? Error => tracks.Select(t => t.Error).FirstOrDefault(e => e != null);
 
-    public Meeting(string folder,int? device,bool playback,int template=0,int voiceMode=0) : this(folder,
+    public Meeting(string folder,int? device,bool playback,int template=0,int voiceMode=0,bool memo=false) : this(folder,
         device is int index ? new WaveInEvent { DeviceNumber = index, WaveFormat = new WaveFormat(16000,16,1), BufferMilliseconds = 100 } : null,
-        playback ? () => new WasapiLoopbackCapture() : null, template, voiceMode) { }
+        playback ? () => new WasapiLoopbackCapture() : null, template, voiceMode,memo) { }
 
-    internal Meeting(string folder,IWaveIn? mic,Func<IWaveIn>? playback,int template=0,int voiceMode=0)
+    internal Meeting(string folder,IWaveIn? mic,Func<IWaveIn>? playback,int template=0,int voiceMode=0,bool memo=false,
+        Func<TimeSpan>? captureTime=null)
     {
+        this.captureTime=captureTime;
         try
         {
             if (mic == null && playback == null) throw new ArgumentException("Choose a meeting audio source.");
             string sessionId = Guid.NewGuid().ToString("N");
             DateTime startedUtc = DateTime.UtcNow;
-            if (mic != null) tracks.Add(new Track(folder, "Mic", mic, clock, sessionId, startedUtc, template, voiceMode));
-            if (playback != null) tracks.Add(new Track(folder, "PC", playback(), clock, sessionId, startedUtc, template, voiceMode));
+            Func<TimeSpan> now=captureTime??(()=>clock.Elapsed);
+            if (mic != null) tracks.Add(new Track(folder, "Mic", mic, now, sessionId, startedUtc, template, voiceMode,memo));
+            if (playback != null) tracks.Add(new Track(folder, "PC", playback(), now, sessionId, startedUtc, template, voiceMode));
             clock.Start();
             foreach (var track in tracks) track.Start();
         }
@@ -205,24 +242,27 @@ internal sealed class Meeting : IDisposable
     {
         try
         {
+            RecoveredNotes=MeetingAnnotations.Recover(session.Annotations);
             recoveredDuration = session.EstimatedDuration;
             foreach (var rt in session.Tracks)
-                tracks.Add(Track.FromRecovery(rt, clock));
+                tracks.Add(Track.FromRecovery(rt, ()=>clock.Elapsed));
         }
-        catch { Dispose(); throw; }
+        // An unreadable second source must never delete a successfully opened
+        // first source. No transcript has been written at this point.
+        catch { PreserveAudio(); Dispose(); throw; }
     }
 
-    internal static RecoverySession[] FindRecoverableSessions(string tempFolder)
+    internal static RecoverySession[] FindRecoverableSessions(string tempFolder,IReadOnlySet<string>? offered=null)
     {
         if (!Directory.Exists(tempFolder)) return [];
-        var grouped = new Dictionary<string, (DateTime StartedUtc, int Template, int VoiceMode, List<RecoveryTrack> Tracks)>(StringComparer.Ordinal);
+        var grouped = new Dictionary<string, (TrackMeta Latest, List<RecoveryTrack> Tracks)>(StringComparer.Ordinal);
         foreach (var metaPath in Directory.EnumerateFiles(tempFolder, "*.pcm.meta.json"))
         {
             try
             {
                 LocalSummary.CheckPath(metaPath);
                 var meta = JsonSerializer.Deserialize<TrackMeta>(File.ReadAllText(metaPath));
-                if (meta is null || string.IsNullOrWhiteSpace(meta.SessionId) || string.IsNullOrWhiteSpace(meta.Label) ||
+                if (meta is null || string.IsNullOrWhiteSpace(meta.SessionId) || offered?.Contains(meta.SessionId)==true || string.IsNullOrWhiteSpace(meta.Label) ||
                     meta.SampleRate is < 8000 or > 192000 || meta.Channels is < 1 or > 8 || meta.BitsPerSample is not (16 or 32))
                     continue;
                 var pcmPath = metaPath[..^".meta.json".Length];
@@ -230,16 +270,17 @@ internal sealed class Meeting : IDisposable
                 var info = new FileInfo(pcmPath);
                 if (!info.Exists || info.Length == 0) continue;
                 if (!grouped.TryGetValue(meta.SessionId, out var entry))
-                    grouped[meta.SessionId] = entry = (meta.StartedUtc, meta.Template, meta.VoiceMode, []);
+                    grouped[meta.SessionId] = entry = (meta, []);
+                if(meta.Revision>entry.Latest.Revision) grouped[meta.SessionId]=(meta,entry.Tracks);
                 entry.Tracks.Add(new RecoveryTrack(meta.Label, pcmPath, metaPath, meta.SampleRate, meta.Channels, meta.BitsPerSample));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
         }
         return grouped
             .Where(kv => kv.Value.Tracks.Count > 0)
-            .OrderBy(kv => kv.Value.StartedUtc)
-            .Select(kv => new RecoverySession(kv.Key, kv.Value.StartedUtc, kv.Value.Template, kv.Value.VoiceMode,
-                kv.Value.Tracks.OrderBy(t => t.Label == "Mic" ? 0 : 1).ToArray()))
+            .OrderBy(kv => kv.Value.Latest.StartedUtc)
+            .Select(kv => new RecoverySession(kv.Key, kv.Value.Latest.StartedUtc, kv.Value.Latest.Template, kv.Value.Latest.VoiceMode,
+                kv.Value.Tracks.OrderBy(t => t.Label == "Mic" ? 0 : 1).ToArray(),kv.Value.Latest.Memo,kv.Value.Latest.Annotations))
             .ToArray();
     }
 
@@ -256,6 +297,9 @@ internal sealed class Meeting : IDisposable
     {
         await Task.WhenAll(tracks.Select(t => t.Stop()));
         clock.Stop();
+        Task done;
+        lock(noteLock) { closed=true; done=checkpoint; }
+        await done.ConfigureAwait(false);
     }
 
     internal sealed record Speakers(string[] Names,List<SpeakerAnalysis.Turn>?[] Turns,bool Unavailable);
@@ -293,7 +337,7 @@ internal sealed class Meeting : IDisposable
         return new(names,turns,labelsUnavailable);
     }
 
-    internal async Task<bool> RunQwen(string weights,string? runtime,string language,LocalSummary.ServerOptions options,
+    internal async Task<bool> RunQwen(string weights,string language,LocalSummary.ServerOptions options,
         string vadPath,Speakers speakers,string path,IProgress<string> progress,CancellationToken token,
         TextRules? rules,int cleanup,Action<string>? detected=null)
     {
@@ -310,13 +354,13 @@ internal sealed class Meeting : IDisposable
         var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try
         {
-            await LocalSummary.WithServer(runtime,server=>LocalSummary.Host(server,
+            await LocalSummary.Host(
                 Path.Combine(weights,MeetingBundle.AsrModel.Name),Path.Combine(weights,MeetingBundle.Projector.Name),false,
                 async (client,alias,cpu)=>{
                     await File.WriteAllBytesAsync(temp,header,token);
                     await RunRecognition(()=>new Qwen3AsrRecognizer(client,alias,language,cpu,detected),
                         vadPath,speakers,temp,progress,token,rules,cleanup);
-                },token,options),token);
+                },token,options);
             var current=await File.ReadAllBytesAsync(path,token);
             if(!header.SequenceEqual(current))
                 throw new IOException("The meeting changed during transcription. Your edits were kept. Retry the import.");
@@ -338,11 +382,16 @@ internal sealed class Meeting : IDisposable
             if(turns!=null && chunk.Audio.Length>0)
             {
                 while(cursor<turns.Count && turns[cursor].End<=chunk.Offset) cursor++;
+                double latestEnd=chunk.Offset;
                 for(int i=cursor;i+1<turns.Count;i++)
                 {
                     var a=turns[i];
                     var b=turns[i+1];
                     if(b.Start>=chunk.Offset+chunk.Audio.Length/(double)SpeechChunk.Rate) break;
+                    // A short interruption may be nested inside an ongoing
+                    // turn. Never cut through that voice to separate others.
+                    latestEnd=Math.Max(latestEnd,a.End);
+                    if(a.End<latestEnd) continue;
                     if(a.Label==b.Label || b.Start-a.End<.28 || !a.Label.StartsWith("Speaker ") ||
                         !b.Label.StartsWith("Speaker ")) continue;
                     int cut=(int)(Math.Round((a.End+b.Start)*SpeechChunk.Rate/2)-chunk.Start);
@@ -371,6 +420,7 @@ internal sealed class Meeting : IDisposable
         progress.Report("Transcribing…");
         using var vad=new SpeechChunks(vadPath);
         await using var output=new StreamWriter(path,append:true);
+        var timelines=turns.Select(t=>t==null ? null : new SpeakerAnalysis.Timeline(t)).ToArray();
         var tracks=Enumerable.Range(0,names.Length).Select(i=>{
             var chunks=vad.Read(ReadSource(i),token,recognizer.PreserveShortContext);
             return (recognizer.CoarseTiming ? SpeakerSlices(chunks,turns[i]) : chunks).GetEnumerator();
@@ -393,8 +443,8 @@ internal sealed class Meeting : IDisposable
                     next[i]=chunk.Next;
                     if(chunk.Audio.Length>0)
                     {
-                        var segments=await recognizer.Decode(chunk.Audio,token);
-                        var parts=segments.SelectMany(s=>Attribute(s,turns[i],chunk.Offset)
+                        var segments=await recognizer.DecodeChunk(chunk,token);
+                        var parts=segments.SelectMany(s=>AttributeTimed(s,timelines[i],chunk.Offset)
                             .Select(p=>(p.Start,p.Label,p.Text,End:chunk.Offset+s.End)));
                         // Only compare text that falls inside the one-second replay.
                         // A later repetition elsewhere in the same turn is legitimate.
@@ -470,38 +520,51 @@ internal sealed class Meeting : IDisposable
     }
 
     internal static IEnumerable<(double Start,string Label,string Text)> Attribute(
-        SpeechSegment segment,List<SpeakerAnalysis.Turn>? turns,double offset)
+        SpeechSegment segment,List<SpeakerAnalysis.Turn>? turns,double offset)=>
+        AttributeTimed(segment,turns==null ? null : new SpeakerAnalysis.Timeline(turns),offset);
+
+    static IEnumerable<(double Start,string Label,string Text)> AttributeTimed(
+        SpeechSegment segment,SpeakerAnalysis.Timeline? timeline,double offset)
     {
         double start=offset+segment.Start,end=offset+segment.End;
         var text=segment.Text.Trim();
         if(text.Length==0) yield break;
-        if(turns==null) { yield return (start,"",text); yield break; }
-        var label=SpeakerAnalysis.Match(turns,start,end);
-        var words=segment.Words.Select(w=>new SpeechWord(offset+w.Start,offset+w.End,w.Text)).ToList();
-        if (words.Count<2 || string.Concat(words.Select(w=>w.Text)).Trim()!=text ||
-            words.Any(w=>w.Start<start-.05 || w.End>end+.05 || w.End<w.Start) ||
+        if(timeline==null) { yield return (start,"",text); yield break; }
+        var label=timeline.Match(start,end);
+        var words=segment.Words;
+        if (words.Count==0 || string.Concat(words.Select(w=>w.Text)).Trim()!=text ||
+            words.Any(w=>!double.IsFinite(w.Start) || !double.IsFinite(w.End) ||
+                w.Start<segment.Start-.05 || w.End>segment.End+.05 || w.End<w.Start) ||
             words.Zip(words.Skip(1)).Any(p=>p.Second.Start<p.First.Start))
         {
             yield return (start," · "+label,text);
             yield break;
         }
-        var parts=new List<(double Start,string Label,string Text)>();
+        // Include one-word answers. Leading and trailing silence can make
+        // the segment as a whole ambiguous even when "Yes" is clearly timed.
+        var phrase=new StringBuilder(text.Length);
+        string? current=null;
+        double since=start;
         foreach(var word in words)
         {
-            var voice=SpeakerAnalysis.MatchWord(turns,word.Start,word.End);
-            if (voice=="unknown" && word.End>=word.Start)
-                voice=SpeakerAnalysis.InPause(turns,(word.Start+word.End)/2,start,end);
-            if (parts.Count>0 && parts[^1].Label==voice)
-                parts[^1]=(parts[^1].Start,voice,parts[^1].Text+word.Text);
-            else parts.Add((word.Start,voice,word.Text));
+            var voice=timeline.MatchWord(offset+word.Start,offset+word.End,start,end);
+            if(voice!=current)
+            {
+                if(current!=null)
+                {
+                    var previous=phrase.ToString().Trim();
+                    if(previous.Length>0) yield return (since," · "+current,previous);
+                    phrase.Clear();
+                }
+                since=offset+word.Start;
+                current=voice;
+            }
+            phrase.Append(word.Text);
         }
-        if (parts.All(p=>p.Label==label) && label.StartsWith("Speaker "))
-        {
-            yield return (start," · "+label,text);
-            yield break;
-        }
-        foreach(var p in parts)
-            if (!string.IsNullOrWhiteSpace(p.Text)) yield return (p.Start," · "+p.Label,p.Text.Trim());
+        var tail=phrase.ToString().Trim();
+        if(tail.Length>0)
+            yield return (tail==text && current==label && label.StartsWith("Speaker ",StringComparison.Ordinal) ?
+                start : since," · "+current,tail);
     }
 
     public void Dispose()
@@ -510,6 +573,10 @@ internal sealed class Meeting : IDisposable
         // Never throw from Dispose so cleanup cannot abort saving or mask exceptions.
         try { imported?.Dispose(); } catch (Exception) { }
         Exception? firstError = null;
+        Task done;
+        lock(noteLock) { closed=true; done=checkpoint; }
+        try { done.GetAwaiter().GetResult(); }
+        catch(Exception ex) { firstError=ex; }
         foreach (var track in tracks)
         {
             try { track.Dispose(); }
@@ -533,9 +600,24 @@ internal sealed class Meeting : IDisposable
         private readonly IWaveIn? input;
         private readonly string label;
         public string Label => label;
-        private readonly Stopwatch clock;
+        private readonly Func<TimeSpan> elapsed;
         private readonly string filePath;
         private readonly string metaPath;
+        private readonly TrackMeta? metadata;
+        internal void Checkpoint(MeetingAnnotations.Item[] items,int version)
+        {
+            if(metadata==null) return;
+            // Make short, still-buffered recordings discoverable on restart.
+            // Only flush managed audio buffers under the lock. Sidecar I/O and
+            // durable flushes stay outside the real-time capture critical section.
+            lock(gate)
+            {
+                if(disposed) return;
+                try { file.Flush(flushToDisk:false); }
+                catch(IOException ex) { error ??= ex.Message; }
+            }
+            WriteSidecar(metaPath,metadata with {Annotations=items,Revision=version});
+        }
         private readonly FileStream file;
         private readonly WaveFormat storedFormat;
         private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -551,7 +633,7 @@ internal sealed class Meeting : IDisposable
         private long sampleTime;
         private long lastSignal;
         private long lastPacketMs;
-        internal bool Silent=>MicSignal.Silent(clock.ElapsedMilliseconds,Interlocked.Read(ref lastSignal),true);
+        internal bool Silent=>MicSignal.Silent((long)elapsed().TotalMilliseconds,Interlocked.Read(ref lastSignal),true);
         internal float Level=>Environment.TickCount64-Interlocked.Read(ref sampleTime)<230 ? level : 0;
         private volatile bool stopping;
         private bool accepting = true;
@@ -559,12 +641,12 @@ internal sealed class Meeting : IDisposable
         private volatile string? error;
         public string? Error => error;
 
-        public Track(string folder, string label, IWaveIn input, Stopwatch clock,
-            string sessionId, DateTime startedUtc, int template, int voiceMode)
+        public Track(string folder, string label, IWaveIn input, Func<TimeSpan> elapsed,
+            string sessionId, DateTime startedUtc, int template, int voiceMode,bool memo=false)
         {
             this.input = input;
             this.label = label;
-            this.clock = clock;
+            this.elapsed = elapsed;
             storedFormat = StorageFormat;
             filePath = Path.Combine(folder, Guid.NewGuid() + ".pcm");
             metaPath = filePath + ".meta.json";
@@ -576,7 +658,8 @@ internal sealed class Meeting : IDisposable
                 // Best-effort sparse allocation prevents multi-GB zero-fills across silent loopback gaps.
                 try { DeviceIoControl(file.SafeFileHandle, FsctlSetSparse, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero); }
                 catch (Exception) { }
-                WriteSidecar(metaPath, new TrackMeta(sessionId, label, storedFormat.SampleRate, storedFormat.Channels, storedFormat.BitsPerSample, startedUtc, template, voiceMode));
+                metadata=new TrackMeta(sessionId, label, storedFormat.SampleRate, storedFormat.Channels, storedFormat.BitsPerSample, startedUtc, template, voiceMode,memo);
+                WriteSidecar(metaPath,metadata);
                 input.DataAvailable += Write;
                 input.RecordingStopped += End;
             }
@@ -590,11 +673,11 @@ internal sealed class Meeting : IDisposable
             }
         }
 
-        private Track(RecoveryTrack rt, Stopwatch clock)
+        private Track(RecoveryTrack rt, Func<TimeSpan> elapsed)
         {
             input = null;
             label = rt.Label;
-            this.clock = clock;
+            this.elapsed = elapsed;
             filePath = rt.PcmPath;
             metaPath = rt.MetaPath;
             storedFormat = rt.BitsPerSample == 16
@@ -606,7 +689,7 @@ internal sealed class Meeting : IDisposable
             stopped.TrySetResult();
         }
 
-        internal static Track FromRecovery(RecoveryTrack rt, Stopwatch clock) => new(rt, clock);
+        internal static Track FromRecovery(RecoveryTrack rt, Func<TimeSpan> elapsed) => new(rt, elapsed);
 
         private static void WriteSidecar(string path, TrackMeta meta)
         {
@@ -624,6 +707,10 @@ internal sealed class Meeting : IDisposable
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception) { }
+                // An existing checkpoint survives an interrupted update. A
+                // missing initial checkpoint makes all subsequent audio orphaned.
+                if(meta.Revision==0)
+                    throw new IOException("Could not create meeting recovery files. Check available space and folder permissions.",ex);
             }
         }
 
@@ -702,10 +789,11 @@ internal sealed class Meeting : IDisposable
                     int writeLen = converted < 0 ? args.BytesRecorded : converted;
                     if (writeLen > 0)
                     {
-                        long nowMs = clock.ElapsedMilliseconds;
-                        bool hadGap = lastPacketMs > 0 && nowMs - lastPacketMs > 250;
-                        long offset = (long)(clock.Elapsed.TotalSeconds * storedFormat.SampleRate) * storedFormat.BlockAlign - writeLen;
-                        if (hadGap && offset - file.Position > storedFormat.AverageBytesPerSecond / 4) file.Position = offset;
+                        var now=elapsed();
+                        long nowMs=now.Ticks/TimeSpan.TicksPerMillisecond;
+                        long elapsedBytes=now.Ticks*storedFormat.SampleRate/TimeSpan.TicksPerSecond*storedFormat.BlockAlign;
+                        long offset=WritePosition(label=="PC",lastPacketMs,nowMs,elapsedBytes,file.Position,writeLen);
+                        if(offset!=file.Position) file.Position=offset;
                         file.Write(writeBuf, 0, writeLen);
                         lastPacketMs = Math.Max(1, nowMs);
                         Live?.Push(writeBuf, writeLen);
@@ -713,7 +801,7 @@ internal sealed class Meeting : IDisposable
                     if(MeterEnabled || label=="Mic")
                     {
                         level=Peak(args.Buffer.AsSpan(0,args.BytesRecorded),srcFormat);
-                        if(label=="Mic" && level>=.045f) Interlocked.Exchange(ref lastSignal,Math.Max(1,clock.ElapsedMilliseconds));
+                        if(label=="Mic" && level>=.045f) Interlocked.Exchange(ref lastSignal,Math.Max(1,(long)elapsed().TotalMilliseconds));
                         Interlocked.Exchange(ref sampleTime,Environment.TickCount64);
                     }
                 }
@@ -749,7 +837,11 @@ internal sealed class Meeting : IDisposable
                 lock (gate)
                 {
                     accepting = false;
-                    if (!disposed) try { file.Flush(); } catch (Exception) { }
+                    if (!disposed)
+                    {
+                        try { file.Flush(); }
+                        catch(Exception ex) { error ??= label + " could not finish writing audio. " + ex.Message; }
+                    }
                 }
             }
         }

@@ -7,6 +7,20 @@ namespace WhisperWindows;
 
 internal static class SpeechLanguage
 {
+    internal static string Label(string code)
+    {
+        if(code=="auto") return "Detect automatically";
+        if(code=="jw") return "Javanese";
+        if(code=="yue") return "Cantonese";
+        if(code=="haw") return "Hawaiian";
+        try
+        {
+            var name=System.Globalization.CultureInfo.GetCultureInfo(code).EnglishName;
+            return string.IsNullOrWhiteSpace(name) || name.StartsWith("Unknown",StringComparison.Ordinal) ? code : name;
+        }
+        catch(System.Globalization.CultureNotFoundException) { return code; }
+    }
+
     internal static bool EnglishOnly(string? file)=>file?.Contains(".en.",StringComparison.OrdinalIgnoreCase)==true ||
         file?.Contains(".en-",StringComparison.OrdinalIgnoreCase)==true;
 
@@ -22,28 +36,47 @@ public partial class MainWindow
     private bool PrimaryParakeet=>_settings.Speech==MeetingBundle.Parakeet.Name;
     private string RecognitionLanguage=>SpeechLanguage.Resolve(_settings.Speech,_settings.Language);
     private bool _settingLanguage;
+    private static readonly Lazy<SpeechLocale[]> WhisperOptions=new(()=>
+        WhisperFactory.GetSupportedLanguages().Select(code=>new SpeechLocale(code,SpeechLanguage.Label(code)))
+            .OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase)
+            .Prepend(new SpeechLocale("auto",SpeechLanguage.Label("auto"))).ToArray());
     private void UpdateLanguage()
     {
         _settingLanguage=true;
         try
         {
-            var codes=WhisperFactory.GetSupportedLanguages().Order().Prepend("auto").ToArray();
-            if(!codes.Contains(PickerLanguage)) _settings.Language="auto";
-            LanguagePicker.ItemsSource=codes;
-            LanguagePicker.SelectedItem=PickerLanguage;
+            var options=WhisperOptions.Value;
+            if(!options.Any(x=>x.Code==PickerLanguage)) _settings.Language="auto";
+            LanguagePicker.ItemsSource=options;
+            LanguagePicker.SelectedValue=PickerLanguage;
         }
         finally { _settingLanguage=false; }
     }
 
     private void Language_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if(_settingLanguage || _layoutOnly || LanguagePicker.SelectedItem is not string code ||
+        if(_settingLanguage || _layoutOnly || LanguagePicker.SelectedValue is not string code ||
             !_settings.QwenAsr && SpeechLanguage.EnglishOnly(_settings.Speech)) return;
         _settings.Language=code;
+        _sampleCost=null;
+        _speechCosts.Clear();
+        PlanLanguage.SelectedIndex=(int)PcPlan.Group(code);
+        ShowHardwareGuide();
         if(!SaveSettings()) SettingsMessage.Text="Language changed for this session only.";
     }
 
-    private static readonly string[] MeetingChoices=["Same as dictation","Parakeet v3 Q4 · fast CPU","Qwen3-ASR 1.7B Q8_0"];
+    private static readonly string[] MeetingChoices=["Same as dictation","Parakeet v3 Q4 · CPU","Qwen3-ASR 1.7B Q8_0","Cohere Transcribe 2 Nano · CPU"];
+    private sealed record SpeechLocale(string Code,string Name);
+    private static readonly SpeechLocale[] CohereOptions=[
+        new("en","English"),new("ar","Arabic"),new("zh","Chinese (Mandarin)"),new("nl","Dutch"),
+        new("fr","French"),new("de","German"),new("el","Greek"),new("it","Italian"),new("ja","Japanese"),
+        new("ko","Korean"),new("pl","Polish"),new("pt","Portuguese"),new("es","Spanish"),new("vi","Vietnamese")];
+    private void CohereLanguage_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if(_settingMeeting || CohereLanguage.SelectedItem is not SpeechLocale language) return;
+        _settings.CohereLanguage=language.Code;
+        if(!_layoutOnly && !SaveSettings()) SettingsMessage.Text="Language changed for this session only.";
+    }
     private bool _settingMeeting;
     private string PickerLanguage=>_settings.QwenAsr ? SpeechLanguage.Resolve(null,_settings.Language) :
         PrimaryParakeet ? "auto" : RecognitionLanguage;
@@ -53,7 +86,10 @@ public partial class MainWindow
         _settingMeeting=true;
         try
         {
-            MeetingAsr.SelectedIndex=_settings.QwenAsr ? 2 : _settings.Parakeet ? 1 : 0;
+            MeetingAsr.SelectedIndex=_settings.CohereAsr ? 3 : _settings.QwenAsr ? 2 : _settings.Parakeet ? 1 : 0;
+            if(!CohereOptions.Any(x=>x.Code==_settings.CohereLanguage)) _settings.CohereLanguage="en";
+            CohereLanguage.SelectedValue=_settings.CohereLanguage;
+            CohereRow.Visibility=_settings.CohereAsr ? Visibility.Visible : Visibility.Collapsed;
             AsrHint.Text=AsrAdvice(MeetingAsr.SelectedIndex);
             if(_activeSpeech!=null) UpdateLanguage();
         }
@@ -65,6 +101,7 @@ public partial class MainWindow
         if(_settingMeeting || MeetingAsr.SelectedIndex<0) return;
         _settings.Parakeet=MeetingAsr.SelectedIndex==1;
         _settings.QwenAsr=MeetingAsr.SelectedIndex==2;
+        _settings.CohereAsr=MeetingAsr.SelectedIndex==3;
         RefreshMeetingAsr();
         UpdateControls();
         if(!_layoutOnly && !SaveSettings()) SettingsMessage.Text="Meeting model changed for this session only.";
@@ -73,6 +110,7 @@ public partial class MainWindow
     private void TourAsr_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if(TourAsr.SelectedIndex>=0) TourAsrHint.Text=AsrAdvice(TourAsr.SelectedIndex);
+        TourCohereLanguage.Visibility=TourAsr.SelectedIndex==3 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     internal static string SummaryFolder(string models) => Path.Combine(models,"LocalSummaries");
@@ -175,7 +213,7 @@ public partial class MainWindow
         var originals=new List<string>();
         var copied=false;
         var destination=SummaryFolder(target);
-        MeetingBundle[] bundles=bundle==null ? [MeetingBundle.Parakeet,MeetingBundle.Qwen] : [bundle];
+        MeetingBundle[] bundles=bundle==null ? [MeetingBundle.Parakeet,MeetingBundle.Qwen,MeetingBundle.Cohere] : [bundle];
         var installed=new List<(MeetingBundle Bundle,string Original,string Copy)>();
         try
         {
@@ -272,7 +310,7 @@ public partial class MainWindow
                     {
                         ModelsPath.Text=folder;
                         PrivatePath.Text="Private summary downloads · "+ActiveRoot;
-                        reloadAfterMove=_modelTask!=null;
+                        reloadAfterMove=!_sleeping && _modelTask!=null;
                         return true;
                     }
                     _settings.ModelFolder=old;
@@ -282,7 +320,7 @@ public partial class MainWindow
             }
             if(tour || folder==null)
             {
-                var existing=choice==null ? null : Available(choice.Name);
+                var existing=choice==null ? (tour && excerpts ? _installed : null) : Available(choice.Name);
                 if(choice!=null && existing==null)
                 {
                     label.Text="Preparing private download…";
@@ -315,6 +353,13 @@ public partial class MainWindow
                 VoiceMode.SelectedIndex=TourVoice.SelectedIndex;
                 _settings.Parakeet=TourAsr.SelectedIndex==1;
                 _settings.QwenAsr=TourAsr.SelectedIndex==2;
+                _settings.CohereAsr=TourAsr.SelectedIndex==3;
+                if(_settings.CohereAsr && TourCohereLanguage.SelectedValue is string lang) _settings.CohereLanguage=lang;
+                if(_tourLanguage!=null)
+                {
+                    _settings.Language=_tourLanguage;
+                    PlanLanguage.SelectedIndex=TourLanguages.SelectedIndex;
+                }
                 RefreshMeetingAsr();
                 StartupCheckbox.IsChecked=TourStartup.IsChecked;
                 if(_settings.StartAtLogin!=TourStartup.IsChecked) throw new IOException("Could not update launch at sign-in.");
@@ -331,11 +376,11 @@ public partial class MainWindow
         {
             _setupCancel=null;
             TourNext.IsEnabled=TourBack.IsEnabled=TourStartup.IsEnabled=true;
-            SkipTour.Content="Skip tour";
-            SkipTour.Visibility=_step==6?Visibility.Collapsed:Visibility.Visible;
+            SkipTour.Content=_reviewingPlan?"Cancel":"Skip tour";
+            SkipTour.Visibility=_step==6 && !_reviewingPlan?Visibility.Collapsed:Visibility.Visible;
             if(!_closing)
             {
-                var nextState = _model == null ? State.SetupError : before;
+                var nextState = SpeechReady ? before : State.SetupError;
                 SetStatus(nextState,nextState==State.Ready?"Ready to dictate":"Speech setup","Hold your shortcut to dictate.");
                 if(complete && tour) CloseTour(speech);
                 else if(reloadAfterMove && (_modelTask == null || _modelTask.IsCompleted)) _modelTask=LoadModelAsync();

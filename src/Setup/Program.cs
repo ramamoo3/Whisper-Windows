@@ -78,7 +78,7 @@ internal static class Program
             var desktop = new CheckBox
             {
                 Text = "Create a Desktop shortcut",
-                Checked = true, AutoSize = true, Location = new Point(24, 96), TabIndex = 0
+                Checked = !updating, AutoSize = true, Location = new Point(24, 96), TabIndex = 0
             };
             var cpu = new CheckBox
             {
@@ -89,7 +89,7 @@ internal static class Program
             var cancel = new Button { Text = "Cancel", Location = new Point(216, 164), Size = new Size(92, 32), TabIndex = 3 };
             dialog.Controls.Add(new Label
             {
-                Text = "Leave options unchanged for standard desktop install and automatic GPU detection.",
+                Text = "Installs for this Windows account. Speech models download when you choose them.",
                 Location = new Point(24, 54), Size = new Size(392, 34)
             });
             dialog.Controls.AddRange([desktop, cpu, begin, cancel]);
@@ -122,7 +122,8 @@ internal static class Program
                         if(!await CloseRunningAppAsync(dialog,label,silent:false)) return;
                         await EnsureVcRedistAsync(dialog,label);
                     }
-                    var executable=await Task.Run(()=>Install(stages,packagePath,desktop.Checked));
+                    bool createDesktopShortcut = !updating && desktop.Checked;
+                    var executable=await Task.Run(()=>Install(stages,packagePath,createDesktopShortcut));
                     label.Text="Opening Whisper Windows…";
                     dialog.Update();
                     Process.Start(new ProcessStartInfo(executable)
@@ -245,9 +246,14 @@ internal static class Program
             }
             try
             {
-                using var child = Process.Start(new ProcessStartInfo("winget.exe")
+                // Setup can be launched from Downloads. Never search that folder
+                // or the inherited PATH for a package manager.
+                string winget=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    @"Microsoft\WindowsApps\winget.exe");
+                if(!File.Exists(winget)) throw new InvalidOperationException("Windows Package Manager is unavailable.");
+                using var child = Process.Start(new ProcessStartInfo(winget)
                 {
-                    Arguments = "install --id Microsoft.VCRedist.2015+.x64 --exact --accept-package-agreements --accept-source-agreements --disable-interactivity",
+                    Arguments = "install --source winget --id Microsoft.VCRedist.2015+.x64 --exact --accept-package-agreements --accept-source-agreements --disable-interactivity",
                     UseShellExecute = false,
                     CreateNoWindow = true
                 });
@@ -312,16 +318,18 @@ internal static class Program
         }
         finally { DeleteTemporaryDirectory(staging); }
 
-        progress.Report("Updating shortcuts…");
+        progress.Report("Registering Whisper Windows…");
         var appPath = Path.Combine(destination, Executable);
+        // Register removal before optional shortcuts, including on machines
+        // where Windows Script Host is disabled by the organization.
+        RegisterUninstall(destination, appPath);
+        UpdateStartupPath(local, appPath);
+        progress.Report("Updating shortcuts…");
         var menuShortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk");
         CreateShortcut(menuShortcut, destination, appPath);
         var desktopShortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk");
-        bool safeDesktopTarget = !File.Exists(desktopShortcut) || (File.GetAttributes(desktopShortcut) & FileAttributes.ReparsePoint) == 0;
-        if (safeDesktopTarget && (createDesktopShortcut || File.Exists(desktopShortcut)))
+        if (createDesktopShortcut || File.Exists(desktopShortcut))
             CreateShortcut(desktopShortcut, destination, appPath);
-        UpdateStartupPath(local, appPath);
-        RegisterUninstall(destination, appPath);
         return appPath;
     }
 
@@ -341,21 +349,33 @@ internal static class Program
 
     private static void CreateShortcut(string shortcutPath, string directory, string appPath)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(shortcutPath)!);
-        var type = Type.GetTypeFromProgID("WScript.Shell")
-            ?? throw new InvalidOperationException("Windows couldn’t create a shortcut.");
-        dynamic shell = Activator.CreateInstance(type)!;
-        dynamic shortcut = shell.CreateShortcut(shortcutPath);
-        shortcut.TargetPath = appPath;
-        shortcut.WorkingDirectory = directory;
-        shortcut.IconLocation = Path.Combine(directory, @"Assets\whisper-windows-neon.ico") + ",0";
-        shortcut.Save();
+        if(!Path.IsPathFullyQualified(shortcutPath)) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(shortcutPath)!);
+            if(Path.Exists(shortcutPath) && (File.GetAttributes(shortcutPath)&FileAttributes.ReparsePoint)!=0) return;
+            var type=Type.GetTypeFromProgID("WScript.Shell");
+            if(type==null) return;
+            dynamic shell = Activator.CreateInstance(type)!;
+            dynamic shortcut = shell.CreateShortcut(shortcutPath);
+            if(File.Exists(shortcutPath) && !string.Equals((string)shortcut.TargetPath,appPath,StringComparison.OrdinalIgnoreCase)) return;
+            shortcut.TargetPath = appPath;
+            shortcut.WorkingDirectory = directory;
+            shortcut.IconLocation = Path.Combine(directory, @"Assets\whisper-windows-neon.ico") + ",0";
+            shortcut.Save();
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        {
+            // A read-only Desktop or a disabled WScript.Shell must not leave an
+            // otherwise complete application looking like a failed install.
+        }
     }
 
     private static void RegisterUninstall(string directory, string executable)
     {
         var script = Path.Combine(directory,"Uninstall-WhisperWindows.ps1");
-        var shell = Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
+        var uninstall = InstallRegistration.UninstallCommand(script);
+        var digest = InstallRegistration.UninstallerDigest(script);
         long totalBytes = 0;
         try { totalBytes = new DirectoryInfo(directory).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -369,8 +389,9 @@ internal static class Program
         key.SetValue("URLInfoAbout", "https://github.com/ramamoo3/Whisper-Windows");
         key.SetValue("EstimatedSize", estimatedKb, RegistryValueKind.DWord);
         key.SetValue("InstallLocation", directory);
-        key.SetValue("UninstallString", $"\"{shell}\" -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{script}\"");
-        key.SetValue("QuietUninstallString", $"\"{shell}\" -NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{script}\" -Silent");
+        key.SetValue("UninstallerSha256", digest);
+        key.SetValue("UninstallString", uninstall);
+        key.SetValue("QuietUninstallString", uninstall + " -Silent");
         key.SetValue("NoModify",1,RegistryValueKind.DWord);
         key.SetValue("NoRepair",1,RegistryValueKind.DWord);
     }
@@ -389,6 +410,6 @@ internal static class Program
                 enabled.ValueKind != JsonValueKind.True) return;
         }
         using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-        key.SetValue(AppName, $"\"{appPath}\"");
+        key.SetValue(AppName, InstallRegistration.StartupCommand(appPath));
     }
 }

@@ -7,6 +7,7 @@ internal sealed record SpeechChunk(long Start,float[] Audio,bool Overlap,long Ne
 {
     internal const int Rate=16000;
     internal double Offset=>Start/(double)Rate;
+    internal bool VoicedOpening { get; init; }
 }
 
 internal sealed class SpeechChunks : IDisposable
@@ -78,7 +79,11 @@ internal sealed class SpeechChunks : IDisposable
             var audio=buffer[first..last];
             foreach(var span in included)
                 Normalize(audio.AsSpan(span.Start-first,Math.Min(span.End,last)-span.Start));
-            yield return new(origin+first,audio,overlap,origin+advance);
+            // Only the VAD can tell a missed opening from a long quiet lead-in.
+            int voiced=0;
+            foreach(var span in included)
+                voiced+=Math.Max(0,Math.Min(span.End,Math.Min(last,first+4*Rate))-span.Start);
+            yield return new(origin+first,audio,overlap,origin+advance) { VoicedOpening=voiced>=2*Rate };
             if(advance==used) yield break;
             overlap=split;
             used-=advance;
@@ -117,10 +122,15 @@ internal sealed class SpeechChunks : IDisposable
     {
         float peak=0;
         double energy=0;
-        foreach(var x in samples) { peak=Math.Max(peak,Math.Abs(x)); energy+=x*x; }
+        foreach(var x in samples)
+        {
+            peak=Math.Max(peak,Math.Abs(x));
+            if(peak>=.08f) return; // most spoken clips need no gain
+            energy+=x*x;
+        }
         // Avoid boosting near-silence or altering normal speech. Cap the
         // multiplier even when RMS is extremely low relative to the peak.
-        if(peak>=.08f || peak<.00006f || energy<samples.Length*1e-10) return;
+        if(peak<.00006f || energy<samples.Length*1e-10) return;
         float gain=Math.Min(128,Math.Min(.95f/peak,(float)(.035/Math.Sqrt(energy/samples.Length))));
         if(gain<=1) return;
         for(int i=0;i<samples.Length;i++) samples[i]*=gain;

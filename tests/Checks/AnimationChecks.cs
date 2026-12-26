@@ -19,6 +19,7 @@ static class AnimationChecks
             Meeting.Peak([..BitConverter.GetBytes(float.NaN),..BitConverter.GetBytes(-.125f)],stereo)!=.5f)
             throw new Exception("Meter failed PCM, silence or stereo float test");
         var page=new MainWindow(true);
+        StandbyChecks.Hidden(page);
         var compact=new RecordingOverlay { StylePreset=OverlayStyle.Frosted, IndicatorTheme=FeedbackTheme.TheOG };
         var sizeCompact=RecordingOverlay.DimensionsFor(OverlayStyle.Frosted);
         compact.Scene.Measure(new Size(sizeCompact.Width,sizeCompact.Height));
@@ -167,9 +168,14 @@ static class AnimationChecks
         }
         status.Processing("Transcribing","45%");
         Inspect("transcribing");
-        status.Processing("Summarizing","2 of 3 sections");
+        bool opened=false;
+        status.OfferNote(()=>opened=true);
+        status.Processing("Summarizing","00:00:20 · 219 of 302 turns");
         status.DrawFeedback(FeedbackTheme.TheOG,1,true);
         Inspect("summarizing");
+        status.OpenNote.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if(!opened || status.OpenNote.Visibility!=Visibility.Visible || status.Clock.ActualWidth<status.Clock.DesiredSize.Width-1)
+            throw new Exception("Open note unavailable during summary");
         status.Saved(Path.GetFullPath("example.md"),"Summary saved");
         if(status.OpenSaved.Visibility!=Visibility.Visible || status.MeetingArt.Visibility!=Visibility.Collapsed)
             throw new Exception("Saved folder action missing");

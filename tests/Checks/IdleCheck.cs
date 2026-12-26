@@ -74,7 +74,11 @@ internal static class IdleCheck
                 if(!await selected!.Valid(path,default)) throw new IOException("Invalid test model.");
                 factory.SetValue(window,SpeechDevice.Load(path,devices,settings.Device,default).Model);
                 Call("ResetIdleTimer");
-                if(timer.IsEnabled) throw new Exception("Idle release enabled by default.");
+                if(!timer.IsEnabled || timer.Interval!=TimeSpan.FromMinutes(5)) throw new Exception("Default idle release is not armed.");
+                window.IdleTimeout.SelectedIndex=0;
+                if(timer.IsEnabled) throw new Exception("Always ready should stop the idle timer.");
+                Call("ReleaseIdleModel");
+                if(factory.GetValue(window)==null) throw new Exception("Always ready unloaded the model.");
                 window.IdleTimeout.SelectedIndex=1;
                 if(!timer.IsEnabled || timer.Interval!=TimeSpan.FromMinutes(1)) throw new Exception("Idle timer not armed.");
                 Call("ReleaseIdleModel");
@@ -82,10 +86,14 @@ internal static class IdleCheck
                 await (Task)Call("WakeSpeech",CancellationToken.None)!;
                 var loaded=(WhisperFactory)factory.GetValue(window)!;
                 Call("UpdateLanguage");
-                if(!window.LanguagePicker.Items.Contains("auto") || !window.LanguagePicker.Items.Contains("es"))
-                    throw new Exception("Missing Whisper language codes.");
+                foreach(string code in new[]{"es","auto"})
+                {
+                    window.LanguagePicker.SelectedValue=code;
+                    if(!Equals(window.LanguagePicker.SelectedValue,code) || window.LanguagePicker.Text!=SpeechLanguage.Label(code))
+                        throw new Exception("Missing Whisper language or display name for "+code);
+                }
                 using(var processor=SpeechLanguage.Builder(loaded,"auto").Build()) { }
-                Console.WriteLine("PASS idle disabled by default, timer armed, model disposed, factory reloaded and processor created (CPU)");
+                Console.WriteLine("PASS default idle release, always ready, timer rearmed, model disposed, factory reloaded and processor created (CPU)");
                 if(server==null) return;
                 window.IdleTimeout.SelectedIndex=0;
                 var tag=LocalSummary.Downloads[4].Name;

@@ -79,7 +79,20 @@ internal static partial class Notes
                     @"(?i)out of (device )?memory|out_of_device_memory|failed to allocate|\bOOM\b")))
                 throw new BackendFailure(new HttpRequestException("Server could not allocate memory."));
             response.EnsureSuccessStatusCode();
-            return await response.Content.ReadFromJsonAsync<JsonElement>(token);
+            var result=await response.Content.ReadFromJsonAsync<JsonElement>(token);
+            // Optional benchmark totals. Never store text, labels or audio.
+            if(endpoint=="chat/completions" && Counters.Value is {} metrics)
+            {
+                metrics.Requests++;
+                if(result.TryGetProperty("usage",out var usage) && usage.ValueKind==JsonValueKind.Object)
+                {
+                    if(usage.TryGetProperty("prompt_tokens",out var input) && input.TryGetInt32(out var n)) metrics.PromptTokens+=n;
+                    if(usage.TryGetProperty("completion_tokens",out var output) && output.TryGetInt32(out var m)) metrics.CompletionTokens+=m;
+                }
+                if(result.TryGetProperty("choices",out var choices) && choices.GetArrayLength()>0 &&
+                    choices[0].TryGetProperty("finish_reason",out var reason) && reason.GetString()=="length") metrics.Truncated++;
+            }
+            return result;
         }
         catch(Exception ex) when(RetryOnCpu.Value && !token.IsCancellationRequested &&
             ex is HttpRequestException {StatusCode:null} or HttpIOException)
@@ -263,7 +276,7 @@ internal static partial class Notes
         return notes.TrimEnd('\n')+"\n\n"+DraftStart+Digest(draft)+" -->\n"+draft+DraftEnd+"\n"+original[start..];
     }
 
-    internal static async Task<bool> Summarize(string path,string model,CancellationToken token,Template template=Template.Automatic,bool excerpts=false,IProgress<string>? progress=null)
+    internal static async Task<bool> Summarize(string path,string model,CancellationToken token,Template template=Template.Automatic,bool excerpts=false,IProgress<string>? progress=null,bool startupFailed=false)
     {
         var snapshot = await File.ReadAllTextAsync(path,token);
         var divMatch = Regex.Match(snapshot, @"\r?\n## Transcript\r?\n");
@@ -283,8 +296,15 @@ internal static partial class Notes
             if(kind==Template.Podcast) source=FilterAds(source);
             return await Compose(source,kind,speakers,excerpts,token,progress);
         },token);
-        // Cancellation during inference may save only local excerpts. Never commit
-        // generated prose after cancellation or overwrite concurrent edits.
+        // An explicit switch to excerpts may replace an intact draft. A failure
+        // during retry must not silently downgrade a previous summary.
+        if((startupFailed || !excerpts && !summary.Split('\n').Contains("## Summary")) &&
+            original[..start].Contains(DraftStart,StringComparison.Ordinal))
+        {
+            token.ThrowIfCancellationRequested();
+            throw new IOException("Couldn't regenerate the summary. Previous notes kept.");
+        }
+        // On first generation only, cancellation can leave local excerpts.
         if(token.IsCancellationRequested && !excerpts && summary.Contains("\n## Source excerpts\n",StringComparison.Ordinal))
             token=CancellationToken.None;
         var temp = path + "." + Guid.NewGuid() + ".tmp";

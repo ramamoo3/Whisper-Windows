@@ -182,15 +182,16 @@ public partial class MainWindow
         ((RadioButton)Cleanup.Children[_settings.CleanupLevel]).IsChecked=true;
         AutoCutoff.ItemsSource=Cutoffs.Select(CutoffLabel).ToArray();
         AutoCutoff.SelectedIndex=Math.Max(0,Array.IndexOf(Cutoffs,_settings.AutoCutoffMinutes));
-        IdleTimeout.ItemsSource=IdleChoices.Select(CutoffLabel).ToArray();
+        IdleTimeout.ItemsSource=IdleChoices.Select(value=>value==0?"Always ready":CutoffLabel(value)).ToArray();
         IdleTimeout.SelectedIndex=Math.Max(0,Array.IndexOf(IdleChoices,_settings.IdleMinutes));
-        ResetIdleTimer();
+        ApplyIdlePreference();
         SpokenLists.IsChecked=_settings.SpokenLists;
         SmartFormat.IsChecked=_settings.SmartFormat;
         SmartEdit.IsChecked=_settings.SmartEdit;
         LibraryPersist.IsChecked=Persist.IsChecked=_settings.Persist;
         RuleCount.Text=_settings.Spellings.Count==0 ? "No saved spellings yet" : $"Saved spellings · {_settings.Spellings.Count}";
         Rules.ItemsSource=_settings.Spellings.OrderBy(x=>x.Key).Select(x=>new Rule(x.Key,x.Value)).ToList();
+        RefreshSnippets();
         _loadingPreferences=false;
     }
 
@@ -200,7 +201,7 @@ public partial class MainWindow
     {
         if(_loadingPreferences || IdleTimeout.SelectedIndex<0) return;
         _settings.IdleMinutes=IdleChoices[IdleTimeout.SelectedIndex];
-        ResetIdleTimer();
+        ApplyIdlePreference();
         if(!_layoutOnly && !SaveSettings()) SettingsMessage.Text="Could not save idle timeout.";
     }
 
@@ -214,7 +215,7 @@ public partial class MainWindow
     {
         if(_loadingPreferences || AutoCutoff.SelectedIndex<0) return;
         _settings.AutoCutoffMinutes=Cutoffs[AutoCutoff.SelectedIndex];
-        CutoffHint.Text=SaveSettings() ? "Stop and save new meetings after this time." : "Could not save this setting.";
+        CutoffHint.Text=SaveSettings() ? "" : "Could not save this setting.";
     }
 
     private void Cleanup_Changed(object sender,RoutedEventArgs e)
@@ -258,6 +259,7 @@ public partial class MainWindow
     {
         var selected=Preview.Selection.Text.Trim();
         DictionaryNav.IsChecked=true;
+        SpellingsTab.IsChecked=true;
         Candidates.ItemsSource=null;
         Heard.Text=TextRules.Phrase(selected)?selected:"";
         Spelling.Clear();
@@ -307,9 +309,11 @@ public partial class MainWindow
         Dictionary<string,string> Spellings)
     {
         public bool? QwenAsr {get;init;}
+        public bool? CohereAsr {get;init;}
+        public string? CohereLanguage {get;init;}
         public bool? Parakeet {get;init;}
         public string? Language {get;init;}
-        public int IdleMinutes {get;init;}
+        public int? IdleMinutes {get;init;}
         public bool FollowCursor {get;init;}
         public bool CompactIndicator {get;init;}
         public int AutoCutoffMinutes {get;init;}
@@ -327,7 +331,8 @@ public partial class MainWindow
             s.Shortcut,s.MeetingShortcut,s.CleanupLevel,s.SpokenLists,s.SmartFormat,s.SmartEdit,
             s.Persist,s.CountUsage,new(s.Spellings))
         {
-            QwenAsr=s.QwenAsr,Parakeet=s.Parakeet,Language=s.Language,IdleMinutes=s.IdleMinutes,FollowCursor=s.FollowCursor,CompactIndicator=s.CompactIndicator,
+            QwenAsr=s.QwenAsr,Parakeet=s.Parakeet,CohereAsr=s.CohereAsr,CohereLanguage=s.CohereLanguage,
+            Language=s.Language,IdleMinutes=s.IdleMinutes,FollowCursor=s.FollowCursor,CompactIndicator=s.CompactIndicator,
             AutoCutoffMinutes=s.AutoCutoffMinutes,
             OverlayStyle=ParseOverlayStyle(s.OverlayStyle).ToString(),
             OverlayPosition=ParseOverlayPosition(s.OverlayPosition).ToString(),
@@ -342,13 +347,15 @@ public partial class MainWindow
             var p=JsonSerializer.Deserialize<Portable>(json,Options);
             if(p==null || p.Version!=1 || p.Appearance is not ("System" or "Dark" or "Light") ||
                 p.Language!=null && !Regex.IsMatch(p.Language,@"\A(?:auto|[a-z]{2,3})\z") ||
+                p.CohereLanguage!=null && !CohereOptions.Any(x=>x.Code==p.CohereLanguage) ||
                 ParseAnimation(p.Animation).ToString()!=p.Animation ||
                 (p.OverlayStyle!=null && ParseOverlayStyle(p.OverlayStyle).ToString()!=p.OverlayStyle) ||
                 (p.OverlayPosition!=null && ParseOverlayPosition(p.OverlayPosition).ToString()!=p.OverlayPosition) ||
                 (p.IndicatorTheme!=null && !IsValidIndicatorTheme(p.IndicatorTheme)) ||
                 (p.ProcessingTheme!=null && !IsValidIndicatorTheme(p.ProcessingTheme)) ||
                 !p.Dictation.IsValid || !p.Meeting.IsValid ||
-                p.Dictation==p.Meeting || p.Cleanup is <0 or >3 || !IdleChoices.Contains(p.IdleMinutes) || !Cutoffs.Contains(p.AutoCutoffMinutes) || !TextRules.Valid(p.Spellings))
+                p.Dictation==p.Meeting || p.Cleanup is <0 or >3 || p.IdleMinutes is int idle && !IdleChoices.Contains(idle) ||
+                !Cutoffs.Contains(p.AutoCutoffMinutes) || !TextRules.Valid(p.Spellings))
                 throw new InvalidDataException("Invalid preferences.");
             return p;
         }
@@ -356,10 +363,12 @@ public partial class MainWindow
         internal void Apply(UserSettings s)
         {
             s.Appearance=Appearance; s.Animation=Animation;
-            if(QwenAsr.HasValue || Parakeet.HasValue)
+            if(CohereLanguage!=null && CohereOptions.Any(x=>x.Code==CohereLanguage)) s.CohereLanguage=CohereLanguage;
+            if(QwenAsr.HasValue || Parakeet.HasValue || CohereAsr.HasValue)
             {
-                s.QwenAsr=QwenAsr==true;
-                s.Parakeet=!s.QwenAsr && Parakeet==true;
+                s.CohereAsr=CohereAsr==true;
+                s.QwenAsr=!s.CohereAsr && QwenAsr==true;
+                s.Parakeet=!s.CohereAsr && !s.QwenAsr && Parakeet==true;
             }
             if(Language!=null) s.Language=Language;
             if(OverlayStyle!=null) s.OverlayStyle=OverlayStyle;
@@ -370,10 +379,18 @@ public partial class MainWindow
             s.TriggerVirtualKey=Dictation.Key; s.TriggerModifiers=Dictation.Modifiers;
             s.MeetingVirtualKey=Meeting.Key; s.MeetingModifiers=Meeting.Modifiers;
             s.AutoCutoffMinutes=AutoCutoffMinutes;
-            s.IdleMinutes=IdleMinutes; s.FollowCursor=FollowCursor; s.CompactIndicator=CompactIndicator;
+            if(IdleMinutes is int idle) s.IdleMinutes=idle;
+            s.FollowCursor=FollowCursor; s.CompactIndicator=CompactIndicator;
             s.CleanupLevel=Cleanup; s.SpokenLists=Lists; s.SmartFormat=Format; s.SmartEdit=Edit;
             s.Persist=Persist; s.CountUsage=CountUsage; s.Spellings=new(Spellings);
         }
+    }
+
+    internal static bool IsSettingsPath(string folder,string path)
+    {
+        string full=Path.GetFullPath(path).TrimEnd(' ','.');
+        return new[]{"settings.json","settings.lastgood.json","settings.json.corrupt.bak"}
+            .Any(file=>string.Equals(full,Path.GetFullPath(Path.Combine(folder,file)),StringComparison.OrdinalIgnoreCase));
     }
 
     private void Backup_Click(object sender,RoutedEventArgs e)
@@ -382,8 +399,8 @@ public partial class MainWindow
         if(picker.ShowDialog(this)!=true || _closing) return;
         try
         {
-            if(string.Equals(Path.GetFullPath(picker.FileName),Path.GetFullPath(Path.Combine(_data,"settings.json")),StringComparison.OrdinalIgnoreCase))
-            { BackupStatus.Text="Choose a different file from the live settings."; return; }
+            if(IsSettingsPath(_data,picker.FileName))
+            { BackupStatus.Text="Choose another file to protect your settings and recovery copy."; return; }
             var temp = picker.FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {

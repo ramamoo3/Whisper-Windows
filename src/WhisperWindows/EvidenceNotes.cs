@@ -120,32 +120,35 @@ internal static partial class Notes
         return "“"+(best??(section.Speech.Length<=310 ? section.Speech : section.Speech[..300]+"…"))+"”";
     }
 
-    internal static string FollowUps(List<Passage> source,Template kind)
+    internal static string FollowUps(List<Passage> source,Template kind,Func<Passage,string>? cite=null)
     {
         if(kind is Template.Podcast or Template.Lecture) return "";
         var blocks=new List<string>();
-        void Extract(string title,string pattern)
+        var sentences=source.Select(p=>Regex.Split(p.Speech,@"(?<=[.!?])\s+")).ToArray();
+        void Extract(string title,string pattern,bool question=false)
         {
             var rows=new List<string>();
             for(int i=0;i<source.Count;i++)
             {
                 var p=source[i];
-                var pieces=Regex.Split(p.Speech,@"(?<=[.!?])\s+");
+                var pieces=sentences[i];
                 for(int k=0;k<pieces.Length;k++)
                 {
                     var sentence=pieces[k];
-                    if (!Regex.IsMatch(sentence,pattern,RegexOptions.IgnoreCase) ||
-                        Regex.IsMatch(sentence,@"(?i)\b(?:if|unless|maybe|might|would|could|won['’]t|not|never|no longer|cancelled|canceled|instead of|didn['’]t|haven['’]t|nobody)\b|\?")) continue;
+                    if (!Regex.IsMatch(sentence,pattern,RegexOptions.IgnoreCase) || !question &&
+                        (Regex.IsMatch(sentence,Uncertain) ||
+                         Regex.IsMatch(sentence,@"(?i)\b(?:cancelled|canceled|instead of|nobody|withdrawn|scratch that)\b"))) continue;
                     string next=k+1<pieces.Length ? pieces[k+1] : i+1<source.Count ? source[i+1].Speech : "";
-                    if (Regex.IsMatch(next,@"(?i)^(?:no[, ]|actually|correction|scratch that|cancel that|instead|sorry[, ])")) continue;
+                    if (Regex.IsMatch(next,Correction) || Regex.IsMatch(next,@"(?i)^no[, ]")) continue;
                     if(Regex.IsMatch(sentence,@"(?i)\b(?:this|that|it)\.?$") && Terms(sentence).Count<2) continue;
-                    rows.Add($"- [{p.Time}] {p.Source} · “{sentence}”");
+                    rows.Add(cite==null ? $"- [{p.Time}] {p.Source} · “{sentence}”" : $"- “{sentence}” [{cite(p)}]");
                 }
             }
             if(rows.Count>0) blocks.Add("## "+title+"\n"+string.Join("\n",rows.Distinct()));
         }
         Extract("Introductions to review",@"\b(?:my name is|joining us is|our guest is)\s+\p{L}");
-        Extract("Decisions to review",@"\b(?:we (?:have )?(?:decided|agreed|approved)|decision is|it was decided)\b");
+        Extract("Decisions to review",@"\b(?:we (?:have )?(?:decided|agreed|approved|reversed|revoked|rescinded)|decision is|it was decided)\b");
+        Extract("Questions to review",@"\b(?:open question|still (?:unclear|undecided)|need to (?:clarify|confirm|find out)|remains to be seen)\b",true);
         Extract("Action items and reminders",@"\b(?:(?:I|we)(?:['’]ll| will| shall) (?!be\b|see\b|probably\b|consider\b|try\b|need\b)\w+|remind me to|reminder to|action item|assigned to|will (?:send|deliver|review|schedule|submit|prepare|follow up))\b");
         return blocks.Count==0 ? "" : "\n\n"+string.Join("\n\n",blocks);
     }
@@ -164,26 +167,33 @@ internal static partial class Notes
         return shared>=3 && shared>=Math.Min(x.Count,y.Count)*.65 && shared*2>=Math.Max(x.Count,y.Count);
     }
 
-    private static string Excerpts(List<Passage> source,Template kind,bool failed)
+    private static string Excerpts(List<Passage> source,Template kind,bool failed,Speakers speakers)
     {
-        var quotes=source.Select(Quote).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if(quotes.Count>3) quotes=[quotes[0],quotes[(quotes.Count-1)/2],quotes[^1]];
-        var parts=new List<string>();
-        var reason=failed ? "Summary unavailable. Check the transcript for missing topics.\n\n" : "";
-        parts.Add("## Source excerpts\n\n"+reason+string.Join("\n\n",quotes));
-        var follow=FollowUps(source,kind).Split("\n\n",StringSplitOptions.RemoveEmptyEntries);
-        foreach(var block in follow)
+        // Choose a substantive direct quote from each part of the conversation.
+        // First/middle/last alone often picks greetings, mic checks and sign-offs.
+        var spans=Sections(source);
+        if(kind is Template.Meeting or Template.Personal or Template.General)
         {
-            if(block.StartsWith("## Action items")) parts.Add(block.Replace("reminders\n","reminders\n\n"));
-            else if(block.StartsWith("## Introductions")) parts.Add(block.Replace("review\n","review\n\n"));
-            else if(block.StartsWith("## Decisions"))
-            {
-                // Keep explicit decisions even when a model highlights a different topic.
-                var decisions=block[(block.IndexOf('\n')+1)..];
-                parts.Add("## Decisions to review\n\n"+decisions);
-            }
+            var changes=CheckReversals([],spans).ToDictionary(f=>DecisionSubject(f.Text),Latest);
+            // Keep old positions in the transcript, not among the current
+            // highlights. IDs refer to the original order, even after filtering.
+            spans=spans.Where((p,i)=>!changes.TryGetValue(DecisionSubject(p.Speech),out var changed) || changed<=i+1).ToList();
         }
-        return string.Join("\n\n",parts);
+        var candidates=spans.Select(p=>(Passage:p,Text:Quote(p))).DistinctBy(x=>x.Text,StringComparer.OrdinalIgnoreCase).ToList();
+        var quotes=new List<string>();
+        int groups=Math.Min(candidates.Count,candidates.Count>=100 ? 5 : 3);
+        for(int i=0;i<groups;i++)
+        {
+            int first=i*candidates.Count/groups, end=(i+1)*candidates.Count/groups;
+            var choice=candidates.GetRange(first,end-first).MaxBy(x=>
+                Math.Min(12,Terms(x.Text).Count)+Math.Min(4,x.Text.Length/18) -
+                (Regex.IsMatch(x.Text,@"(?i)\b(?:thanks for (?:joining|listening)|can you hear|mic check|goodbye|welcome back|see you (?:next|later))\b") ? 12 : 0) -
+                (x.Text.EndsWith("…”") ? 5 : 0));
+            quotes.Add($"{choice.Text} [{Reference(choice.Passage,speakers)}]");
+        }
+        var reason=failed ? "Summary unavailable. Check the transcript for missing topics.\n\n" : "";
+        var follow=FollowUps(spans,kind,p=>Reference(p,speakers));
+        return "## Source excerpts\n\n"+reason+string.Join("\n\n",quotes)+Regex.Replace(follow,@"(?m)^(## [^\n]+)\n","$1\n\n");
     }
 
     // Verify each sentence against the closest source sentences, even if
@@ -283,7 +293,7 @@ internal static partial class Notes
                 throw new InvalidDataException("Incomplete summary.");
             if(!answer.TryGetProperty("message",out var message) || !message.TryGetProperty("content",out var content) || content.GetString() is not string text)
                 throw new InvalidDataException("Missing summary content.");
-            return JsonSerializer.Deserialize<JsonElement>(text);
+            return ParseReply(text);
         }
         var response=await Ask("The input is a sequence of transcript sections. "+
             "For each sentence key, explain the most useful fact from that section in ONE standalone sentence of 12 to 22 words. "+

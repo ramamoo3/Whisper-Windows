@@ -29,6 +29,7 @@ internal static class SummaryChecks
     {
         internal List<string> Payloads=[];
         internal List<string> Maps=[];
+        internal int BoundedMaps;
         internal List<string> Reductions=[];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
@@ -52,9 +53,50 @@ internal static class SummaryChecks
             if(mode=="cancel") { cancel.Cancel(); token.ThrowIfCancellationRequested(); }
             if(mode=="timeout") throw new TaskCanceledException();
             string answer;
-            if(schema.GetProperty("name").GetString()=="extract")
+            if(schema.GetProperty("name").GetString()=="meeting_section")
             {
                 Maps.Add(input);
+                string Find(string id)=>input.Contains($"[{id}]")?id:"skip";
+                var keys=schema.GetProperty("schema").GetProperty("properties").GetProperty("main")
+                    .GetProperty("enum").EnumerateArray().Select(x=>x.GetString()!).ToArray();
+                if(keys.Any(id=>id!="skip" && !input.Contains($"[{id}]"))) throw new Exception("Invalid section ids");
+                answer=JsonSerializer.Serialize(new {
+                    main=mode=="bad-id" && Maps.Count==2?"E999":keys[0],detail=keys[1],
+                    decision=Find("E1"),follow_up=Find("E3"),question="skip",dissent=Find("E4")
+                });
+            }
+            else if(schema.GetProperty("name").GetString()=="meeting_brief")
+            {
+                Reductions.Add(input);
+                var keys=schema.GetProperty("schema").GetProperty("properties").GetProperty("first")
+                    .GetProperty("enum").EnumerateArray().Select(x=>x.GetString()!).ToArray();
+                answer=JsonSerializer.Serialize(new {first=keys[0],second=keys[^1],
+                    sentence1="The calendar was approved by Ivan Smith.",sentence2="There are 981 new tickets."});
+            }
+            else if(schema.GetProperty("name").GetString()=="listening_digest")
+            {
+                Maps.Add(input);
+                var choices=schema.GetProperty("schema").GetProperty("properties").EnumerateObject();
+                answer=JsonSerializer.Serialize(choices.ToDictionary(item=>item.Name,item=>
+                    item.Value.GetProperty("enum")[0].GetString()));
+            }
+            else if(schema.GetProperty("name").GetString()=="extract")
+            {
+                Maps.Add(input);
+                var fields=schema.GetProperty("schema").GetProperty("properties");
+                if(fields.GetProperty("topics").TryGetProperty("maxItems",out var topicsLimit))
+                {
+                    var topic=fields.GetProperty("topics").GetProperty("items").GetProperty("properties");
+                    if(topicsLimit.GetInt32()!=3 || fields.GetProperty("action_items").GetProperty("maxItems").GetInt32()!=4 ||
+                        fields.GetProperty("key_numbers_and_entities").GetProperty("maxItems").GetInt32()!=2 ||
+                        topic.GetProperty("text").GetProperty("maxLength").GetInt32()>180 ||
+                        topic.GetProperty("evidence_ids").GetProperty("maxItems").GetInt32()!=3)
+                        throw new Exception("Long meeting extraction must bound each list and its evidence");
+                    BoundedMaps++;
+                }
+                if(mode=="length" && Maps.Count==1)
+                    return new(HttpStatusCode.OK) {Content=JsonContent.Create(new {choices=new[]{
+                        new {finish_reason="length",message=new {content="{\"topics\":["}}}})};
                 List<object> decisions=[],actions=[],dissent=[],topics=[];
                 if(input.Contains("[E1]"))
                 {
@@ -109,7 +151,11 @@ internal static class SummaryChecks
         string? baseline=null;
         try
         {
-            foreach(string mode in new[]{"normal","repeat","recursive","omitted","malformed","timeout","cancel"})
+            CheckEvidence(check);
+            await CheckShortNotes(file,check);
+            await CheckLongTalk(file,check);
+            await CheckLongMeeting(file,check);
+            foreach(string mode in new[]{"normal","repeat","recursive","omitted","length","malformed","timeout","cancel"})
             {
                 using var cancel=new CancellationTokenSource();
                 var stub=new Stub(mode,cancel);
@@ -131,9 +177,10 @@ internal static class SummaryChecks
                     mode+" orders attendees, summary, topics, tasks and transcript");
                 check(generated && draft.Contains("Owner: PC · River Jones") && draft.Contains("check the schedule · Owner: Unassigned"),
                     mode+" restores local names and preserves unassigned tasks");
-                check(stub.Maps.Count==3 && stub.Maps[0].Contains("[E1] S1:") && stub.Maps[0].Contains("[E2] S2:") &&
-                    stub.Maps[0].Contains("[E3] S3:") && stub.Maps[0].Contains("[E12]") && stub.Maps[1].StartsWith("[E12]") &&
-                    stub.Maps[2].Contains("[E29]"),mode+" routes three speakers with overlap");
+                check(stub.BoundedMaps==stub.Maps.Count,mode+" constrains repeated figures, quotes and citations per section");
+                check(stub.Maps.Count==(mode=="length"?5:3) && stub.Maps[0].Contains("[E1] S1:") && stub.Maps[0].Contains("[E2] S2:") &&
+                    stub.Maps[0].Contains("[E3] S3:") && stub.Maps[0].Contains("[E12]") && stub.Maps[^2].StartsWith("[E12]") &&
+                    stub.Maps[^1].Contains("[E29]"),mode+" routes three speakers with overlap");
                 check(stub.Reductions.Count==(mode=="recursive"?3:1) && (mode=="omitted" || stub.Reductions[0].Contains("\"owner_id\":\"S2\"")) &&
                     stub.Reductions[0].Contains("\"owner_id\":null") && stub.Reductions.All(x=>!x.Contains("E999") && !x.Contains("500 tickets")),
                     mode+" reduces only supported evidence");
@@ -145,6 +192,181 @@ internal static class SummaryChecks
             }
         }
         finally { Notes.PrivateClient.Value=previous; File.Delete(file); }
+    }
+
+    private static async Task CheckLongMeeting(string file,Action<bool,string> check)
+    {
+        var source=Fixture+"\r\n"+string.Join("\r\n",Enumerable.Range(31,25).Select(i=>
+            $"[00:00:{i}] PC · Avery Quinn: The team reviewed evidence number {i} from the overnight test."));
+        using var pending=new CancellationTokenSource();
+        var handler=new Stub("meeting",pending);
+        using var client=new HttpClient(handler){BaseAddress=new Uri("http://localhost/v1/")};
+        Notes.PrivateClient.Value=client;
+        await File.WriteAllTextAsync(file,source);
+        await Notes.Summarize(file,"",default,Notes.Template.Meeting,true);
+        bool success=await Notes.Summarize(file,Model,default,Notes.Template.Meeting);
+        var saved=await File.ReadAllTextAsync(file);
+        var recap=Notes.Recap(saved);
+        check(success && handler.Maps.Count==5 && handler.Reductions.Count==1 &&
+            Enumerable.Range(1,55).All(i=>handler.Maps.Count(m=>m.Contains($"[E{i}]"))==1) &&
+            saved.EndsWith(source[source.IndexOf(Notes.Divider)..],StringComparison.Ordinal),
+            "long meeting covers every source turn once and retains transcript bytes");
+        check(!recap.Contains("981") && !recap.Contains("Ivan Smith") && recap.Contains("overnight test") &&
+            !recap.Contains("agreed to launch") && recap.Contains("reversed") && recap.Contains("Friday") &&
+            recap.Contains("check the schedule") && recap.Contains("disagree"),"long meeting keeps cited evidence and a later reversal");
+        var bad=new Stub("bad-id",pending);
+        using var other=new HttpClient(bad){BaseAddress=new Uri("http://localhost/v1/")};
+        Notes.PrivateClient.Value=other;
+        try { await Notes.Summarize(file,Model,default,Notes.Template.Meeting); throw new Exception("Invalid section saved"); }
+        catch(IOException) { }
+        check(bad.Maps.Count==2 && bad.Reductions.Count==0 && saved==await File.ReadAllTextAsync(file),
+            "out-of-section reference stops generation immediately and preserves prior draft");
+    }
+
+    private static async Task CheckLongTalk(string file,Action<bool,string> check)
+    {
+        string source="# Recording"+Notes.Divider+string.Join("\n",Enumerable.Range(1,54).Select(i=>
+            $"[00:00:{i:00}] File · Speaker 1: "+(i switch
+            {
+                2=>"Thanks for watching and please subscribe to our channel.",
+                18=>"Use code SCHOOL for an exclusive discount from our sponsor.",
+                _=>$"Portable laptops in campus study {i} offer several hours of battery life."
+            })));
+        await File.WriteAllTextAsync(file,source);
+        using var cancel=new CancellationTokenSource();
+        var handler=new Stub("digest",cancel);
+        using var client=new HttpClient(handler){BaseAddress=new Uri("http://localhost/v1/")};
+        Notes.PrivateClient.Value=client;
+        var generated=await Notes.Summarize(file,Model,default,Notes.Template.Lecture);
+        var saved=await File.ReadAllTextAsync(file);
+        string recap=Notes.Recap(saved);
+        check(generated && handler.Maps.Count==1 && !handler.Maps[0].Contains("subscribe") && !handler.Maps[0].Contains("SCHOOL"),
+            "bounded lecture digest excludes promotional sentences");
+        check(recap.Contains("“Portable laptops") && !recap.Contains("Action items") &&
+            saved.EndsWith(source[source.IndexOf(Notes.Divider)..]) && Regex.Matches(saved,@"\[E\d+ 00:").Count==3,
+            "lecture digest uses one exact linked quote per selected section");
+        await File.WriteAllTextAsync(file,Fixture);
+        await Notes.Summarize(file,"",default,Notes.Template.Meeting,true);
+        var excerpts=Notes.Recap(await File.ReadAllTextAsync(file));
+        check(excerpts.Contains("reversed the decision") && !excerpts.Contains("agreed to launch the calendar"),
+            "early highlights avoid presenting a superseded decision as current");
+    }
+
+    private static void CheckEvidence(Action<bool,string> check)
+    {
+        var spans=Notes.Sections(Notes.Passages("""
+            [00:00:01] PC · Speaker 1: We discussed the logo. We approved the budget.
+            [00:00:10] PC · Speaker 2: I will send 50 tickets. We meet on Friday.
+            [00:00:15] Mic · Speaker 1: I will send 50 tickets on Thursday.
+            [00:00:20] Mic · Speaker 1: If we have time I will review the schedule.
+            [00:00:25] Mic · Speaker 1: I won't change the template.
+            [00:00:32] Mic · Speaker 1: Can we prepare the checklist?
+            [00:00:37] PC · Speaker 1: I will ship the hardware. Scratch that.
+            [00:00:47] PC · Speaker 1: I will write the memo on Tuesday and Sam will mail the forms on Monday.
+            [00:00:52] PC · Speaker 2: Enviaré los documentos mañana.
+            """));
+        var mapped=Notes.ParseReply("""
+            {"topics":[],"decisions":[
+              {"text":"logo","status":"agreed","owner_id":null,"deadline":null,"evidence_ids":["E1"]},
+              {"text":"budget","status":"agreed","owner_id":null,"deadline":null,"evidence_ids":["E1"]}],
+             "action_items":[
+              {"task":"send 50 tickets","owner_id":"S2","deadline":"Friday","evidence_ids":["E2"]},
+              {"task":"send 50 tickets","owner_id":"S2","deadline":"Thursday","evidence_ids":["E2","E3"]},
+              {"task":"send 50 tickets","owner_id":"S2","deadline":"50","evidence_ids":["E2"]},
+              {"task":"send 50 tickets","owner_id":"S3","deadline":"Thursday","evidence_ids":["E2","E3"]},
+              {"task":"review the schedule","owner_id":"S3","deadline":null,"evidence_ids":["E4"]},
+              {"task":"change the template","owner_id":"S3","deadline":null,"evidence_ids":["E5"]},
+              {"task":"prepare the checklist","owner_id":null,"deadline":null,"evidence_ids":["E6"]},
+              {"task":"ship the hardware","owner_id":"S1","deadline":null,"evidence_ids":["E7"]},
+              {"task":"mail the forms","owner_id":"S1","deadline":"Tuesday","evidence_ids":["E8"]},
+              {"task":"los documentos","owner_id":"S2","deadline":"mañana","evidence_ids":["E9"]}],
+             "open_questions":[],"dissent":[],"key_numbers_and_entities":[]}
+            """);
+        var facts=Notes.ReadFacts(mapped,spans.ToDictionary(p=>p.Id)).ToList();
+        check(facts.Single(f=>f.Category=="decisions").Text=="budget","agreement applies to the cited subject only");
+        var tasks=facts.Where(f=>f.Category=="action_items").ToList();
+        check(tasks.Count==5 && tasks.Take(4).All(f=>f.Text=="send 50 tickets"),"discard conditional, declined, questioned and retracted tasks");
+        check(tasks.Take(3).All(f=>f.Owner=="S2" && f.Deadline==null && f.Evidence.SequenceEqual(["E2"])),
+            "ignore unrelated dates, quantities and other people's deadlines");
+        check(tasks[3] is {Owner:"S3",Deadline:"Thursday"} && tasks[3].Evidence.SequenceEqual(["E3"]),
+            "keep deadline and citation on the committing speaker");
+        check(tasks.Last() is {Text:"mail the forms",Owner:null,Deadline:null},"separate deadlines and promises in compound sentences");
+        check(facts.Any(f=>f.Category=="topics" && f.Text=="Enviaré los documentos mañana."),"preserve exact multilingual evidence when status cannot be confirmed");
+        check(Notes.DecisionSubject("We reversed the decision to launch the pilot in Rome.")==Notes.DecisionSubject("launch the pilot in Rome") &&
+            Notes.DecisionSubject("launch the pilot in Paris")!=Notes.DecisionSubject("launch the pilot in Rome"),
+            "shared words alone cannot overwrite another decision");
+        var withdrawn=Notes.Sections(Notes.Passages("""
+            [00:00:01] PC · Speaker 1: I will send the invoices. I will publish the totals.
+            [00:00:08] PC · Speaker 1: Actually, scratch that.
+            """));
+        var published=new Notes.Fact("F1","action_items","publish the totals",["E1"],null,"S1",null);
+        check(Notes.Retracted(published,withdrawn) && !Notes.Retracted(published with {Text="send the invoices"},withdrawn) &&
+            !Notes.Retracted(published,[withdrawn[0],withdrawn[1] with {Speaker="S2"}]) &&
+            !Notes.Retracted(published,[withdrawn[0],withdrawn[1] with {Time="00:19:25"}]),
+            "a withdrawal across turns applies only to the same speaker's immediately preceding task");
+        var changes=Notes.Sections(Notes.Passages("""
+            [00:00:00] Mic · Speaker 1: We agreed to launch the pilot in Paris.
+            [00:00:10] Mic · Speaker 1: We agreed to launch the pilot in Rome.
+            [00:00:22] Mic · Speaker 1: We reversed the decision to launch the pilot in Rome.
+            [00:00:23] Mic · Speaker 2: We reversed the decision to launch the pilot in Paris if necessary.
+            [00:00:30] Mic · Speaker 2: We revoked the decision to publish the report.
+            [00:00:31] Mic · Speaker 2: Scratch that.
+            """));
+        var paris=new Notes.Fact("F1","decisions","launch the pilot in Paris",["E1"],"agreed",null,null);
+        var rome=paris with {Id="F2",Text="launch the pilot in Rome",Evidence=["E2"]};
+        var resolved=Notes.CheckReversals([paris,rome,rome with {Category="topics",Status=null}],changes);
+        check(resolved.Count==2 && resolved[0]==paris && resolved[1].Status=="reversed" && resolved[1].Evidence.Single()=="E3",
+            "recover omitted exact reversal without transferring it to another location or a retracted change");
+        check(Notes.CheckReversals([..resolved,rome with {Evidence=["E6"]}],changes).Last().Status=="agreed",
+            "a later verified agreement survives the earlier reversal");
+    }
+
+    private static async Task CheckShortNotes(string file,Action<bool,string> check)
+    {
+        const string manual="# Meeting\n\n## My notes\n\nMy handwritten note";
+        var transcript=manual+Notes.Divider+"""
+            [00:00:01] PC · Avery Quinn: We agreed to launch the calendar.
+            [00:00:02] PC · River Jones: I will prepare the report by Friday.
+            [00:00:03] PC · Morgan Lee: Action item: check the schedule. No owner yet.
+            [00:00:04] PC · Avery Quinn: I disagree with the budget.
+            [00:00:05] PC · River Jones: We have an open question about staffing.
+            [00:00:06] PC · Morgan Lee: Thanks for joining.
+            """;
+        await File.WriteAllTextAsync(file,transcript);
+        using var cancel=new CancellationTokenSource();
+        var stub=new Stub("short",cancel);
+        using var http=new HttpClient(stub){BaseAddress=new Uri("http://localhost/v1/")};
+        Notes.PrivateClient.Value=http;
+        await Notes.Summarize(file,"",default,Notes.Template.Meeting,true);
+        var saved=await File.ReadAllTextAsync(file);
+        var excerpt=saved.Split(Notes.Divider)[0];
+        check(stub.Payloads.Count==0 && excerpt.Contains("Friday.” [E2 00:00:02 PC · River Jones]") &&
+            excerpt.Contains("## Questions to review") && !excerpt.Contains("Thanks for joining."),
+            "no-model brief links quotes and follow-ups to the source and avoids sign-offs");
+        var renamed=Notes.Relabel(saved,Notes.Review(saved)[1],"Review lead",true);
+        check(renamed.Contains("[E2 00:00:02 PC · Review lead]"),"relabel refreshes source excerpt citations");
+        bool generated=await Notes.Summarize(file,Model,default,Notes.Template.Meeting);
+        var revised=await File.ReadAllTextAsync(file);
+        check(generated && stub.Maps.Count==1 && stub.Reductions.Count==0 && stub.Payloads.Count==3,
+            "short, unambiguous speaker meeting needs two token counts and one generation");
+        check(revised.Contains("Owner: PC · River Jones · Due: Friday") && revised.Contains("**Dissent**") &&
+            revised.StartsWith(manual) && !revised.Contains("## Source excerpts") && !stub.Payloads.Any(p=>p.Contains("handwritten")) &&
+            revised.EndsWith(transcript[transcript.IndexOf(Notes.Divider)..],StringComparison.Ordinal),
+            "one-pass notes preserve personal input, commitments, disagreement and raw speech");
+        foreach(string failure in new[]{"cancel","timeout","startup"})
+        {
+            using var retry=new CancellationTokenSource();
+            using var client=new HttpClient(new Stub(failure,retry)){BaseAddress=http.BaseAddress};
+            Notes.PrivateClient.Value=client;
+            bool stopped=false;
+            try { await Notes.Summarize(file,Model,retry.Token,Notes.Template.Meeting,failure=="startup",startupFailed:failure=="startup"); }
+            catch(OperationCanceledException) when(retry.IsCancellationRequested) { stopped=true; }
+            catch(IOException ex) when(ex.Message.Contains("Previous notes kept")) { stopped=true; }
+            check(stopped && await File.ReadAllTextAsync(file)==revised,failure+" keeps last good summary intact during regeneration");
+        }
+        Notes.PrivateClient.Value=http;
+        await Notes.Summarize(file,"",default,Notes.Template.Meeting,true);
+        check(await File.ReadAllTextAsync(file)==saved,"user can explicitly switch an AI draft to source excerpts");
     }
 
     // --live-llm <existing LocalSummaries/GUID folder>. No downloads or model changes.

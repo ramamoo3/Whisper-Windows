@@ -31,13 +31,44 @@ static class Layout
         window.Dispatcher.InvokeAsync(async ()=>{
             try
             {
-                string note=Notes.WithDraft("# Review"+Notes.Divider+
+                string note=Notes.WithDraft("# Memo · Dec 12"+Notes.Divider+
                     "[00:00:01] Mic · Speaker 1: Test test.\n[00:00:05] PC · Speaker 1: OK.\n"+
                     "[00:00:07] Mic · Speaker 1: Hello.\n[00:00:08] Mic · unknown: Yes.\n",
                     "## Attendees\n\nMic · Speaker 1, PC · Speaker 1\n\n## Summary\n\nHello [E3 00:00:07 Mic · Speaker 1]").Replace("\n","\r\n");
                 File.WriteAllText(file,note);
                 window.LibraryNav.IsChecked=true;
                 await Until(()=>window.Preview.Document.Tag as string==note,"Meeting failed to load");
+                if(window.LibraryTemplate.SelectedIndex!=(int)Notes.Template.Personal || window.CopyRecap.Visibility!=Visibility.Visible)
+                    throw new Exception("Memo template or recap missing");
+                Click(window.CopyRecap);
+                if(window.ConfirmInput.Text.Replace("\r\n","\n")!="Summary\nHello") throw new Exception("Unsafe copy preview");
+                window.ConfirmInput.Text="Unsaved edit";
+                Click(window.ConfirmCancel);
+                await Until(()=>window.Shell.IsEnabled,"Cancel recap");
+                if(window.ConfirmInput.Text!="" || File.ReadAllText(file)!=note) throw new Exception("Recap edit leaked into note");
+                await FollowUpChecks.Editor(window,file);
+                var pending=new FollowUpList(note).Write([new("Check the budget")]);
+                File.WriteAllText(file,pending);
+                window.LibraryFilter.SelectedIndex=3;
+                await Until(()=>window.Files.SelectedItem is MainWindow.Entry {PendingTasks:1} &&
+                    window.Preview.Document.Tag as string==pending,"Open tasks filter failed");
+                window.Query.Text="missing";
+                await Until(()=>window.LibraryEmpty.Visibility==Visibility.Visible && window.Files.Items.Count==0,
+                    "Library filter ignored search");
+                File.WriteAllText(file,note);
+                window.Query.Clear();
+                window.LibraryFilter.SelectedIndex=2;
+                await Until(()=>window.Preview.Document.Tag as string==note,"Memo filter failed");
+                window.LibraryFilter.SelectedIndex=0;
+                await Until(()=>window.LibraryStatus.Text=="1 note" && window.Preview.Document.Tag as string==note,
+                    "Clearing memo filter failed");
+                Console.WriteLine("PASS filters, task counts, empty states and query reset");
+                Click(window.NameNote);
+                window.ConfirmInput.Text="Weekly review";
+                Click(window.ConfirmAccept);
+                await Until(()=>window.Files.SelectedItem is MainWindow.Entry {DisplayName:"Weekly review"} && window.Preview.Document.Tag!=null,"Rename did not refresh Library");
+                if(File.ReadAllText(file)!=NoteHeading.Rename(note,"Weekly review")) throw new Exception("Title edit modified note body");
+                Console.WriteLine("PASS voice memo title, local recap preview and cancellation");
                 var entry=(MainWindow.Entry)window.Files.SelectedItem;
                 Click(window.ReviewSpeakers);
                 await Until(()=>window.ReviewTurns.Items.Count==4,"Missing speaker rows");
@@ -52,6 +83,19 @@ static class Layout
                 if(!Notes.Review(saved).Select(r=>r.Label).SequenceEqual(["Rae","Speaker 1","Rae","unknown"]) ||
                     !saved.Contains("Mic · Rae, PC · Speaker 1")) throw new Exception("Library rename failed "+window.LibraryStatus.Text);
                 var reader=window.PrepareReader(entry,saved);
+                VoiceChecks.Controls(window.LibraryAudio,reader.ReaderAudio,Click);
+                var citation=reader.Article.Document.Blocks.OfType<Paragraph>().SelectMany(p=>p.Inlines.OfType<Hyperlink>()).Single();
+                if(citation.NavigateUri!=null) throw new Exception("Citations must never navigate externally");
+                citation.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+                if(reader.Article.Selection.Text!="Hello.") throw new Exception("Source link selected "+reader.Article.Selection.Text);
+                Click(reader.ShowFind);
+                reader.Query.Text="TEST";
+                Click(reader.FindNext);
+                if(reader.Article.Selection.Text!="test" || reader.ResultCount.Text!="2 of 2") throw new Exception("Find next");
+                reader.FindSpeaker.SelectedItem="PC · Speaker 1";
+                if(reader.ResultCount.Text!="No matches") throw new Exception("Speaker filter leaked microphone text");
+                reader.Query.Clear();
+                if(reader.Article.Selection.Text!="OK.") throw new Exception("Find speaker");
                 void SelectFirst(bool correct)
                 {
                     var line=reader.Article.Document.Blocks.OfType<Paragraph>().First(p=>p.Tag is Notes.ReviewLine);
@@ -91,6 +135,32 @@ static class Layout
                 window.Spelling.Text="design";
                 Click(window.LearnButton);
                 if(settings.Spellings["desine"]!="design") throw new Exception("Dictionary did not learn");
+                await SnippetChecks.CheckEditor(window, settings);
+                window.HomeNavButton.IsChecked=true;
+                Click(window.OpenAdvisor);
+                window.PlanLanguage.SelectedIndex=1;
+                window.PlanGoal.SelectedIndex=3;
+                Click(window.ReviewPlan);
+                if(window.Tour.Visibility!=Visibility.Visible || window.TourModel.SelectedItem is not SpeechChoice {Name:"ggml-tiny.en.bin"} ||
+                    window.TourAsr.SelectedIndex!=0 || window.TourVoice.SelectedIndex!=1 || !window.TourNotice.Text.Contains("Source excerpts"))
+                    throw new Exception("Review did not stage local choices");
+                Click(window.SkipTour);
+                if(window.Tour.Visibility!=Visibility.Collapsed || settings.Speech!=null) throw new Exception("Review cancellation changed speech");
+                window.SettingsNavButton.IsChecked=true;
+                Click(window.GoGeneralPanel);
+                var removalHint=window.UninstallStatus.Text;
+                Click(window.UninstallButton);
+                await Until(()=>!window.Shell.IsEnabled && window.ConfirmTitle.Text.Contains("uninstaller"),"Missing uninstall warning");
+                Click(window.ConfirmCancel);
+                await Until(()=>window.Shell.IsEnabled,"Uninstall cancellation stalled");
+                if(window.UninstallStatus.Text!=removalHint) throw new Exception("Cancellation started removal");
+                Click(window.UninstallButton);
+                await Until(()=>!window.Shell.IsEnabled,"Uninstall retry failed");
+                Click(window.ConfirmAccept);
+                await Until(()=>window.Shell.IsEnabled && window.UninstallStatus.Text.Contains("Nothing removed"),"Uninstall confirmation stalled");
+                Console.WriteLine("PASS Uninstall button, cancel, retry and confirmed handoff in isolated layout mode");
+                window.HomeNavButton.IsChecked=true;
+                await WorkflowChecks.Dictation(window,settings);
                 settings.ActivityDays=[new(DateOnly.FromDateTime(DateTime.Today),2,42,60,1,120)];
                 window.AnalyticsNav.IsChecked=true;
                 if(window.TotalWords.Text!="42" || window.MeetingCount.Text!="1" || window.SpeechRate.Text!="42")
@@ -148,6 +218,21 @@ static class Layout
             window.Shell.Visibility=Visibility.Visible;
             window.HomeNavButton.IsChecked=true;
             Render("home");
+            if(window.PrivacyQuick.TranslatePoint(new Point(),content).Y<window.SettingsNavButton.TranslatePoint(new Point(),content).Y+
+                window.SettingsNavButton.ActualHeight-1 || window.DocsNav.ActualHeight<24)
+                throw new Exception($"Sidebar buttons clipped at {size}");
+            window.SkipHistory.IsChecked=true;
+            window.LivePreview.IsChecked=true;
+            window.DraftPanel.Visibility=Visibility.Visible;
+            window.LiveDraft.Text="Can you share the updated design with the team before Friday?";
+            window.HomePage.UpdateLayout();
+            window.DraftPanel.BringIntoView();
+            Render("live-draft");
+            window.DraftPanel.Visibility=Visibility.Collapsed;
+            window.LivePreview.IsChecked=false;
+            window.SkipHistory.IsChecked=false;
+            window.HomePage.ScrollToTop();
+            content.UpdateLayout();
             double Left(FrameworkElement element)=>element.TranslatePoint(new Point(),content).X;
             if(Math.Abs(Left(window.DictationHeading)-Left(window.MeetingHeading))>1 ||
                window.DictationHeading.FontSize!=window.MeetingHeading.FontSize ||
@@ -213,15 +298,33 @@ static class Layout
             window.LibraryPage.Visibility=Visibility.Visible;
             window.LibraryResults.Visibility=Visibility.Visible;
             window.PageTitle.Text="Library";
-            window.Files.ItemsSource=new[]{new MainWindow.Entry("","Meeting 2026-12-12 17-12-12",true),
-                new MainWindow.Entry("","Meeting 2026-12-12 15-10-09",true)};
+            window.Files.ItemsSource=new[]{new MainWindow.Entry("","Meeting 2026-12-12 17-12-12",true){Heading=new(false,"","Pilot review")},
+                new MainWindow.Entry("","Meeting 2026-12-12 15-10-09",true){Heading=new(true,"","Next steps")}};
             window.ShowNote("# Meeting · Dec 12, 2026\n\n## Attendees\n\nMic · Speaker 1\n\n## Summary\n\nThe team chose a smaller speech model for laptops after comparing memory use and speed. They will review feedback before expanding the trial.\n\n## Key discussion points\n\n- **Agreed** · Start with a small group. [E1 00:00:00 Mic · Speaker 1]\n\n## Action items\n\n- Confirm the test schedule · Owner: Unassigned · Due: Friday\n\n## Transcript\n\n[00:00:00] Mic · Speaker 1: We decided to use a smaller model on the laptops.",true);
             window.ReviewSpeakers.Visibility=window.LibraryTemplate.Visibility=window.RetrySummary.Visibility=Visibility.Visible;
             window.LibraryTemplate.SelectedIndex=5;
+            var demo=((string)window.Preview.Document.Tag).Split(Notes.Divider);
+            string shareable=Notes.WithDraft("# Meeting · Dec 12, 2026 · Pilot review"+Notes.Divider+demo[1],
+                demo[0][demo[0].IndexOf("## Attendees",StringComparison.Ordinal)..].Trim());
+            window.ShowNote(shareable,true);
+            window.LibraryTemplate.SelectedIndex=1;
             Render("library");
-            if(window.ReadNote.Visibility!=Visibility.Visible || window.Preview.Document.Tag is not string note)
+            if(Left(window.NameNote)<Left(window.PageTitle)+window.PageTitle.DesiredSize.Width-1 || window.Query.ActualWidth<120)
+                throw new Exception($"Library actions overlap at {size}");
+            FollowUpChecks.Layout(window,()=>Render("tasks"));
+            if(window.CopyRecap.Visibility!=Visibility.Visible) throw new Exception("Review copy control hidden");
+            // This screenshot pass arranges the content without a real Window.
+            // Keep the fixture independent of the debounced asynchronous file search.
+            window.ShowConfirmation("Review recap","Check quotes, names and sensitive details. Edits here affect only the clipboard.",
+                "Copy",Notes.Recap(shareable),true,size.Height);
+            Render("recap");
+            window.HideConfirmation();
+            content.UpdateLayout();
+            VoiceChecks.Preview(window.LibraryAudio,()=>Render("listening"),()=>Render("listening-actions"));
+            if(window.ReadNote.Visibility!=Visibility.Visible || window.ExportTranscript.Visibility!=Visibility.Visible || window.Preview.Document.Tag is not string note)
                 throw new Exception("Reading mode missing");
             var reader=new ReadingWindow();
+            reader.ReaderAudio.SetNote(note);
             reader.Display(window.RenderNote(note,true,true));
             if(reader.Article.Document.FontSize<=window.Preview.Document.FontSize || !reader.Article.IsReadOnly)
                 throw new Exception("Reading mode did not enlarge the note");
@@ -256,7 +359,7 @@ static class Layout
             window.Files.SelectedIndex=0;
             if(!window.DeleteNotes.IsEnabled || window.SaveSession.Visibility!=Visibility.Visible) throw new Exception("Single selection unavailable");
             Render("history");
-            if(window.ReadNote.Visibility!=Visibility.Collapsed) throw new Exception("Reader on dictation");
+            if(window.ReadNote.Visibility!=Visibility.Collapsed || window.ExportTranscript.Visibility!=Visibility.Collapsed) throw new Exception("Reader on dictation");
             CheckRow();
             if(window.CopyHistory.ActualWidth>105) throw new Exception("Unexpected copy label");
             if(window.Teach.Visibility!=Visibility.Visible || window.CopyHistory.Visibility!=Visibility.Visible) throw new Exception("Missing History tools");
@@ -292,6 +395,18 @@ static class Layout
             window.SettingsNavButton.IsChecked=true;
             window.PageTitle.Text="Settings";
             window.SettingsPage.ScrollToTop();
+            Render("settings-index");
+            window.SettingsQuery.Text="gpu";
+            if(window.GoPerformancePanel.Visibility!=Visibility.Visible || window.GoAppearancePanel.Visibility==Visibility.Visible)
+                throw new Exception("Settings keyword filtering failed");
+            window.SettingsQuery.Text="this query has no match";
+            if(window.SettingsEmpty.Visibility!=Visibility.Visible) throw new Exception("Missing empty result");
+            window.SettingsQuery.Text="uninstall";
+            if(window.GoGeneralPanel.Visibility!=Visibility.Visible ||
+               window.SettingsIndex.Children.OfType<System.Windows.Controls.Button>().Count(b=>b.Visibility==Visibility.Visible)!=1)
+                throw new Exception("Uninstall search should open General & updates only");
+            window.SettingsQuery.Clear();
+            window.OpenSettingsGroup(window.GoAppearancePanel);
             window.AnimationChoice.SelectedIndex=1;
             Render("settings");
             if(window.SampleArt.Preset!=FeedbackTheme.SnowGlobe || window.SampleArt.ActualHeight<38 ||
@@ -365,42 +480,80 @@ static class Layout
             window.AnimationChoice.SelectedIndex=0;
             window.DictionaryNav.IsChecked=true;
             Render("dictionary");
+            window.SnippetsTab.IsChecked=true;
+            Render("snippets");
+            window.SpellingsTab.IsChecked=true;
             window.SettingsNavButton.IsChecked=true;
+            window.OpenSettingsGroup(window.GoSpeechPanel);
             window.SettingsPage.UpdateLayout();
             window.HardwareGuide.IsExpanded=true;
             window.SettingsPage.UpdateLayout();
             window.SettingsPage.ScrollToVerticalOffset(window.HardwareGuide.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset-10);
             Render("hardware");
+            window.ReviewPlan.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            Render("plan-review");
+            window.SkipTour.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             window.HardwareGuide.IsExpanded=false;
             window.SettingsPage.UpdateLayout();
-            var headings=new[]{window.InputSection,window.SpeechSection,window.DeviceSection,
-                window.CleanupSection,window.MeetingSection,window.StorageSection,window.BackupSection};
-            for(int section=0;section<headings.Length;section++)
+            foreach(var button in window.SettingsIndex.Children.OfType<System.Windows.Controls.Button>())
             {
-                var heading=headings[section];
-                window.SectionPicker.SelectedIndex=section+2;
+                button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 window.SettingsPage.UpdateLayout();
-                double y=heading.TranslatePoint(new Point(),window.SettingsPage).Y;
-                if(y<0 || y>=window.SettingsPage.ViewportHeight) throw new Exception("Settings navigation "+heading.Name+" "+y);
+                if(window.SettingsHeading.Text!=button.Content.ToString() || window.SettingsIndex.Visibility!=Visibility.Collapsed ||
+                    window.BackSettings.Visibility!=Visibility.Visible || window.SettingsPage.VerticalOffset!=0)
+                    throw new Exception("Settings navigation "+button.Name);
+                if(button==window.GoStoragePanel)
+                {
+                    window.FolderLabel.Text=@"C:\Users\Alex\Documents\Meeting notes";
+                    window.ModelsPath.Text=@"D:\Whisper Windows Models";
+                    window.DataPath.Text=@"C:\Users\Alex\AppData\Local\Whisper Windows";
+                    window.AudioPath.Text=window.DataPath.Text+@"\Temp";
+                }
+                if(button==window.GoGeneralPanel && (!window.UninstallButton.IsEnabled ||
+                    !window.CheckUpdates.IsEnabled || window.UninstallButton.Visibility!=Visibility.Visible))
+                    throw new Exception("App maintenance actions unavailable");
+                Render(button.Name);
+                if(window.SettingsPage.ScrollableWidth>0) throw new Exception("Settings overflow in "+button.Name);
+                window.BackSettings.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                if(window.SettingsIndex.Visibility!=Visibility.Visible) throw new Exception("Return to Settings");
             }
-            window.SectionPicker.SelectedIndex=1;
-            window.SettingsPage.UpdateLayout();
-            if(window.SettingsPage.VerticalOffset!=0) throw new Exception("Settings top");
-            window.SectionPicker.SelectedIndex=3;
+            window.OpenSettingsGroup(window.GoSpeechPanel);
+            content.UpdateLayout();
+            var info=(System.Windows.Controls.Primitives.ToggleButton)window.SpeechHeading.Template.FindName("Info",window.SpeechHeading);
+            var infoText=(System.Windows.Controls.TextBlock)window.SpeechHeading.Template.FindName("InfoText",window.SpeechHeading);
+            if(infoText.Visibility!=Visibility.Collapsed || infoText.Text.Length>155) throw new Exception("Setting help should start closed");
+            info.IsChecked=true;
+            Render("setting-help");
+            if(infoText.Visibility!=Visibility.Visible || infoText.ActualHeight<12) throw new Exception("Setting help inaccessible");
+            info.IsChecked=false;
+            window.OpenSettingsGroup(window.GoMeetingPanel);
+            var originalSpeaker=window.VoiceMode.SelectedIndex;
+            window.MeetingSpeakers.SelectedIndex=2;
+            if(window.VoiceMode.SelectedIndex!=2) throw new Exception("Speaker setting did not update Record");
+            window.VoiceMode.SelectedIndex=originalSpeaker;
+            if(window.MeetingSpeakers.SelectedIndex!=originalSpeaker) throw new Exception("Record did not update speaker setting");
             window.MeetingAsr.SelectedIndex=1;
             Render("parakeet");
-            if(!window.AsrHint.Text.Contains("25 European") || window.SpeechPicker.Items.Count!=5)
+            if(!window.AsrHint.Text.Contains("25 European") || window.SpeechPicker.Items.Count!=7)
                 throw new Exception("Meeting override or primary models missing");
             window.MeetingAsr.SelectedIndex=2;
             Render("qwen-asr");
             if(!window.AsrHint.Text.Contains("22 Chinese dialects")) throw new Exception("Qwen ASR hint missing");
+            window.MeetingAsr.SelectedIndex=3;
+            window.CohereLanguage.SelectedValue="fr";
+            Render("cohere");
+            if(window.CohereRow.Visibility!=Visibility.Visible || window.CohereLanguage.Items.Count!=14 ||
+               window.CohereLanguage.SelectedValue as string!="fr" || !window.AsrHint.Text.Contains("14 languages"))
+                throw new Exception("Cohere language control");
             window.MeetingAsr.SelectedIndex=0;
+            if(window.CohereRow.Visibility!=Visibility.Collapsed) throw new Exception("Unexpected language override");
+            window.OpenSettingsGroup(window.GoSpeechPanel);
             window.SpeechPicker.SelectedIndex=1;
             if(!window.PrimaryHint.Text.Contains("25 European") || !window.AsrHint.Text.Contains("One speech model"))
                 throw new Exception("Shared Parakeet choice missing");
             Render("shared-parakeet");
             window.SpeechPicker.SelectedIndex=0;
-            window.SettingsPage.ScrollToVerticalOffset(window.Cleanup.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset-58);
+            window.OpenSettingsGroup(window.GoDictationPanel);
             foreach(System.Windows.Controls.RadioButton option in window.Cleanup.Children)
             {
                 option.IsChecked=true;
@@ -413,8 +566,11 @@ static class Layout
             foreach(System.Windows.Controls.RadioButton option in window.Cleanup.Children)
                 if(option.IsChecked!=true && option.Foreground is SolidColorBrush brush && theme=="dark" &&
                    brush.Color.R+brush.Color.G+brush.Color.B<300) throw new Exception("Dark cleanup label on dark surface");
+            window.OpenSettingsGroup(window.GoGeneralPanel);
             window.SettingsPage.ScrollToBottom();
             Render("updates");
+            window.OpenSettingsGroup(window.GoMeetingPanel);
+            content.UpdateLayout();
             window.SettingsPage.ScrollToVerticalOffset(window.SummaryCard.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset);
             Render("summary");
             if(window.Suggestions.SelectedItem==null || window.Suggestions.DisplayMemberPath!="Label" ||
@@ -436,6 +592,12 @@ static class Layout
                 Render("tour"+i);
                 if(window.TourNext.ActualWidth<50 || window.TourNext.ActualHeight<15) throw new Exception("Missing tour action");
             }
+            window.TourAsr.SelectedIndex=3;
+            window.TourCohereLanguage.SelectedValue="ja";
+            window.ShowStep(6);
+            if(!window.TourNotice.Text.Contains("Japanese") || window.TourCohereLanguage.Visibility!=Visibility.Visible)
+                throw new Exception("Missing audio language from Cohere review");
+            window.TourAsr.SelectedIndex=0;
             void CheckRow()
             {
                 var bar=window.NoteToolbar;

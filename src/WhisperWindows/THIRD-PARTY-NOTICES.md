@@ -4,7 +4,7 @@ Whisper Windows is licensed under the Apache License 2.0 (see `LICENSE`) and inc
 
 - Whisper.net and the Whisper.net CPU/Vulkan runtimes — MIT: https://github.com/sandrohanea/whisper.net (see `licenses/Whisper.net-LICENSE.txt`)
 - whisper.cpp runtime & GGML model format — MIT: https://github.com/ggml-org/whisper.cpp (see `licenses/whisper.cpp-LICENSE.txt`)
-- OpenAI Whisper model weights (`ggml-large-v3-turbo-q5_0.bin`, `ggml-small.en.bin`, `ggml-base.en.bin`, `ggml-tiny.en.bin`) — MIT, © OpenAI: https://github.com/openai/whisper (converted weights hosted at https://huggingface.co/ggerganov/whisper.cpp)
+- OpenAI Whisper model weights (`ggml-large-v3-turbo-q5_0.bin`, `ggml-small.en.bin`, `ggml-base.en.bin`, `ggml-tiny.en.bin`, `ggml-base.bin`, `ggml-tiny.bin`) — MIT, © OpenAI: https://github.com/openai/whisper (converted weights hosted at https://huggingface.co/ggerganov/whisper.cpp)
 - NAudio — MIT: https://github.com/naudio/NAudio (see `licenses/NAudio-LICENSE.txt`)
 - .NET 10 runtime — MIT, © .NET Foundation and Contributors: https://github.com/dotnet/runtime (notices: https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT)
 - sherpa-onnx 2.0.4 — Apache-2.0 (without GPLv3 `espeak-ng` / `piper-phonemize`): https://github.com/k2-fsa/sherpa-onnx (see `licenses/sherpa-onnx-LICENSE.txt`)
@@ -16,6 +16,7 @@ Whisper Windows is licensed under the Apache License 2.0 (see `LICENSE`) and inc
 The app checks exact file sizes and SHA-256 digests before loading any downloaded model. Review the linked model cards for full license terms:
 
 - [Silero VAD](https://github.com/snakers4/silero-vad) by Silero Team uses the [MIT license](licenses/silero-vad.txt).
+- Optional [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) by Cohere / Cohere Labs is licensed under Apache-2.0. The [investguy INT8 ONNX conversion](https://huggingface.co/investguy/cohere-transcribe-2.0-nano-int8-onnx) uses [Sporer's sherpa-onnx wrapper and vocabulary](https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8/tree/9bff1a1247b6d156ed361deecbebbc644faeba79). The download includes LICENSE and NOTICE.md.
 - Optional [Qwen3-ASR 1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) uses [ggml-org's Q8_0 weights and BF16 audio projector](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/tree/3b2c29585c2180452ccb14d3b6b58127f352400d) under Apache-2.0.
 - Optional meeting recognition uses NVIDIA [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The ONNX conversion combines the [fyychs block-32 four-bit encoder](https://huggingface.co/fyychs/parakeet-tdt-0.6b-v3-nbits-sherpa-onnx) with the [csukuangfj quantized decoder, joiner and vocabulary](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8).
 - Text-only Gemma 4 downloads include Google's [E4B QAT](https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf) and [12B QAT](https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf) and [Unsloth 12B](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF). See their Apache-2.0 model cards.

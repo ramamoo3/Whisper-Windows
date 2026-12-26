@@ -27,24 +27,22 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet run --project tests/Checks
+          dotnet run --project tests/Checks -- --update-ui
+          dotnet run --project tests/Checks -- --long-recording
           dotnet run --project tests/Checks -- --animations
           dotnet run --project tests/Checks -- --layout light
           dotnet run --project tests/Checks -- --layout dark
           ./tests/Uninstall.Tests.ps1
           ./tests/SetupRecovery.Tests.ps1
 
-      - name: Build the self-contained setup executable
-        shell: pwsh
-        run: ./scripts/Build-Setup.ps1
-
-      - name: Verify packaged payload and uninstall plan
+      - name: Build, verify and clean up the self-contained setup
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          ./tests/Payload.Tests.ps1
-          ./tests/Uninstall.Tests.ps1
-          $hash = (Get-FileHash -LiteralPath 'artifacts/Whisper-Windows-Setup.exe' -Algorithm SHA256).Hash
-          Set-Content -LiteralPath 'artifacts/SHA256SUMS.txt' -Value "$hash  Whisper-Windows-Setup.exe" -Encoding ASCII
+          ./scripts/Build-Setup.ps1 -Verify
+          if ((Test-Path 'artifacts/publish') -or (Test-Path 'artifacts/setup') -or (Test-Path 'artifacts/WhisperWindows.zip')) {
+            throw 'Temporary installer outputs were not cleaned up.'
+          }
 
       - name: Upload the installer build artifact
         uses: actions/upload-artifact@v6
@@ -82,6 +80,8 @@ jobs:
           gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $asset $sums --clobber --repo $env:GITHUB_REPOSITORY
+          } elseif ($tag -match '^v[0-9]+\.[0-9]+\.[0-9]+$' -and (Test-Path -LiteralPath "docs/releases/$tag.md")) {
+            gh release create $tag $asset $sums --verify-tag --title "Whisper Windows $tag" --notes-file "docs/releases/$tag.md" --repo $env:GITHUB_REPOSITORY
           } else {
             gh release create $tag $asset $sums --title "Whisper Windows $tag" --generate-notes --repo $env:GITHUB_REPOSITORY
           }

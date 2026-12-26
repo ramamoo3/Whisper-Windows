@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -16,29 +17,37 @@ internal sealed record AppRelease(string Tag,Version Version,long Bytes,string H
     private const string Installer="Whisper-Windows-Setup.exe";
     private static readonly string AppUserAgent="Whisper-Windows/" +
         (Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.63");
-    private static readonly HttpClient Client=new() { Timeout=TimeSpan.FromSeconds(25), MaxResponseContentBufferSize=2_000_000 };
+    // Release metadata is the trust root for the installer digest. Never follow
+    // a redirect away from that endpoint. Validate each asset hop before sending.
+    private static readonly HttpClient Client=new(new HttpClientHandler { AllowAutoRedirect=false,UseCookies=false })
+        { Timeout=TimeSpan.FromSeconds(25), MaxResponseContentBufferSize=2_000_000 };
     private string Url=>$"https://github.com/{Repo}/releases/download/{Tag}/{Installer}";
 
-    internal static async Task<AppRelease> Latest(CancellationToken token)
+    internal static async Task<AppRelease> Latest(CancellationToken token,HttpClient? client=null)
     {
         using var request=new HttpRequestMessage(HttpMethod.Get,$"https://api.github.com/repos/{Repo}/releases/latest");
         request.Headers.UserAgent.ParseAdd(AppUserAgent);
-        using var response=await Client.SendAsync(request,token).ConfigureAwait(false);
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        request.Headers.CacheControl=new() { NoCache=true };
+        using var response=await (client??Client).SendAsync(request,token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
+        if(response.StatusCode!=HttpStatusCode.OK || response.RequestMessage?.RequestUri!=request.RequestUri)
+            throw new InvalidDataException();
         return Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
     }
 
     internal static AppRelease Parse(string json)
     {
-        using var doc=JsonDocument.Parse(json);
+        using var doc=JsonDocument.Parse(json,new JsonDocumentOptions { AllowDuplicateProperties=false });
         var root=doc.RootElement;
         var tag=root.GetProperty("tag_name").GetString()??"";
         if(root.GetProperty("draft").GetBoolean() || root.GetProperty("prerelease").GetBoolean() ||
-            !Regex.IsMatch(tag,@"\Av?\d{1,5}\.\d{1,5}(?:\.\d{1,5})?\z") ||
+            !Regex.IsMatch(tag,@"\Av?[0-9]{1,5}\.[0-9]{1,5}(?:\.[0-9]{1,5})?\z") ||
             !Version.TryParse(tag.TrimStart('v'),out var v)) throw new InvalidDataException();
         var asset=root.GetProperty("assets").EnumerateArray().Single(a=>a.GetProperty("name").GetString()==Installer);
         var digest=asset.GetProperty("digest").GetString()??"";
-        if(!Regex.IsMatch(digest,@"\Asha256:[a-fA-F0-9]{64}\z")) throw new InvalidDataException();
+        if(!Regex.IsMatch(digest,@"\Asha256:[a-fA-F0-9]{64}\z") ||
+            asset.TryGetProperty("state",out var state) && state.GetString()!="uploaded") throw new InvalidDataException();
         var release=new AppRelease(tag,new Version(v.Major,v.Minor,Math.Max(0,v.Build)),asset.GetProperty("size").GetInt64(),digest[7..]);
         if(release.Bytes is <1 or >1_073_741_824 || asset.GetProperty("browser_download_url").GetString()!=release.Url)
             throw new InvalidDataException();
@@ -53,37 +62,112 @@ internal sealed record AppRelease(string Tag,Version Version,long Bytes,string H
         return Version>stable || Version==stable && info.Length>1;
     }
 
-    internal async Task Download(string path,IProgress<int> progress,CancellationToken token)
+    private static bool AssetOrigin(Uri target)=>target.IsAbsoluteUri && target.Scheme==Uri.UriSchemeHttps &&
+        target.IsDefaultPort && target.UserInfo.Length==0 &&
+        target.Host is "github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com";
+
+    private async Task<HttpResponseMessage> OpenInstaller(HttpClient client,CancellationToken token)
     {
-        using var response=await Client.GetAsync(Url,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        var origin=response.RequestMessage?.RequestUri;
-        if(origin?.Scheme!="https" || origin.Host is not ("github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com") ||
-            response.Content.Headers.ContentLength is long length && length!=Bytes) throw new InvalidDataException();
+        var target=new Uri(Url);
+        for(int hops=0;hops<=4;hops++)
+        {
+            if(!AssetOrigin(target)) throw new InvalidDataException();
+            using var request=new HttpRequestMessage(HttpMethod.Get,target);
+            request.Headers.UserAgent.ParseAdd(AppUserAgent);
+            var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false);
+            try
+            {
+                if(response.RequestMessage?.RequestUri!=target) throw new InvalidDataException();
+                if(response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Redirect or
+                    HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
+                {
+                    if(response.Headers.Location is not Uri next || !Uri.TryCreate(target,next,out var redirect))
+                        throw new InvalidDataException();
+                    target=redirect;
+                }
+                else
+                {
+                    response.EnsureSuccessStatusCode();
+                    if(response.StatusCode!=HttpStatusCode.OK || response.Content.Headers.ContentRange!=null ||
+                        response.Content.Headers.ContentLength is long length && length!=Bytes)
+                        throw new InvalidDataException();
+                    return response;
+                }
+            }
+            catch { response.Dispose(); throw; }
+            response.Dispose();
+        }
+        throw new InvalidDataException();
+    }
+
+    internal async Task Download(string path,IProgress<int> progress,CancellationToken token,HttpClient? client=null)
+    {
+        LocalSummary.CheckPath(path);
+        using var response=await OpenInstaller(client??Client,token).ConfigureAwait(false);
         await using var input=await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        await using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,81920,true);
-        await CopyVerified(input,output,progress,token).ConfigureAwait(false);
+        string part=path+".part";
+        bool created=false;
+        try
+        {
+            await using(var output=new FileStream(part,FileMode.CreateNew,FileAccess.Write,FileShare.None,81920,true))
+            {
+                created=true;
+                await CopyVerified(input,output,progress,token).ConfigureAwait(false);
+            }
+            token.ThrowIfCancellationRequested();
+            LocalSummary.CheckPath(part);
+            File.Move(part,path);
+            created=false;
+        }
+        finally { if(created) RemoveStagedFile(part); }
+    }
+
+    internal static void RemoveStagedFile(string file)
+    {
+        try { LocalSummary.CheckPath(file); File.Delete(file); }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    // Re-check the on-disk installer after the restart prompt, then hold this
+    // handle open through Process.Start so a replacement cannot race the launch.
+    internal async Task<FileStream> LockVerified(string path,CancellationToken token)
+    {
+        LocalSummary.CheckPath(path);
+        var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,81920,
+            FileOptions.Asynchronous|FileOptions.SequentialScan);
+        try
+        {
+            if(file.Length!=Bytes) throw new InvalidDataException();
+            var digest=await SHA256.HashDataAsync(file,token).ConfigureAwait(false);
+            if(!Convert.ToHexString(digest).Equals(Hash,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException();
+            return file;
+        }
+        catch { file.Dispose(); throw; }
     }
 
     internal async Task CopyVerified(Stream input,Stream output,IProgress<int> progress,CancellationToken token)
     {
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var stall=CancellationTokenSource.CreateLinkedTokenSource(token);
         byte[] buffer=new byte[81920];
         int last=-1;
         long total=0;
         while(true)
         {
-            int count=await input.ReadAsync(buffer,token).ConfigureAwait(false);
+            stall.CancelAfter(TimeSpan.FromSeconds(45));
+            int count=await input.ReadAsync(buffer,stall.Token).ConfigureAwait(false);
             if(count==0) break;
             total+=count;
             if(total>Bytes) throw new InvalidDataException();
             hash.AppendData(buffer,0,count);
             await output.WriteAsync(buffer.AsMemory(0,count),token).ConfigureAwait(false);
-            int percent=(int)(total*100/Bytes);
+            int percent=Math.Min(99,(int)(total*100/Bytes));
             if(percent!=last) progress.Report(last=percent);
         }
         if(total!=Bytes || !Convert.ToHexString(hash.GetHashAndReset()).Equals(Hash,StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException();
+        progress.Report(100);
     }
 
     internal enum SignatureState { Trusted, Unsigned, Invalid }
@@ -163,15 +247,11 @@ internal sealed record AppRelease(string Tag,Version Version,long Bytes,string H
             // Snapshot the previous session's files before the user can start another download.
             if(!Directory.Exists(folder)) return;
             LocalSummary.CheckPath(folder);
-            var files=Directory.GetFiles(folder,"WhisperUpdate-*.exe")
-                .Where(f=>Regex.IsMatch(Path.GetFileName(f),@"\AWhisperUpdate-[a-f0-9]{32}\.exe\z")).ToArray();
+            var files=Directory.GetFiles(folder,"WhisperUpdate-*")
+                .Where(f=>Regex.IsMatch(Path.GetFileName(f),@"\AWhisperUpdate-[a-f0-9]{32}\.exe(?:\.part)?\z")).ToArray();
             if(files.Length==0) return;
             await Task.Delay(5000).ConfigureAwait(false);
-            foreach(var file in files)
-            {
-                try { LocalSummary.CheckPath(file); File.Delete(file); }
-                catch(Exception e) when(e is IOException or UnauthorizedAccessException) { }
-            }
+            foreach(var file in files) RemoveStagedFile(file);
         }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException) { }
     }
@@ -179,15 +259,18 @@ internal sealed record AppRelease(string Tag,Version Version,long Bytes,string H
 
 public partial class MainWindow
 {
+    internal HttpClient? ReleaseClient {private get;init;}
     private CancellationTokenSource? _update;
     private Task? _updateTask;
     private bool CanUpdate=>!_closing && !_deleting && !_savingLabel && _saving.Count==0 && _work==null &&
         _setupCancel==null && _state is State.Ready or State.SetupError;
+    private bool CanPromptUpdate=>CanUpdate && _answer==null && _testing==null && _readerEditTask is not { IsCompleted:false } &&
+        Tour.Visibility!=Visibility.Visible && (_layoutOnly || IsVisible && WindowState!=WindowState.Minimized);
 
     private async void CheckUpdates_Click(object sender,RoutedEventArgs e)
     {
         if(_update!=null) { _update.Cancel(); return; }
-        if(!CanUpdate) { UpdateStatus.Text="Finish recording, saving or processing before updating."; return; }
+        if(!CanPromptUpdate) { UpdateStatus.Text="Finish recording, saving or processing before updating."; return; }
         var task=CheckUpdatesAsync();
         _updateTask=task;
         try { await task; }
@@ -203,11 +286,11 @@ public partial class MainWindow
         string? path=null;
         try
         {
-            var release=await AppRelease.Latest(pending.Token);
+            var release=await AppRelease.Latest(pending.Token,ReleaseClient);
             pending.Token.ThrowIfCancellationRequested();
             var local=Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
             if(!release.NewerThan(local)) { UpdateStatus.Text=$"No newer stable release. Latest on GitHub is {release.Tag}."; return; }
-            if(!CanUpdate) { UpdateStatus.Text="Check again when recording and processing have finished."; return; }
+            if(!CanPromptUpdate) { UpdateStatus.Text=$"{release.Tag} available. Check again when ready."; return; }
             if(!await ConfirmAsync("Update available",$"Download Whisper Windows {release.Tag} ({release.Bytes/1_000_000d:0} MB) from GitHub? You’ll be asked before the app restarts.",
                 "Download"))
             { UpdateStatus.Text=$"{release.Tag} available."; return; }
@@ -215,30 +298,33 @@ public partial class MainWindow
             string folder=Path.Combine(_data,"Temp");
             LocalSummary.CheckPath(folder);
             Directory.CreateDirectory(folder);
-            path=Path.Combine(folder,$"WhisperUpdate-{Guid.NewGuid():N}.exe");
+            string target=Path.Combine(folder,$"WhisperUpdate-{Guid.NewGuid():N}.exe");
             pending.CancelAfter(TimeSpan.FromMinutes(30));
             UpdateStatus.Text="Downloading update…";
-            var progress=new Progress<int>(n=>{if(_update==pending) UpdateStatus.Text=$"Downloading {release.Tag} · {n}%";});
-            await release.Download(path,progress,pending.Token);
+            var progress=new Progress<int>(n=>
+            {
+                if(_update==pending && path==null)
+                    UpdateStatus.Text=n==100 ? "Verifying installer…" : $"Downloading {release.Tag} · {n}%";
+            });
+            await release.Download(target,progress,pending.Token,ReleaseClient);
+            path=target;
+            UpdateStatus.Text="Checking installer signature…";
             pending.Token.ThrowIfCancellationRequested();
             pending.CancelAfter(Timeout.InfiniteTimeSpan);
-            var sig=await Task.Run(()=>AppRelease.VerifyAuthenticode(path),pending.Token);
+            var sig=await Task.Run(()=>AppRelease.VerifyAuthenticode(target),pending.Token);
+            pending.Token.ThrowIfCancellationRequested();
             if(sig==AppRelease.SignatureState.Invalid) throw new InvalidDataException("Invalid installer signature.");
-            if(!CanUpdate) { UpdateStatus.Text="Update postponed during recording or processing. Check again when finished."; return; }
-            var sigNote=sig==AppRelease.SignatureState.Trusted ? "" : "\n\nNote: This installer is unsigned and verified by GitHub release SHA-256 only.";
+            if(!CanPromptUpdate) { UpdateStatus.Text="Update postponed. Check again when ready."; return; }
+            var sigNote=sig==AppRelease.SignatureState.Trusted ? "" : "\n\nThis installer is unsigned. It matches GitHub’s SHA-256, but Windows may show an unknown publisher warning.";
             var warning=_history.Any(d=>!d.Saved) ? "\n\nUnsaved session dictations will be lost. Choose Cancel to save them first." : "";
-            if(!await ConfirmAsync("Update verified",$"Install {release.Tag} and restart now? Saved notes, settings and models will stay in place.{sigNote}{warning}",
-                "Install and restart") || !CanUpdate)
+            if(!await ConfirmAsync("Install update?",$"Restart to install {release.Tag}? Saved notes, settings and models stay in place.{sigNote}{warning}",
+                "Install and restart") || !CanPromptUpdate)
             { UpdateStatus.Text="Update postponed. Check again when ready."; return; }
             pending.Token.ThrowIfCancellationRequested();
-            // Keep a read-only lock through process creation and verify the actual file on disk.
-            LocalSummary.CheckPath(path);
-            using var locked=File.OpenRead(path);
-            var hash=await SHA256.HashDataAsync(locked,pending.Token);
-            if(locked.Length!=release.Bytes || !Convert.ToHexString(hash).Equals(release.Hash,StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException();
+            UpdateStatus.Text="Verifying update before restart…";
+            using var locked=await release.LockVerified(path,pending.Token);
             pending.Token.ThrowIfCancellationRequested();
-            if(!CanUpdate) { UpdateStatus.Text="Finish your current task and check again."; return; }
+            if(!CanPromptUpdate) { UpdateStatus.Text="Finish your current task and check again."; return; }
             var psi=new ProcessStartInfo(path){UseShellExecute=false,WorkingDirectory=folder};
             psi.ArgumentList.Add("--update");
             using var setup=Process.Start(psi) ?? throw new IOException("Could not start setup.");
@@ -247,14 +333,18 @@ public partial class MainWindow
             await QuitAsync();
         }
         catch(OperationCanceledException) { UpdateStatus.Text="Update cancelled or timed out."; }
+        catch(HttpRequestException ex) when(ex.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+        { UpdateStatus.Text="GitHub limited this request. Try again later."; }
+        catch(HttpRequestException ex) when(ex.StatusCode==HttpStatusCode.NotFound)
+        { UpdateStatus.Text="The release is unavailable on GitHub. Try again later."; }
         catch(HttpRequestException) { UpdateStatus.Text="Couldn’t reach the release on GitHub. Check your connection and retry."; }
-        catch(Exception ex) when(ex is InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        catch(Exception ex) when(ex is InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException or CryptographicException)
         { UpdateStatus.Text="Release or installer verification failed. Nothing installed."; }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         { UpdateStatus.Text="Couldn’t save or start setup. Check disk space and permissions."; }
         finally
         {
-            if(path!=null) try { File.Delete(path); } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
+            if(path!=null) AppRelease.RemoveStagedFile(path);
             _update=null;
             CheckUpdates.Content="Check for Updates";
         }

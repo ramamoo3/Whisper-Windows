@@ -4,7 +4,7 @@ using System.Windows.Automation;
 
 namespace WhisperWindows;
 
-internal enum PasteOutcome { NoTarget, Blocked, Sent }
+internal enum PasteOutcome { NoTarget, Blocked, Partial, Sent }
 
 internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? ElementId)
 {
@@ -21,9 +21,31 @@ internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? Ele
         return Task.Run(() => Read(window, focus, includeCaretHint: true));
     }
 
-    public static async Task<PasteOutcome> TryPasteAsync(Task<PasteTarget?>? pending, CancellationToken token, string transcript)
+    internal bool SameField(PasteTarget? current) =>
+        current!=null && Window==current.Window && FocusWindow==current.FocusWindow &&
+        (ElementId==null ? current.ElementId==null :
+            current.ElementId!=null && ElementId.AsSpan().SequenceEqual(current.ElementId));
+
+    private async Task<bool> StillFocusedAsync(CancellationToken token)
     {
-        if (pending is null) return PasteOutcome.NoTarget;
+        if (ModifiersDown() || Window!=ForegroundWindow) return false;
+        // A browser can move between two inputs without changing the HWND.
+        // Validate the accessible element again after any wait between chunks.
+        PasteTarget? current;
+        try
+        {
+            current=await Task.Run(()=>Read(Window,FocusWindow), token)
+                .WaitAsync(TimeSpan.FromMilliseconds(450), token);
+        }
+        catch(TimeoutException) { return false; }
+        if (!SameField(current)) return false;
+        var (validFocus,liveFocus,_)=GetFocusWindow(Window);
+        return validFocus && liveFocus==FocusWindow && Window==ForegroundWindow && !ModifiersDown();
+    }
+
+    public static async Task<PasteOutcome> TryPasteAsync(Task<PasteTarget?>? pending, CancellationToken token, string transcript, uint writeSequence)
+    {
+        if (pending is null || writeSequence==0) return PasteOutcome.NoTarget;
         try
         {
             var target = await pending.WaitAsync(TimeSpan.FromMilliseconds(350), token);
@@ -33,24 +55,17 @@ internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? Ele
             while (ModifiersDown() && wait.ElapsedMilliseconds < 900) await Task.Delay(20, token);
             if (ModifiersDown()) return PasteOutcome.Blocked;
 
-            var current = await Task.Run(() => Read(target.Window, target.FocusWindow), token)
-                .WaitAsync(TimeSpan.FromMilliseconds(450), token);
-            if (current is null || current.Window != ForegroundWindow) return PasteOutcome.NoTarget;
-            if ((target.ElementId is not null || current.ElementId is not null) &&
-                (target.ElementId is null || current.ElementId is null || !target.ElementId.AsSpan().SequenceEqual(current.ElementId)))
-                return PasteOutcome.NoTarget;
-            var (validFocus, liveFocus, _) = GetFocusWindow(target.Window);
-            if (!validFocus || liveFocus != target.FocusWindow) return PasteOutcome.NoTarget;
-
             // Never paste an unrelated clipboard item if another app replaced it while we waited.
-            if (!await TranscriptClipboard.MatchesAsync(transcript, System.Windows.Clipboard.GetText, token))
+            if (TranscriptClipboard.SequenceNumber!=writeSequence ||
+                !await TranscriptClipboard.MatchesAsync(transcript, System.Windows.Clipboard.GetText, token))
                 return PasteOutcome.Blocked;
 
+            if (!await target.StillFocusedAsync(token)) return PasteOutcome.NoTarget;
             token.ThrowIfCancellationRequested();
-            if (ModifiersDown() || ForegroundWindow != target.Window) return PasteOutcome.Blocked;
             // UIPI silently drops SendInput to elevated windows while still returning keys.Length.
             if (!CurrentElevated && IsWindowElevated(target.Window)) return PasteOutcome.Blocked;
             Input[] keys = [Key(0xA2), Key(0x56), Key(0x56, true), Key(0xA2, true)];
+            if (TranscriptClipboard.SequenceNumber!=writeSequence) return PasteOutcome.Blocked;
             var sent = SendInput((uint)keys.Length, keys, Marshal.SizeOf<Input>());
             if (sent > 0 && sent < keys.Length)
             {
@@ -75,51 +90,49 @@ internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? Ele
             while (ModifiersDown() && wait.ElapsedMilliseconds < 900) await Task.Delay(20, token);
             if (ModifiersDown()) return PasteOutcome.Blocked;
 
-            var current = await Task.Run(() => Read(target.Window, target.FocusWindow), token)
-                .WaitAsync(TimeSpan.FromMilliseconds(450), token);
-            if (current is null || current.Window != ForegroundWindow) return PasteOutcome.NoTarget;
-            if ((target.ElementId is not null || current.ElementId is not null) &&
-                (target.ElementId is null || current.ElementId is null || !target.ElementId.AsSpan().SequenceEqual(current.ElementId)))
-                return PasteOutcome.NoTarget;
-            var (validFocus, liveFocus, _) = GetFocusWindow(target.Window);
-            if (!validFocus || liveFocus != target.FocusWindow) return PasteOutcome.NoTarget;
             if (!CurrentElevated && IsWindowElevated(target.Window)) return PasteOutcome.Blocked;
-
-            var inputs = BuildUnicodeInputs(text);
             int stride = Marshal.SizeOf<Input>();
-            const int chunkSize = 64;
-            for (int offset = 0; offset < inputs.Length; offset += chunkSize)
-            {
-                token.ThrowIfCancellationRequested();
-                if (ForegroundWindow != target.Window) return PasteOutcome.Blocked;
-                int count = Math.Min(chunkSize, inputs.Length - offset);
-                var slice = new Input[count];
-                Array.Copy(inputs, offset, slice, 0, count);
-                if (SendInput((uint)count, slice, stride) != count)
-                    return PasteOutcome.Blocked;
-                if (offset + count < inputs.Length) await Task.Delay(12, token);
-            }
-            return PasteOutcome.Sent;
+            return await TypeChunksAsync(text,token,target.StillFocusedAsync,
+                inputs=>SendInput((uint)inputs.Length,inputs,stride));
         }
         catch (TimeoutException) { return PasteOutcome.NoTarget; }
     }
 
+    // A line break must never become an Enter key that submits a form.
+    // Both ordinary dictation and snippets can contain multiple lines.
+    internal static bool CanTypeDirect(string text)=>text.Length!=0 && !text.Any(char.IsControl);
+
+    internal static async Task<PasteOutcome> TypeChunksAsync(string text,CancellationToken token,
+        Func<CancellationToken,Task<bool>> focused,Func<Input[],uint> send)
+    {
+        if (!CanTypeDirect(text)) return PasteOutcome.Blocked;
+        const int chunkSize=64;
+        for (int offset=0;offset<text.Length;)
+        {
+            token.ThrowIfCancellationRequested();
+            int count=Math.Min(chunkSize,text.Length-offset);
+            if(offset+count<text.Length && char.IsSurrogatePair(text,offset+count-1)) count--;
+            var inputs=BuildUnicodeInputs(text.Substring(offset,count));
+            if(!await focused(token)) return offset==0 ? PasteOutcome.NoTarget : PasteOutcome.Partial;
+            token.ThrowIfCancellationRequested();
+            uint sent=send(inputs);
+            if(sent!=inputs.Length) return offset==0 && sent==0 ? PasteOutcome.Blocked : PasteOutcome.Partial;
+            offset+=count;
+            if(offset<text.Length) await Task.Delay(12,token);
+        }
+        return PasteOutcome.Sent;
+    }
+
     internal static Input[] BuildUnicodeInputs(string text)
     {
-        var list = new List<Input>(text.Length * 2);
-        for (int i = 0; i < text.Length; i++)
+        if(!CanTypeDirect(text)) return [];
+        var inputs=new Input[text.Length*2];
+        for(int i=0;i<text.Length;i++)
         {
-            char ch = text[i];
-            if (ch == '\r') continue;
-            if (ch == '\n') { list.Add(Key(0x0D)); list.Add(Key(0x0D, true)); }
-            else if (ch == '\t') { list.Add(Key(0x09)); list.Add(Key(0x09, true)); }
-            else
-            {
-                list.Add(UnicodeKey(ch, false));
-                list.Add(UnicodeKey(ch, true));
-            }
+            inputs[i*2]=UnicodeKey(text[i],false);
+            inputs[i*2+1]=UnicodeKey(text[i],true);
         }
-        return [.. list];
+        return inputs;
     }
 
     private static PasteTarget? Read(IntPtr window, IntPtr expectedFocus, bool includeCaretHint = false)

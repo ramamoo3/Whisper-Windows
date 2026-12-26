@@ -49,7 +49,7 @@ public partial class MainWindow
         "AccentButtonBorderBrush"];
     private bool ApplyPalette(bool light)
     {
-        Resources["ConfirmSurface"]=SystemParameters.HighContrast ? System.Windows.SystemColors.WindowBrush : FeedbackPalette.Paint(light?0xFAFAFC:0x22242C,light?(byte)242:(byte)240);
+        Resources["ConfirmSurface"]=SystemParameters.HighContrast ? System.Windows.SystemColors.WindowBrush : FeedbackPalette.Paint(light?0xFAFAFC:0x22242C,255);
         Resources["DeleteInk"]=SystemParameters.HighContrast ? Foreground : FeedbackPalette.Paint(light?0x993C45:0xE7A0A5);
         Resources["SaveInk"]=SystemParameters.HighContrast ? Foreground : FeedbackPalette.Paint(light?0x31755F:0x91CBBA);
         bool custom=_preset!=FeedbackTheme.Default && !SystemParameters.HighContrast;

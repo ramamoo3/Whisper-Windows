@@ -1,4 +1,5 @@
 # Uses synthetic files only. No real application, profile, shell shortcuts or registry access.
+param([switch]$Dialog)
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $repo 'scripts\Uninstall-WhisperWindows.ps1')
@@ -10,6 +11,57 @@ function Assert-FileState([string]$File,[bool]$Expected) {
     if ([IO.File]::Exists($File) -ne $Expected) { throw "Incorrect file state: $File" }
 }
 try {
+    $target=Join-Path $root 'Whisper Windows\WhisperWindows.exe'
+    if (!(Test-WhisperStartup ('"'+$target+'" --background') $target) -or
+        !(Test-WhisperStartup ('"'+$target+'"') $target) -or
+        !(Test-WhisperStartup $target $target) -or
+        (Test-WhisperStartup ('"'+$target+'" --other') $target) -or
+        (Test-WhisperStartup ($target+'.backup') $target)) { throw 'Incorrect startup ownership' }
+    & {
+        # Fake process discovery. Never signal an actual running installation.
+        function Get-Process { param([int]$Id,[string]$Name,[string]$ErrorAction) return $null }
+        if (!(Wait-WhisperShutdown 123 -Quiet)) { throw 'Already exited parent did not proceed' }
+        function Test-WhisperRunning { return $true }
+        try { Wait-WhisperShutdown 123 -Quiet; throw 'Allowed a running app' }
+        catch { if ($_.Exception.Message -notlike 'Whisper Windows is still open*') {throw} }
+    }
+    'PASS sign-in ownership, in-app exit handoff and running-app protection'
+    & {
+        # Use this test's PID for an isolated event, with a mock app that
+        # exits immediately. No installed app or real shutdown event is used.
+        function Get-Process {
+            param([int]$Id,[string]$Name,[string]$ErrorAction)
+            if ($Id -eq $PID) {
+                $mock=[pscustomobject]@{ProcessName='WhisperWindows'}
+                $mock | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {return $true}
+                $mock | Add-Member -MemberType ScriptMethod -Name Dispose -Value {}
+                return $mock
+            }
+        }
+        $signal=[Threading.EventWaitHandle]::new($false,'AutoReset',('Local\WhisperWindows.UninstallReady.'+$PID))
+        try {
+            if (!(Wait-WhisperShutdown $PID -Quiet) -or !$signal.WaitOne(0)) { throw 'Missing ready signal for in-app uninstall' }
+        } finally { $signal.Dispose() }
+        if (!(Wait-WhisperShutdown $PID -Quiet)) { throw 'Legacy caller without signal failed' }
+    }
+    'PASS in-app readiness event and fallback for callers without an event'
+    $tiny=Join-Path $base 'pc-guide-models\ggml-tiny.bin'
+    $multilingual=Join-Path $base 'pc-guide-models\ggml-base.bin'
+    $defaultData=Join-Path $root 'Default speech'
+    $modelDir=[IO.Directory]::CreateDirectory((Join-Path $defaultData 'Models')).FullName
+    foreach ($sample in $tiny,$multilingual) {
+        if (![IO.File]::Exists($sample)) {continue}
+        $localCopy=Join-Path $modelDir ([IO.Path]::GetFileName($sample))
+        [IO.File]::Copy($sample,$localCopy)
+        $prompt=Get-WhisperDataPlan $defaultData -PersonalOnly
+        if ($prompt.Models.Count) { throw 'Personal file prompt performed model verification' }
+        Add-WhisperModels $prompt $defaultData
+        if ($prompt.Models -notcontains $localCopy) { throw 'Verified multilingual model missed' }
+        Remove-WhisperFiles $prompt.Models
+        Assert-FileState $localCopy $false
+        Assert-FileState $sample $true
+        'PASS verified default model cleanup for '+[IO.Path]::GetFileName($sample)
+    }
     $current=Join-Path $root 'installed.ps1'
     $other=Join-Path $root 'standalone.ps1'
     [IO.File]::WriteAllText($current,'current')
@@ -46,11 +98,24 @@ try {
     if ($repair.Files -contains $server) { throw 'Modified runtime included' }
     $handle=[IO.File]::Open($locked,'Open','Read','None')
     try {
+        $personal=Join-Path $data ('Notes\Whisper Meeting 2026-12-11 10-00-00 '+[guid]::NewGuid().ToString('N')+'.md')
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($personal))
+        [IO.File]::WriteAllText($personal,'keep until package is removable')
+        $snapshot=Get-WhisperDataPlan $data
+        [IO.File]::AppendAllText($personal,' - edited')
+        try {
+            Remove-WhisperContent $snapshot @('Meeting') $repair.Files $install $data $repair.Paths
+            throw 'Removed an edited note'
+        } catch { if ($_.Exception.Message -notlike 'A selected note or recording changed*') {throw} }
+        Assert-FileState $license $true
+        Assert-FileState $personal $true
         $failed=$false
-        try { Remove-WhisperContent (Get-WhisperDataPlan $data) @() $repair.Files $install $data $repair.Paths }
+        try { Remove-WhisperContent (Get-WhisperDataPlan $data) @('Meeting') $repair.Files $install $data $repair.Paths }
         catch { $failed=$true }
         if (!$failed) { throw 'Locked package reported success' }
         Assert-FileState $scriptFile $true
+        Assert-FileState $personal $true
+        'PASS modified personal files abort removal and package locks preserve notes'
     } finally { $handle.Dispose() }
     $repair=Get-WhisperInstallPlan $install $newList $runtime
     Remove-WhisperContent (Get-WhisperDataPlan $data) @() $repair.Files $install $data $repair.Paths
@@ -76,11 +141,13 @@ try {
             ('settings.lastgood.json.'+[guid]::NewGuid().ToString('N')+'.tmp'),'Models\ggml-base.en.bin.part','Models\silero_vad.onnx.part') |
             ForEach-Object { Join-Path $data $_ }
         $updater=Join-Path $data ('Temp\WhisperUpdate-'+[guid]::NewGuid().ToString('N')+'.exe')
+        $generated+=@($updater+'.part')
         $meeting=Join-Path $shared ('Whisper Meeting 2026-12-11 10-00-00 '+[guid]::NewGuid().ToString('N')+'.md')
         $dictation=Join-Path $data ('Notes\Whisper Dictation 2026-12-11 10-00-00 '+[guid]::NewGuid().ToString('N')+'.md')
         $others=@((Join-Path $install 'user.txt'),(Join-Path $shared 'Whisper Meeting personal.md'),
             (Join-Path $shared 'recording.wav'),(Join-Path $data 'Temp\personal.pcm'),(Join-Path $data 'Models\other.bin'))
-        $others+=@((Join-Path $data 'settings.personal.tmp'),(Join-Path $data 'logs\personal.log'),(Join-Path $data 'Models\personal.bin.part'))
+        $others+=@((Join-Path $data 'settings.personal.tmp'),(Join-Path $data 'logs\personal.log'),(Join-Path $data 'Models\personal.bin.part'),
+            (Join-Path $data 'Models\ggml-base.bin'),(Join-Path $data 'Models\ggml-tiny.bin'),(Join-Path $data 'Temp\WhisperUpdate-personal.exe.part'))
         foreach ($file in (@($exe,$dll,$settings,$tokens,$voice,$fast,$seg,$partial,$mic,$meta,$updater,$meeting,$dictation)+$others+$generated)) {
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
             [IO.File]::WriteAllText($file,'fixture')
@@ -110,6 +177,17 @@ try {
         $projectorPartial=Join-Path $qstage ('mmproj-Qwen3-ASR-1.7B-BF16.gguf.'+[guid]::NewGuid().ToString('N')+'.download')
         [IO.File]::WriteAllText($changedProjector,'personal')
         [IO.File]::WriteAllText($projectorPartial,'unfinished')
+        $nano=Join-Path $custom 'Cohere-2-Nano-int8'
+        $nanoStage=$nano+'.'+[guid]::NewGuid().ToString('N')+'.download'
+        [void][IO.Directory]::CreateDirectory($nano)
+        [void][IO.Directory]::CreateDirectory($nanoStage)
+        $nanoChanged=Join-Path $nano 'encoder.onnx.data'
+        $nanoPartial=Join-Path $nanoStage ('decoder.onnx.data.'+[guid]::NewGuid().ToString('N')+'.download')
+        $nanoUnknown=Join-Path $nanoStage ('notes.'+[guid]::NewGuid().ToString('N')+'.download')
+        foreach ($item in $nanoChanged,$nanoPartial,$nanoUnknown) { [IO.File]::WriteAllText($item,'unverified') }
+        $noticeFixture=Join-Path $base 'w3\Cohere-2-Nano-int8\NOTICE.md'
+        $nanoNotice=Join-Path $nano 'NOTICE.md'
+        if ([IO.File]::Exists($noticeFixture)) { [IO.File]::Copy($noticeFixture,$nanoNotice) }
         $changed=Join-Path $asr 'encoder.onnx'
         [IO.File]::WriteAllText($changed,'changed')
         $tokenFixture=Join-Path $base 'w3\Parakeet-v3-q4\tokens.txt'
@@ -126,19 +204,62 @@ try {
         [IO.File]::WriteAllText($receipt,(@{Tag=$tag;Files=@(@{File='blobs\test';Size=3;Modified=[IO.File]::GetLastWriteTimeUtc($blob).Ticks;Sha256=$blobHash})}|ConvertTo-Json -Depth 4))
         [IO.File]::WriteAllText($settings,(@{Folder=$shared;ModelFolder=$custom}|ConvertTo-Json))
         $package=@(Get-WhisperPackagePaths $install "WhisperWindows.exe`nruntime\test.dll")
-        $plan=Get-WhisperDataPlan $data
+        $plan=Get-WhisperDataPlan $data -PersonalOnly
+        Add-WhisperModels $plan $data
         if ($plan.Meeting.Count -ne 1 -or $plan.Dictation.Count -ne 1 -or $plan.Audio.Count -ne 1) { throw 'Incorrect personal file count' }
+        if ($mask -eq 0 -and $Dialog) {
+            Add-Type -AssemblyName System.Windows.Forms
+            [Windows.Forms.Application]::EnableVisualStyles()
+            $view=New-WhisperRemovalDialog $plan
+            $form=$view.Form
+            try {
+                $form.ShowInTaskbar=$false
+                $form.StartPosition='Manual'
+                $form.Location=[Drawing.Point]::new(-28000,-28000)
+                $form.Opacity=0
+                $form.Show()
+                [Windows.Forms.Application]::DoEvents()
+                if ($form.CancelButton -ne $form.AcceptButton -or $form.CancelButton.DialogResult -ne 'Cancel' -or
+                    $view.Remove.DialogResult -ne 'OK' -or $view.Checks.Count -ne 3) { throw 'Unsafe dialog defaults' }
+                foreach ($check in $view.Checks.Values) {
+                    if ($check.Checked -or !$check.Enabled -or !$check.Visible) { throw 'Unexpected retention choice' }
+                }
+                $image=[Drawing.Bitmap]::new($form.Width,$form.Height)
+                try {
+                    $form.DrawToBitmap($image,[Drawing.Rectangle]::new(0,0,$image.Width,$image.Height))
+                    $image.Save((Join-Path $base 'uninstall-dialog.png'),[Drawing.Imaging.ImageFormat]::Png)
+                } finally { $image.Dispose() }
+                foreach ($control in $form.Controls) {
+                    if ($control.Bounds.Right -gt $form.ClientSize.Width -or $control.Bounds.Bottom -gt $form.ClientSize.Height) {
+                        throw 'Uninstall dialog overflow'
+                    }
+                }
+                $view.Remove.PerformClick()
+                if ($form.DialogResult -ne 'OK') { throw 'Uninstall action did not return OK' }
+                # Drive the same chunked verifier used by visible progress.
+                $script:WhisperProgress=@{Form=$form}
+                $large=Join-Path $root 'fixture.bin'
+                [IO.File]::WriteAllBytes($large,[byte[]]::new(4194571))
+                if ((Get-WhisperDigest $large) -ne (Get-FileHash -LiteralPath $large).Hash) { throw 'Chunked hash mismatch' }
+                'PASS offscreen dialog layout, default Cancel, opt-in deletion and chunked file verification'
+            } finally { $script:WhisperProgress=$null; $form.Dispose() }
+        }
         $selection=@()
         if ($mask -band 1) { $selection+='Meeting' }
         if ($mask -band 2) { $selection+='Dictation' }
         if ($mask -band 4) { $selection+='Audio' }
         Remove-WhisperContent $plan $selection $package $install $data
-        foreach ($file in $exe,$dll,$settings,$tokens,$voice,$fast,$seg,$partial,$updater) { Assert-FileState $file $false }
+        foreach ($file in $exe,$dll,$settings,$partial,$updater) { Assert-FileState $file $false }
+        foreach ($file in $tokens,$voice,$fast,$seg) { Assert-FileState $file $true }
         Assert-FileState $unverified $true
         Assert-FileState $incomplete $false
         Assert-FileState $vadPartial $false
         Assert-FileState $notOwned $true
         Assert-FileState $changedProjector $true
+        Assert-FileState $nanoChanged $true
+        Assert-FileState $nanoUnknown $true
+        Assert-FileState $nanoPartial $false
+        Assert-FileState $nanoNotice $false
         Assert-FileState $projectorPartial $false
         Assert-FileState $changed $true
         Assert-FileState $installedTokens $false

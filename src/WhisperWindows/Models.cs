@@ -14,7 +14,9 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
         new("Large v3 Turbo · 547 MiB", "ggml-large-v3-turbo-q5_0.bin",574041195,"394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"),
         new("Small English · 465 MiB","ggml-small.en.bin",487614201,"c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d"),
         new("Base English · 141 MiB","ggml-base.en.bin",147964211,"a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002"),
-        new("Tiny English · 74 MiB","ggml-tiny.en.bin",77704715,"921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f")
+        new("Tiny English · 74 MiB","ggml-tiny.en.bin",77704715,"921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"),
+        new("Base multilingual · 141 MiB","ggml-base.bin",147951465,"60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"),
+        new("Tiny multilingual · 74 MiB","ggml-tiny.bin",77691713,"be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21")
     ];
     internal static readonly ModelFile Voices = new("Speaker detection · 25 MiB","wespeaker_en_voxceleb_resnet34.onnx",26534404,
         "6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8",
@@ -207,52 +209,12 @@ public partial class MainWindow
     private SpeechDevice? _activeSpeech;
     private readonly Queue<double> _speechCosts=new();
 
-    internal static (string Meeting,string Speed) SpeechAdvice(SpeechDevice device,double free,int threads,double? cost)
-    {
-        bool gpu=device.Index>=0 && device.Dedicated && device.Bytes>=4_000_000_000;
-        bool light=free<5 || threads<4;
-        var speech=light ? "Tiny English" : gpu && free>=8 ? "Large v3 Turbo" :
-            free>=8 && threads>=8 ? "Small English" : "Base English";
-        var voices=!light && free>=8 && threads>=8 ? "Detailed" : "Fast";
-        var summary=LocalSummary.Recommended(free,device.Budget);
-        string notes=light || !summary.Fits(free) ? "Source excerpts" : summary.Name.Replace("llama.cpp · ","");
-        var speed=cost switch
-        {
-            <=.25=>"Your current model is responding quickly. Keep it for dictation.",
-            >=.8=>"Transcription is taking nearly as long as speech or longer. Try Tiny English.",
-            _=>gpu && !light ? "Try Base English for shorter waits, or keep the meeting model for both." :
-                "Try Tiny English for the shortest wait."
-        };
-        return ($"{speech} · {voices} voice analysis · {notes}",speed);
-    }
-
-    private void HardwareGuide_Expanded(object sender,System.Windows.RoutedEventArgs e)=>ShowHardwareGuide();
-
-    private void ShowHardwareGuide()
-    {
-        if(!HardwareGuide.IsExpanded || HardwareInfo==null) return;
-        if(_activeSpeech is not { } device)
-        {
-            HardwareInfo.Text="Waiting for the speech model to load.";
-            MeetingAdvice.Text=SpeedAdvice.Text="Suggestions appear once the device is active.";
-            return;
-        }
-        double free=Notes.FreeGB();
-        double? median=_speechCosts.Count>=3 ? _speechCosts.Order().ElementAt(_speechCosts.Count/2) : null;
-        device=device with {Available=device.CurrentBudget()};
-        string backend=device.Index<0 ? "CPU" : device.Dedicated && device.Bytes>0 ?
-            $"GPU · {device.Bytes/1073741824d:0.#} GiB dedicated · {device.Budget/1073741824d:0.#} GiB available" : "GPU · shared or unknown memory";
-        HardwareInfo.Text=$"{backend} · {free:0.0} GB RAM available · {Environment.ProcessorCount} logical processors";
-        AsrHint.Text=AsrAdvice(MeetingAsr.SelectedIndex);
-        (MeetingAdvice.Text,SpeedAdvice.Text)=SpeechAdvice(device,free,Environment.ProcessorCount,median);
-        if(PrimaryParakeet)
-            SpeedAdvice.Text="Parakeet runs on CPU for 25 European languages. Try Whisper Turbo for other languages.";
-        if(median!=null) SpeedAdvice.Text+=$" Recent median · {median:0.00} s processing per second of speech.";
-    }
 
     private readonly System.Windows.Threading.DispatcherTimer _idleTimer=new();
     private Task _releasing=Task.CompletedTask;
     private bool _sleeping;
+    private bool SpeechReady=>_model!=null || _sleeping;
+    private const string StandbyMessage="Speech model unloaded · Reloads automatically on use";
 
     private void ResetIdleTimer()
     {
@@ -269,7 +231,7 @@ public partial class MainWindow
         if(_closing || _state!=State.Ready || _model==null || _settings.IdleMinutes<=0) return;
         _=ReleaseSpeech();
         StateBadge.Text="Idle";
-        DeviceStatus.Text="Speech model unloaded · Reloads automatically on use";
+        DeviceStatus.Text=StandbyMessage;
     }
 
     // UI thread owns the active speech model. Callers drain all processors before detaching it.
@@ -283,20 +245,56 @@ public partial class MainWindow
         return _releasing=Task.Run(loaded.Dispose);
     }
 
-    private async Task RestoreSpeech()
+    private void ApplyIdlePreference()
+    {
+        ResetIdleTimer();
+        if(!_closing && _sleeping && _state==State.Ready && _work==null && _settings.IdleMinutes==0)
+            _modelTask=WarmSpeechAsync();
+    }
+
+    private async Task WarmSpeechAsync()
+    {
+        SetStatus(State.Preparing,"Loading speech model","Preparing Always ready mode…");
+        await RestoreSpeech();
+        if(_closing) return;
+        if(SpeechReady) SetStatus(State.Ready,"Ready to dictate","Speech model loaded.");
+        else SetStatus(State.SetupError,"Retry speech setup",DeviceStatus.Text);
+    }
+
+    private Task RestoreSpeech()=>EnsureSpeech(_shutdown.Token,required:false);
+
+    // Preview failures can retry on release. A failed final wake needs a
+    // working setup button instead of an endlessly failing "Ready" state.
+    private async Task EnsureSpeech(CancellationToken token,bool required=true)
     {
         if(_closing || !_sleeping) return;
-        DeviceStatus.Text="Restoring speech model…";
-        try { await WakeSpeech(_shutdown.Token); }
+        try { await WakeSpeech(token); }
+        catch(OperationCanceledException)
+        {
+            if(!_closing) DeviceStatus.Text=StandbyMessage;
+            if(required) throw;
+        }
         catch(Exception ex)
         {
             _sleeping=false;
             DeviceStatus.Text="Speech model unavailable. Retry setup. "+ex.Message;
+            if(required) throw;
         }
     }
 
-    // Called only in Processing or Preparing. Dictation captures audio immediately,
-    // even on a cold start. Meetings need the factory before enabling captions.
+    private Task RestoreAfterMeeting()
+    {
+        // An AI summary or separate final recognizer already released the
+        // primary model. Let the next capture wake it instead of immediately
+        // occupying the same memory again when idle release is enabled.
+        if(_settings.IdleMinutes==0) return RestoreSpeech();
+        if(!_closing && _sleeping) DeviceStatus.Text=StandbyMessage;
+        return Task.CompletedTask;
+    }
+
+    // Dictation captures audio immediately, even on a cold start. A live
+    // draft can start the reload, and the final pass waits for that worker.
+    // Meetings need the factory before enabling captions.
     private async Task WakeSpeech(CancellationToken token)
     {
         if(!_sleeping) return;
@@ -306,7 +304,14 @@ public partial class MainWindow
         var path=Path.Combine(Models,selected.Name);
         DeviceStatus.Text="Reloading speech model…";
         var result=await Task.Run(async ()=>{
-            if(selected.Whisper==null) await MeetingBundle.Parakeet.Verify(path,token);
+            LocalSummary.CheckPath(path);
+            if(selected.Whisper==null)
+            {
+                await MeetingBundle.Parakeet.Verify(path,token);
+                var vad=Path.Combine(Path.GetDirectoryName(path)!,MeetingBundle.Vad.Name);
+                LocalSummary.CheckPath(vad);
+                if(!await MeetingBundle.Vad.Valid(vad,token)) throw new IOException("Check voice activity detection in Settings.");
+            }
             else if(!await selected.Whisper.Valid(path,token)) throw new IOException("Check the speech model in Settings.");
             return selected.Load(path,devices,_settings.Device,token);
         },token);
@@ -332,7 +337,10 @@ public partial class MainWindow
         _modelTask = LoadModelAsync(preference:choice.Id);
     }
 
-    private async Task LoadModelAsync(SpeechChoice? selected = null, string? preference = null)
+    private Task LoadModelAsync(SpeechChoice? selected = null, string? preference = null)=>
+        PrepareModelAsync(selected,preference,background:false);
+
+    private async Task PrepareModelAsync(SpeechChoice? selected,string? preference,bool background)
     {
         var token = _shutdown.Token;
         preference ??= _settings.Device ?? SpeechDevice.Auto.Id;
@@ -372,8 +380,9 @@ public partial class MainWindow
                 finally { _speechDownload=null; UpdateControls(); }
             }
             downloaded=selected.Whisper!=null && !existed;
-            DeviceStatus.Text = "Loading speech engine…";
-            ModelDetail.Text = "Loading " + selected.Label;
+            bool standby=background && _settings.IdleMinutes>0 && _settings.Speech==selected.Name;
+            DeviceStatus.Text = standby ? "Checking speech device…" : "Loading speech engine…";
+            ModelDetail.Text = standby ? selected.Label : "Loading " + selected.Label;
             var devices = await Task.Run(()=>SpeechDevice.Discover(preference==SpeechDevice.Cpu.Id),token);
             _settingDevice = true;
             try
@@ -382,9 +391,21 @@ public partial class MainWindow
                 DevicePicker.SelectedItem = devices.FirstOrDefault(d => d.Id == preference) ?? SpeechDevice.Auto;
             }
             finally { _settingDevice = false; }
+            if(standby)
+            {
+                // Sign-in verifies the configured installation and enumerates
+                // devices. Defer the large CPU/GPU allocation to first use.
+                token.ThrowIfCancellationRequested();
+                _activeSpeech=SpeechDevice.Candidates(devices,preference).First();
+                RefreshMeetingAsr();
+                _sleeping=true;
+                DeviceStatus.Text=StandbyMessage;
+                SetStatus(State.Ready,"Ready to dictate","Speech loads on first use.");
+                return;
+            }
             var existingModel = _model;
             _model = null;
-            bool canFallback = (previous != selected || preference != original.Device) &&
+            bool canFallback = !_sleeping && (previous != selected || preference != original.Device) &&
                 Path.Exists(Path.Combine(Models, previous.Name));
             var result = await Task.Run(() =>
             {
@@ -410,7 +431,6 @@ public partial class MainWindow
                 throw result.Error ?? new IOException("Could not load speech model.");
             }
             _model = loaded.Model;
-            _sleeping=false;
             bool retryGpuOnRestart=_settings.Device==SpeechDevice.Cpu.Id && preference==SpeechDevice.Auto.Id && loaded.Active.Index<0;
             _settings.Device = preference;
             _settings.Speech = selected.Name;
@@ -424,11 +444,13 @@ public partial class MainWindow
                     _model=await Task.Run(()=>previous.Load(Path.Combine(Models,previous.Name),devices,original.Device,token).Model,token);
                 throw new IOException("Could not save the new speech model. Check folder permissions.");
             }
+            _sleeping=false;
             downloaded=false;
             SpeechPicker.SelectedItem = selected;
             _activeSpeech=loaded.Active;
             RefreshMeetingAsr();
             _speechCosts.Clear();
+            _sampleCost=null;
             ShowHardwareGuide();
             _backendLabel = loaded.Active.Index >= 0 ? "GPU" : "CPU";
             DeviceStatus.Text = loaded.Active.Index >= 0
@@ -458,7 +480,7 @@ public partial class MainWindow
         {
             SpeechPicker.SelectedItem=previous;
             ModelDetail.Text="Download cancelled or timed out. No speech model was replaced.";
-            SetStatus(_model==null ? State.SetupError : State.Ready,"Speech setup stopped",ModelDetail.Text);
+            SetStatus(SpeechReady ? State.Ready : State.SetupError,"Speech setup stopped",ModelDetail.Text);
         }
         catch (Exception ex)
         {
@@ -468,7 +490,7 @@ public partial class MainWindow
             try { DevicePicker.SelectedItem = DevicePicker.Items.OfType<SpeechDevice>().FirstOrDefault(d=>d.Id==_settings.Device) ?? SpeechDevice.Auto; }
             finally { _settingDevice = false; }
             SpeechPicker.SelectedItem = previous;
-            SetStatus(_model == null ? State.SetupError : State.Ready,"Check speech model settings",ex.Message);
+            SetStatus(SpeechReady ? State.Ready : State.SetupError,"Check speech model settings",ex.Message);
         }
         finally
         {

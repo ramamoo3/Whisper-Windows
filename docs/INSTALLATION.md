@@ -1,37 +1,61 @@
-# Installation
+# Install Whisper Windows
 
-1. Download [Whisper-Windows-Setup.exe](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe) from the latest GitHub Release (and optionally verify its digest against `SHA256SUMS.txt` on the release page).
-2. Run the installer. Leave **Create a Desktop shortcut** checked if you want a desktop icon, and click **Install**. Setup installs Whisper Windows for your Windows account, creates shortcuts, checks for the Visual C++ runtime (offering automatic installation via `winget` or the official Microsoft download if missing), and opens the app. For silent or scripted deployment, run `Whisper-Windows-Setup.exe /S`.
-3. Choose your shortcuts, models, storage and startup preferences in the tour. Speech models range from 74 to 547 MiB. Leave the app open while your selection downloads.
-4. Click an editable text field and hold **Win + Ctrl + .** (period) while speaking. Release the shortcut to stop and transcribe.
+Whisper Windows 0.65.0 runs on Windows 11 x64 (Intel or AMD). Setup includes .NET and installs for your Windows account. Allow [microphone access for desktop apps](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows) for live recording. Connect to the internet to download the models you choose.
 
-The app automatically pastes when it can confirm the active text caret. If it cannot confirm a safe paste target, the transcript stays in the clipboard. Default shortcuts can be changed in **Shortcuts**. Launching Whisper Windows again while it is already running brings the existing window back to the front.
+## Verify the download
+
+1. Get [Whisper-Windows-Setup.exe](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe) and [SHA256SUMS.txt](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/SHA256SUMS.txt) from the same [stable release](https://github.com/ramamoo3/Whisper-Windows/releases/latest).
+2. In File Explorer, open the folder containing both files. Right-click an empty area, choose **Open in Terminal** and use PowerShell to run [Get-FileHash](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash).
+
+```powershell
+(Get-FileHash -LiteralPath .\Whisper-Windows-Setup.exe -Algorithm SHA256).Hash
+```
+
+Compare all 64 characters with the installer entry in `SHA256SUMS.txt`. Uppercase and lowercase letters are equivalent. **If the checksum differs or the source is uncertain, stop.**
+
+> **Windows warning** · The 0.65.0 installer is unsigned. [Microsoft Defender SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may flag an unfamiliar download. A matching checksum verifies the file against the release. It cannot establish the publisher's identity. If Windows blocks installation, leave protections enabled and ask your administrator to review the [security guidance](../SECURITY.md).
+
+## First run
+
+1. Open the verified installer, choose whether to create a Desktop shortcut and select **Install**. Setup checks for the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170) and offers to install it if missing.
+2. In the first-run tour, choose your language and **Recommend for my PC**. Review the suggested models, finish the tour and wait for the speech model to download. To change your priorities later, open **Record → Recommend for my PC → Review setup**.
+3. Click in a text field, hold **Win + Ctrl + .** (period), speak and release. If the app can't confirm where to paste, check the clipboard. For a microphone-only recording, choose **Voice memo**. For calls, see [Meeting notes](Meetings.md).
 
 ## Updating
 
-Run the new setup executable or use **Settings → Check for Updates**. When updating an existing installation, Setup prompts to close a running Whisper Windows instance cleanly before replacing program files (for older builds such as v0.62 or v0.5.5, quit from the tray icon first). Your settings, saved notes, and valid models remain in place without re-downloading.
+Finish processing and save any session dictations you need before restarting. Open **Settings → General & updates → Check for Updates**. The app checks GitHub for a newer stable release. Choose **Download**, then **Install and restart** after verification. Saved notes, settings and installed models stay in place.
 
-## System requirements
+If the check fails, try again later or quit from the tray and run the verified setup manually. You can upgrade without uninstalling first.
 
-- Windows 11, 64-bit Intel or AMD PC.
-- Internet access for the first model download.
-- Microphone access enabled for desktop apps.
-- Microsoft Visual C++ 2015–2022 Redistributable (x64), [available from Microsoft](https://aka.ms/vs/17/release/vc_redist.x64.exe) (Setup checks automatically).
+## Storage and backups
 
-The installer bundles the app and .NET runtime in one self-contained executable. Speech and summary weights are downloaded on demand. Because releases are currently unsigned, Windows may display a SmartScreen warning on a fresh download — choose **More info → Run anyway** after verifying the release checksum in `SHA256SUMS.txt`.
+Open **Settings → Storage & downloads** to find the actual folders. Changing the notes folder affects future saves. Existing notes stay in their original location.
 
-## Storage and removal
+| Contents | Default location |
+| --- | --- |
+| Program files | `%LOCALAPPDATA%\Programs\Whisper Windows` |
+| Settings and logs | `%LOCALAPPDATA%\Whisper Windows` |
+| Saved notes, memos and dictations | `%LOCALAPPDATA%\Whisper Windows\Notes` |
+| Downloaded models | `%LOCALAPPDATA%\Whisper Windows\Models` |
+| Temporary audio and recovery files | `%LOCALAPPDATA%\Whisper Windows\Temp` |
 
-The app installs under `%LOCALAPPDATA%\Programs\Whisper Windows`. Settings and temporary meeting audio use `%LOCALAPPDATA%\Whisper Windows`. The tour and **Settings → Storage** let you choose another local drive for all models and llama.cpp and a separate folder for notes.
-
-Use **Settings → Check for Updates** (at the bottom of Settings) to check GitHub for a newer stable release on demand. The app verifies the installer size and SHA-256 before launching setup.
+Copy your notes folder separately. **Settings → General & updates → Settings backup → Back up…** saves shortcuts, preferences and spellings to a readable JSON file. Keep it private. It excludes notes, snippets, models, devices and folder choices.
 
 ## Uninstall and reinstall
 
-1. Save any session dictations you want to keep. Stop active recordings and quit Whisper Windows from the system tray.
-2. In **Windows Settings → Apps → Installed apps → Whisper Windows**, choose **Uninstall**. This runs the copy that came with your installation. Avoid scripts saved from earlier downloads.
-3. Leave the personal file boxes unchecked to keep meeting notes, saved dictations and temporary recordings with their recovery metadata. Uninstall removes the app, its settings including the last working copy, diagnostics and recognized local model files. To preserve preferences, export a backup first under **Settings → Settings backup**.
+1. Stop recording, save any unsaved dictations and back up what you need.
+2. Select **Settings → General & updates → Uninstall…** and choose **Continue**. Alternatively, quit from the tray and use **Windows Settings → Apps → Installed apps → Whisper Windows → Uninstall**.
+3. **Leave all three boxes unchecked** to keep meeting notes, memos, transcripts, saved dictations and unfinished recordings with their recovery files. Review the list and choose **Uninstall**. Selecting a category and confirming deletion permanently removes its listed files.
 
-For unattended removal, run the installed `%LOCALAPPDATA%\Programs\Whisper Windows\Uninstall-WhisperWindows.ps1` with `-Silent`. This keeps personal files. If a package file is locked, close the application holding the file and run Uninstall again.
+Removal clears the app, its shortcuts, startup entry, settings (including snippets), app logs and verified model downloads. If a file is locked, close the app using it and retry. If Setup finds an unfamiliar file during reinstall, inspect it and move it outside the program folder before retrying.
 
-If an older installer says the install folder already contains other files, use the updated Setup. It recognizes the original `LICENSE` and bundled `llama` files left by older uninstallers. If Setup identifies an unknown or modified file, keep a backup of that item outside the program folder before retrying. The separate `%LOCALAPPDATA%\Whisper Windows` folder contains user data.
+## Managed deployment
+
+Install the Visual C++ x64 runtime first. Run the verified installer under the intended user's account. Silent setup skips launching the app and creating a new Desktop shortcut.
+
+```powershell
+$setup = Start-Process -FilePath .\Whisper-Windows-Setup.exe -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+$setup.ExitCode
+```
+
+Check for exit code `0` and review `%LOCALAPPDATA%\Whisper Windows\setup.log` for warnings. For unattended removal, use the installed app's registered `QuietUninstallString`. It keeps the same three personal file groups by default. Both removal paths require Windows PowerShell. If your organization's [script policy](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1) blocks removal, contact IT.

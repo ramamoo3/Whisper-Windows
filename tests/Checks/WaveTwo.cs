@@ -28,7 +28,8 @@ internal static class WaveTwo
         var old=JsonSerializer.Deserialize<MainWindow.UserSettings>("{}")!;
         check(old.Language=="auto" && SpeechLanguage.Resolve(ModelFile.Speech[0].Name,old.Language)=="auto" &&
             SpeechLanguage.Resolve(ModelFile.Speech[0].Name,"HI")=="hi" &&
-            ModelFile.Speech.Skip(1).All(m=>SpeechLanguage.Resolve(m.Name,"it")=="en"),"language migration and English-only overrides");
+            ModelFile.Speech.Skip(1).Take(3).All(m=>SpeechLanguage.Resolve(m.Name,"it")=="en") &&
+            ModelFile.Speech.Skip(4).All(m=>SpeechLanguage.Resolve(m.Name,"it")=="it"),"language migration and English-only overrides");
         old.Language="es";
         check(JsonSerializer.Deserialize<MainWindow.UserSettings>(JsonSerializer.Serialize(old))!.Language=="es","save language override");
         var backup=MainWindow.Portable.From(old);
@@ -53,7 +54,7 @@ internal static class WaveTwo
     }
 
     // Optional live regression. Logs numeric metrics and known fixture checks only.
-    internal static async Task Compare(string path,int index,string weights,string device,bool q8,string? source)
+    internal static async Task Compare(string path,int index,string weights,string device,bool q8,string? source,Notes.Template template=Notes.Template.Meeting)
     {
         var model=LocalSummary.Downloads[index];
         if(!await LocalSummary.Weights[index].Valid(weights,default)) throw new IOException("Unexpected GGUF digest");
@@ -62,7 +63,7 @@ internal static class WaveTwo
         int start=text.IndexOf(divider,StringComparison.Ordinal);
         if(start<0) throw new InvalidDataException("Expected a meeting Markdown file with a Transcript section.");
         var file=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".md");
-        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(8));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(source==null?8:18));
         var token=timeout.Token;
         var counters=new Notes.Verification();
         Notes.Counters.Value=counters;
@@ -91,6 +92,12 @@ internal static class WaveTwo
         try
         {
             await File.WriteAllTextAsync(file,text,token);
+            var quick=Stopwatch.StartNew();
+            await Notes.Summarize(file,"",token,template,true);
+            string early=await File.ReadAllTextAsync(file,token);
+            if(!early.EndsWith(text[start..],StringComparison.Ordinal) || !early.Contains("## Source excerpts"))
+                throw new Exception("Excerpt generation lost the transcript.");
+            Console.WriteLine($"Source excerpts in {quick.Elapsed.TotalMilliseconds:F0}ms");
             try { measuring=meter.Start(); }
             catch(System.ComponentModel.Win32Exception) { /* NVIDIA telemetry is optional. */ }
             if(measuring)
@@ -101,7 +108,7 @@ internal static class WaveTwo
             bool generated=false;
             var watch=Stopwatch.StartNew();
             var run=LocalSummary.RunLlama(path,model.Name,async ()=>
-                generated=await Notes.Summarize(file,model.Name,token,Notes.Template.Meeting),token,options);
+                generated=await Notes.Summarize(file,model.Name,token,template,false,new Progress<string>(p=>Console.WriteLine($"{watch.Elapsed.TotalSeconds:F1}s {p}"))),token,options);
             while(!run.IsCompleted)
             {
                 host.Refresh();
@@ -114,7 +121,12 @@ internal static class WaveTwo
                 peak=Math.Max(peak,bytes);
                 await Task.WhenAny(run,Task.Delay(100));
             }
-            await run;
+            try { await run; }
+            catch
+            {
+                Console.WriteLine($"Stopped after {counters.Requests} requests. Accepted {counters.Accepted}, rejected {counters.Rejected}, truncated {counters.Truncated}, fallback {counters.Fallback}.");
+                throw;
+            }
             watch.Stop();
             var saved=await File.ReadAllTextAsync(file);
             var draft=saved.Replace("\r\n","\n").Split(Notes.Divider)[0];
@@ -125,10 +137,34 @@ internal static class WaveTwo
             exited=workers.All(p=>p.HasExited);
             Console.WriteLine($"{model.Name} {(cpu?"cpu":device)} {(q8?"q8_0":"f16")} {Path.GetFileName(source)??"synthetic"} "+
                 $"elapsed={watch.Elapsed.TotalSeconds:F2}s rssMiB={peak/1048576} gpuMiB={initial}->{vram} mapsAccepted={counters.Accepted} "+
-                $"mapsRejected={counters.Rejected} generated={generated} attempts={attempts} exited={exited} "+
+                $"mapsRejected={counters.Rejected} calls={counters.Requests} lengthStops={counters.Truncated} "+
+                $"prompt={counters.PromptTokens} generatedTokens={counters.CompletionTokens} generated={generated} attempts={attempts} exited={exited} "+
                 (source==null?$"recall={hits.Count(v=>v)}/6 flags={string.Join(",",hits)}":""));
+            if(source==null) Console.WriteLine(Notes.ForDisplay(draft));
+            else if(template is Notes.Template.Lecture or Notes.Template.Podcast)
+            {
+                var recap=Notes.Recap(saved);
+                var quotes=Regex.Matches(recap,"“([^”]+)”").Select(m=>m.Groups[1].Value).ToList();
+                var spoken=string.Join(" ",Notes.Passages(text[(start+divider.Length)..]).Select(p=>p.Speech));
+                Console.WriteLine($"quoted={quotes.Count} exact={quotes.Count(q=>spoken.Contains(q))} "+
+                    $"promotion={Regex.IsMatch(recap,@"(?i)\b(sponsor|promo code|visit the link|link below|link down below|description)\b")} "+
+                    $"times={string.Join(",",Regex.Matches(draft,@"E\d+ (\d\d:\d\d:\d\d)").Select(m=>m.Groups[1].Value))}");
+            }
+            else Console.WriteLine($"draftChars={draft.Length} references={Regex.Matches(draft,@"E\d+ \d\d:\d\d:\d\d").Count} "+
+                $"promotion={Regex.IsMatch(draft,@"(?i)\b(sponsor|promo code|visit the link|link below)\b")}");
             if(!generated || !exited || !saved.EndsWith(text[start..],StringComparison.Ordinal))
                 throw new Exception("Live generation or transcript preservation failed.");
+            if(source!=null && template==Notes.Template.Meeting)
+            {
+                var turns=Notes.Sections(Notes.Passages(text[(start+divider.Length)..])).ToDictionary(p=>p.Id);
+                var references=Regex.Matches(draft,@"\b(E\d+) (\d\d:\d\d:\d\d)\b").ToList();
+                int aligned=references.Count(r=>turns.TryGetValue(r.Groups[1].Value,out var turn) &&
+                    turn.Time==r.Groups[2].Value);
+                if(aligned==0 || aligned!=references.Count)
+                    throw new Exception("Draft contains missing or mismatched source references.");
+                Console.WriteLine($"PASS {aligned} timed references match source turns, transcript intact and worker exited");
+            }
+            if(source==null && !hits.All(x=>x)) throw new Exception("Missing meeting evidence in generated draft.");
         }
         finally
         {

@@ -12,6 +12,7 @@ internal interface ISpeechRecognizer : IDisposable
     bool PreserveShortContext=>false;
     bool CoarseTiming=>false;
     Task<List<SpeechSegment>> Decode(float[] samples,CancellationToken token);
+    Task<List<SpeechSegment>> DecodeChunk(SpeechChunk chunk,CancellationToken token)=>Decode(chunk.Audio,token);
 }
 
 internal sealed class WhisperSpeech : ISpeechRecognizer
@@ -100,6 +101,44 @@ internal sealed class ParakeetSpeech : ISpeechRecognizer
             new(words.Count>0?words[0].Start:0,words.Count>0?words[^1].End:duration,text,words)});
     }
 
+    public Task<List<SpeechSegment>> DecodeChunk(SpeechChunk chunk,CancellationToken token)=>
+        WithOpening(chunk,Decode,token);
+
+    internal static async Task<List<SpeechSegment>> WithOpening(SpeechChunk chunk,
+        Func<float[],CancellationToken,Task<List<SpeechSegment>>> decode,CancellationToken token)
+    {
+        var result=await decode(chunk.Audio,token);
+        // A TDT decode can begin well into a voiced chunk after a handoff.
+        // Retry only the missing prefix once. Keep the original suffix intact.
+        if(!chunk.VoicedOpening || result is not [var suffix] || suffix.Words.Count==0 ||
+            !double.IsFinite(suffix.Start) || suffix.Start<5 || suffix.Start>=chunk.Audio.Length/(double)SpeechChunk.Rate)
+            return result;
+        int end=(int)(suffix.Start*SpeechChunk.Rate);
+        int windows=end<=10*SpeechChunk.Rate ? 1 : 2;
+        for(int i=0;i<windows;i++)
+        {
+            int start=i*end/windows,stop=(i+1)*end/windows;
+            token.ThrowIfCancellationRequested();
+            var retry=await decode(chunk.Audio[start..stop],token);
+            if(retry is not [var prefix] || prefix.Start>2 || prefix.Words.Count<2 ||
+                string.Concat(prefix.Words.Select(w=>w.Text)).Trim()!=prefix.Text) break;
+            double offset=start/(double)SpeechChunk.Rate;
+            var words=prefix.Words.Select(w=>new SpeechWord(offset+w.Start,offset+w.End,w.Text)).ToList();
+            result.Insert(result.Count-1,new(offset+prefix.Start,offset+prefix.End,prefix.Text,words));
+        }
+        // A word straddling the split can be emitted by both windows.
+        // Prefer the later copy, never removing words from the original.
+        for(int i=result.Count-2;i>=0;i--)
+        {
+            var left=result[i];
+            var right=result[i+1];
+            if(right.Start-left.End>.5 || Meeting.SharedWords(left.Words[^1].Text,right.Words[0].Text)!=1) continue;
+            left.Words.RemoveAt(left.Words.Count-1);
+            result[i]=left with { End=left.Words[^1].End,Text=string.Concat(left.Words.Select(w=>w.Text)).Trim() };
+        }
+        return result;
+    }
+
     internal async Task<string> Dictate(Stream wave,string vadPath,CancellationToken token)
     {
         using var reader=new WaveFileReader(wave);
@@ -110,7 +149,16 @@ internal sealed class ParakeetSpeech : ISpeechRecognizer
             var audio=new float[reader.SampleCount];
             int count=source.Read(audio,0,audio.Length);
             if(count==0) return "";
-            SpeechChunks.Normalize(audio.AsSpan(0,count));
+            if(count!=audio.Length) Array.Resize(ref audio,count);
+            SpeechChunks.Normalize(audio);
+            // Long near-silent edges can cause TDT to skip the opening phrase.
+            // Keep half a second on both sides, normalize quiet microphones first,
+            // and never discard a command that falls below the trim threshold.
+            if(audio.Length>=2*SpeechChunk.Rate)
+            {
+                var (trimmed,_)=Meeting.TrimSilence(audio,count,.0005f,SpeechChunk.Rate/2);
+                if(trimmed.Length!=0) audio=trimmed;
+            }
             return string.Join(" ",(await Decode(audio,token)).Select(s=>s.Text));
         }
         using var vad=new SpeechChunks(vadPath);
@@ -119,7 +167,7 @@ internal sealed class ParakeetSpeech : ISpeechRecognizer
         foreach(var chunk in vad.Read(source,token))
         {
             if(chunk.Audio.Length==0) { tail=""; continue; }
-            var segments=await Decode(chunk.Audio,token);
+            var segments=await DecodeChunk(chunk,token);
             int skip=chunk.Overlap ? Meeting.SharedWords(tail,Meeting.OverlapText(segments,0,1)) : 0;
             double cut=(chunk.Next-chunk.Start)/(double)SpeechChunk.Rate;
             tail=Meeting.OverlapText(segments,cut,cut+1);

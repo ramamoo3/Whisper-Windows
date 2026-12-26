@@ -43,15 +43,31 @@ internal static class WaveFour
             File.ReadAllText(Path.Combine(path+".backup",files[1].Name))=="broken","Qwen recovery and relocation protect changed originals");
         await bundle.Prune(moved);
         check(!Directory.Exists(moved),"prune both Qwen files");
-        string runtime="";
-        await LocalSummary.WithServer(seed,dir=>{
-            runtime=dir;
-            check(new[]{"llama-server.exe","llama-server-impl.dll","mtmd.dll"}.All(f=>File.Exists(Path.Combine(dir,f))),
-                "private runtime includes audio support");
-            return Task.CompletedTask;
-        },default);
-        check(runtime==Path.Combine(AppContext.BaseDirectory,"llama") && !File.Exists(Path.Combine(seed,"llama-server.exe")),
+        var runtime=Path.Combine(AppContext.BaseDirectory,"llama");
+        var model=Path.Combine(seed,files[0].Name);
+        var audioProjector=Path.Combine(seed,files[1].Name);
+        bool Packaged(ProcessStartInfo info)=>info.WorkingDirectory==runtime &&
+            info.FileName==Path.Combine(runtime,"llama-server.exe") && !info.UseShellExecute && info.CreateNoWindow;
+        var asr=LocalSummary.ServerStartInfo(model,audioProjector);
+        check(new[]{"llama-server.exe","llama-server-impl.dll","mtmd.dll"}.All(f=>File.Exists(Path.Combine(runtime,f))),
+            "private runtime includes audio support");
+        check(Packaged(asr) && !File.Exists(Path.Combine(seed,"llama-server.exe")),
             "ASR reuses the packaged runtime without copying files into the model folder");
+        // Simulate the inventory left in a model folder by an older installation.
+        var summaryModel=Path.Combine(seed,"summary.gguf");
+        File.WriteAllText(summaryModel,"weights");
+        foreach(var name in new[]{"llama-server.exe","llama-server-impl.dll","mtmd.dll"})
+            File.WriteAllText(Path.Combine(seed,name),"legacy");
+        var summary=LocalSummary.ServerStartInfo(summaryModel,null);
+        asr=LocalSummary.ServerStartInfo(model,audioProjector);
+        check(Packaged(summary) && summary.ArgumentList.SequenceEqual(new[]{"--model",summaryModel}),
+            "summary upgrades run only the packaged server while keeping the original model");
+        check(Packaged(asr) && asr.ArgumentList.SequenceEqual(new[]{"--model",model,"--mmproj",audioProjector}) &&
+            File.ReadAllText(Path.Combine(seed,"llama-server.exe"))=="legacy",
+            "Qwen ignores legacy runtime files and keeps both original model paths");
+        check(!asr.Environment.Keys.Any(k=>k.StartsWith("LLAMA_",StringComparison.OrdinalIgnoreCase) ||
+            k.StartsWith("HF_",StringComparison.OrdinalIgnoreCase) || k.Equals("GGML_BACKEND_PATH",StringComparison.OrdinalIgnoreCase)),
+            "inherited server, network and backend overrides stay out of the packaged runtime");
         var settings=new MainWindow.UserSettings{Parakeet=true};
         check(!settings.QwenAsr,"existing Parakeet choice survives migration");
         MainWindow.Portable.Read(MainWindow.Portable.From(new(){QwenAsr=true}).Export()).Apply(settings);
@@ -142,7 +158,7 @@ internal static class WaveFour
                         using var cancel=CancellationTokenSource.CreateLinkedTokenSource(token);
                         try
                         {
-                            await Task.Run(()=>meeting.RunQwen(Weights,server,"auto",new("Vulkan0",Started:Started),
+                            await Task.Run(()=>meeting.RunQwen(Weights,"auto",new("Vulkan0",Started:Started),
                                 Vad,speakers,file,progress,cancel.Token,null,0,_=>cancel.Cancel()));
                             throw new Exception("Missed cancellation");
                         }
@@ -154,7 +170,7 @@ internal static class WaveFour
                         await release();
                     }
                     var options=new LocalSummary.ServerOptions(cycle==2?"Vulkan999":"Vulkan0",Started:Started);
-                    await Task.Run(()=>meeting.RunQwen(Weights,server,cycle==3?"en":"auto",options,
+                    await Task.Run(()=>meeting.RunQwen(Weights,cycle==3?"en":"auto",options,
                         Vad,speakers,file,progress,token,new TextRules(new(){{"pencil","stylus"}}),0));
                     if(cycle==2 && !retry) throw new Exception("Expected CPU retry");
                     if(workers.Any(p=>!p.HasExited)) throw new Exception("ASR still running");
@@ -187,7 +203,7 @@ internal static class WaveFour
         Console.WriteLine("PASS five Qwen to summary handoffs, cancellation, CPU fallback and dictation restore");
     }
 
-    internal static async Task Benchmark(string runtime,string device)
+    internal static async Task Benchmark(string _,string device)
     {
         bool parakeet=device=="parakeet";
         string path=Path.Combine(Weights,device+".md");
@@ -225,7 +241,7 @@ internal static class WaveFour
             var watch=Stopwatch.StartNew();
             var run=Task.Run(()=>parakeet ?
                 meeting.RunRecognition(()=>new ParakeetSpeech(".local-build/w3/Parakeet-v3-q4"),Vad,speakers,path,new Progress<string>(),token,null,0):
-                meeting.RunQwen(Weights,runtime,"auto",options,Vad,speakers,path,new Progress<string>(),token,null,0,l=>languages.Add(l)));
+                meeting.RunQwen(Weights,"auto",options,Vad,speakers,path,new Progress<string>(),token,null,0,l=>languages.Add(l)));
             while(!run.IsCompleted)
             {
                 host.Refresh();

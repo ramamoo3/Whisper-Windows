@@ -4,15 +4,15 @@ using System.Numerics;
 
 namespace WhisperWindows;
 
-// Use the segmenter's native ten-second window. Keep a second of context
-// on either side, retaining each instant once. Only embeddings survive a read.
+// Use the segmenter's native ten-second window with overlapping context,
+// retaining each instant once. Only embeddings and timings survive a read.
 internal sealed class SpeakerAnalysis : IDisposable
 {
     const int Rate = 16000;
     readonly OfflineSpeakerDiarization segmenter;
     readonly SpeakerEmbeddingExtractor extractor;
     internal readonly record struct Turn(double Start,double End,string Label);
-    sealed record Sample(int Window,float[]? Vector,double Seconds,List<(double Start,double End)> Parts);
+    internal sealed record Sample(int Window,float[]? Vector,double Seconds,List<(double Start,double End)> Parts);
 
     internal SpeakerAnalysis(string voices,string segmentation)
     {
@@ -40,6 +40,7 @@ internal sealed class SpeakerAnalysis : IDisposable
         var samples = new List<Sample>();
         var audio = new float[Rate*10];
         var clean = new float[Rate*10];
+        float[]? quiet=null;
         int margin=detailed?3:1,step=10-2*margin;
         int used=0;
         for (int offset=0; ; offset+=step)
@@ -56,11 +57,23 @@ internal sealed class SpeakerAnalysis : IDisposable
             if (last) Array.Clear(audio,used,audio.Length-used);
             for (int k = 0; k < used; k++)
                 if (!float.IsFinite(audio[k])) audio[k] = 0f;
-            if (audio.AsSpan().ContainsAnyExceptInRange(-.002f,.002f))
+            // Use the ASR noise floor and bounded gain for quiet recordings.
+            // The sliding buffer must retain the original levels: its tail
+            // will be processed again alongside new, unscaled samples.
+            var input=audio;
+            if(!audio.AsSpan(0,used).ContainsAnyExceptInRange(-.002f,.002f) &&
+                audio.AsSpan(0,used).ContainsAnyExceptInRange(-.00006f,.00006f))
             {
-                var spans=segmenter.Process(audio);
+                input=quiet??=new float[audio.Length];
+                audio.CopyTo(input,0);
+                SpeechChunks.Normalize(input.AsSpan(0,used));
+            }
+            if (input.AsSpan(0,used).ContainsAnyExceptInRange(-.002f,.002f))
+            {
+                var spans=segmenter.Process(input);
                 foreach(var group in spans.GroupBy(t=>t.Speaker))
                 {
+                    token.ThrowIfCancellationRequested();
                     var parts=new List<(double Start,double End)>();
                     int count=0;
                     foreach(var span in group)
@@ -76,11 +89,11 @@ internal sealed class SpeakerAnalysis : IDisposable
                         {
                             int stop=Math.Min(b,(int)(other.Start*Rate));
                             int copyLen = Math.Min(stop - a, used - count);
-                            if (copyLen>0) { Array.Copy(audio,a,clean,count,copyLen); count+=copyLen; }
+                            if (copyLen>0) { Array.Copy(input,a,clean,count,copyLen); count+=copyLen; }
                             a=Math.Max(a,(int)(other.End*Rate));
                         }
                         int tailLen = Math.Min(b - a, used - count);
-                        if (tailLen>0) { Array.Copy(audio,a,clean,count,tailLen); count+=tailLen; }
+                        if (tailLen>0) { Array.Copy(input,a,clean,count,tailLen); count+=tailLen; }
                     }
                     if (parts.Count==0) continue;
                     float[]? vector=null;
@@ -154,9 +167,15 @@ internal sealed class SpeakerAnalysis : IDisposable
     }
 
     // Revisit brief replies after building references from the full conversation.
-    static List<Turn> Cluster(List<Sample> samples,int limit,CancellationToken token)
+    internal static List<Turn> Cluster(List<Sample> samples,int limit,CancellationToken token)
     {
         var groups=new List<Group>();
+        // With many clean examples, matching loosely can turn two similar
+        // voices into a single reference before either speaker recurs.
+        // Keep short clips and recordings with little usable speech flexible.
+        bool longCall=samples.Count(s=>s.Vector!=null && s.Seconds>=1.65)>=48;
+        float seedSimilarity=longCall ? .80f : .56f;
+        float mergeSimilarity=longCall ? .69f : .39f;
         // Seed references with contrasting voices heard in the same window.
         // Starting with single-speaker windows can blend two similar voices
         // before the first evidence that they are distinct.
@@ -167,7 +186,7 @@ internal sealed class SpeakerAnalysis : IDisposable
         {
             token.ThrowIfCancellationRequested();
             var best=groups.Where(g=>!g.Windows.Contains(s.Window)).MaxBy(g=>TensorDot(s.Vector!,g.Center));
-            if (best!=null && TensorDot(s.Vector!,best.Center)>=.56f) best.Add(s);
+            if (best!=null && TensorDot(s.Vector!,best.Center)>=seedSimilarity) best.Add(s);
             // A brief reply can match an existing voice. Require more
             // clean speech before declaring a new participant.
             else if (groups.Count<96 && s.Seconds>=1.65) groups.Add(new(s));
@@ -179,7 +198,7 @@ internal sealed class SpeakerAnalysis : IDisposable
         {
             token.ThrowIfCancellationRequested();
             int left=-1,right=-1;
-            float highest=limit>0 && groups.Count>limit ? .29f : .39f;
+            float highest=limit>0 && groups.Count>limit ? .29f : mergeSimilarity;
             for(int i=0;i<groups.Count;i++)
                 for(int j=i+1;j<groups.Count;j++)
                 {
@@ -193,10 +212,44 @@ internal sealed class SpeakerAnalysis : IDisposable
             groups[left].Merge(groups[right]);
             groups.RemoveAt(right);
         }
+        // A second participant may only give short replies. Require two
+        // unambiguous, different examples from non-overlapping audio, each
+        // heard alongside an established voice. Bound the comparison set.
+        var replies=new Queue<Sample>();
+        foreach(var s in samples)
+        {
+            if(groups.Count==0 || groups.Count>=(limit>0 ? Math.Min(limit,24) : 24)) break;
+            if(s.Vector==null || s.Seconds>=1.65) continue;
+            token.ThrowIfCancellationRequested();
+            if(!groups.Any(g=>g.Windows.Contains(s.Window)) ||
+                groups.Any(g=>TensorDot(s.Vector,g.Center)>=.39f)) continue;
+            Sample? prior=null;
+            float best=.70f;
+            foreach(var r in replies)
+            {
+                if(s.Window-r.Window<10 || r.Seconds+s.Seconds<1.65) continue;
+                float score=TensorDot(r.Vector!,s.Vector);
+                if(score>best && score<.995f) { prior=r; best=score; }
+            }
+            if(prior!=null)
+            {
+                var group=new Group(prior);
+                group.Add(s);
+                groups.Add(group);
+            }
+            else
+            {
+                if(replies.Count==64) replies.Dequeue();
+                replies.Enqueue(s);
+            }
+        }
         // Replays of an identical short sound (such as a stinger or
         // notification) do not establish another participant in a long call.
+        // Stricter clustering can split a brief noisy sample from its
+        // speaker. Require sustained evidence for additional references.
         var references=groups.OrderByDescending(g=>g.Weight)
             .Where((g,i)=>i<2 || samples.Count<24 || g.IndependentExamples || g.Longest>=5)
+            .Where((g,i)=>!longCall || i<2 || g.Weight>=12)
             .Take(limit>0 ? limit : 24).ToList();
         var labels=new Dictionary<Group,string>();
         var turns=new List<Turn>();
@@ -239,80 +292,101 @@ internal sealed class SpeakerAnalysis : IDisposable
         }).ToList();
     }
 
-    static int FirstCandidate(List<Turn> turns,double start)
+    // Build once per source. Turns are ordered by start, not by end: a
+    // long monologue can fully contain several short interruptions.
+    internal sealed class Timeline(List<Turn> turns)
     {
-        int lo=0,hi=turns.Count;
-        while(lo<hi)
-        {
-            int mid=lo+(hi-lo)/2;
-            if (turns[mid].Start<start-10) lo=mid+1; else hi=mid;
-        }
-        return lo;
-    }
+        readonly double[] ends=MaxEnds(turns);
 
-    // Native token times can drift into silence. Extend only neighbouring
-    // evidence inside this utterance, never across an unresolved turn.
-    internal static string InPause(List<Turn> turns,double time,double start,double end)
-    {
-        string bestLabel="unknown";
-        double bestGap=1.65;
-        double competingGap=double.PositiveInfinity;
-        for(int i=FirstCandidate(turns,time-1.65);i<turns.Count && turns[i].Start<Math.Min(end,time+1.65);i++)
+        static double[] MaxEnds(List<Turn> rows)
         {
-            var t=turns[i];
-            if (t.End<=start) continue;
-            double gap=Math.Max(0,Math.Max(t.Start-time,time-t.End));
-            if (gap==0) return Match(turns,time-.02,time+.02);
-            if (gap>=1.65) continue;
-            if (gap<bestGap)
+            var result=new double[rows.Count];
+            for(int i=0;i<rows.Count;i++)
+                result[i]=i==0 ? rows[i].End : Math.Max(result[i-1],rows[i].End);
+            return result;
+        }
+
+        int FirstCandidate(double start)
+        {
+            int lo=0,hi=ends.Length;
+            while(lo<hi)
             {
-                if (bestLabel!="unknown" && t.Label!=bestLabel) competingGap=bestGap;
-                bestGap=gap;
-                bestLabel=t.Label;
+                int mid=lo+(hi-lo)/2;
+                if(ends[mid]<=start) lo=mid+1; else hi=mid;
             }
-            else if (t.Label!=bestLabel && gap<competingGap)
+            return lo;
+        }
+
+        // Native token times can drift into silence. An unresolved turn
+        // competes with a named voice on either side of the pause.
+        internal string InPause(double time,double start,double end)
+        {
+            string? bestLabel=null;
+            double bestGap=1.65;
+            double competingGap=double.PositiveInfinity;
+            for(int i=FirstCandidate(time-1.65);i<turns.Count && turns[i].Start<Math.Min(end,time+1.65);i++)
             {
-                competingGap=gap;
+                var t=turns[i];
+                if(t.End<=start) continue;
+                double gap=Math.Max(0,Math.Max(t.Start-time,time-t.End));
+                if(gap==0) return Match(time-.02,time+.02);
+                if(gap>=1.65) continue;
+                if(gap<bestGap)
+                {
+                    if(bestLabel!=null && t.Label!=bestLabel) competingGap=bestGap;
+                    bestGap=gap;
+                    bestLabel=t.Label;
+                }
+                else if(t.Label!=bestLabel) competingGap=Math.Min(competingGap,gap);
             }
+            return competingGap-bestGap<.25 ? "unknown" : bestLabel??"unknown";
         }
-        return bestLabel=="unknown" || competingGap-bestGap<.25 ? "unknown" : bestLabel;
+
+        // Only forgive timing drift on a word edge if one named voice
+        // spans the central 80% without interruption. Never erase a true
+        // handoff by assigning it to whoever happens to own the midpoint.
+        internal string MatchWord(double start,double end,double utteranceStart,double utteranceEnd)
+        {
+            var (label,conflict,_)=Measure(start,end);
+            if(conflict && end-start>=.25)
+            {
+                double margin=(end-start)*.10;
+                var center=Measure(start+margin,end-margin);
+                if(center.Full && center.Label.StartsWith("Speaker ",StringComparison.Ordinal))
+                    return center.Label;
+            }
+            if(label=="unknown" && !conflict && utteranceEnd>utteranceStart)
+                return InPause((start+end)/2,utteranceStart,utteranceEnd);
+            return label;
+        }
+
+        internal string Match(double start,double end)=>Measure(start,end).Label;
+
+        (string Label,bool Conflict,bool Full) Measure(double start,double end)
+        {
+            if(end<=start) return ("unknown",false,false);
+            double covered=0,until=start;
+            string? label=null;
+            bool mixed=false;
+            for(int i=FirstCandidate(start);i<turns.Count && turns[i].Start<end;i++)
+            {
+                var t=turns[i];
+                double a=Math.Max(start,t.Start),b=Math.Min(end,t.End);
+                if(a>=b) continue;
+                bool same=label==t.Label && label!="unknown";
+                if(!same && a<until-.02) return ("overlap",true,false);
+                if(label!=null && t.Label!=label) mixed=true;
+                label=t.Label;
+                covered+=Math.Max(0,b-Math.Max(a,until));
+                until=Math.Max(until,b);
+            }
+            if(mixed || label=="unknown") return ("unknown",true,false);
+            if(label==null || covered<.5*(end-start)) return ("unknown",false,false);
+            return (label,false,covered>=end-start-1e-6);
+        }
     }
 
-    // Word edges can straddle another voice. Only resolve a fringe overlap
-    // when a single identified voice covers the entire central 80% alone.
-    internal static string MatchWord(List<Turn> turns,double start,double end)
-    {
-        string label=Match(turns,start,end);
-        if(label!="overlap" || end-start<.25) return label;
-        double margin=(end-start)*.10;
-        var center=Match(turns,start+margin,end-margin);
-        if(!center.StartsWith("Speaker ",StringComparison.Ordinal)) return label;
-        for(int i=FirstCandidate(turns,start);i<turns.Count && turns[i].Start<end;i++)
-        {
-            var turn=turns[i];
-            if(turn.Label==center && turn.Start<=start+margin && turn.End>=end-margin) return center;
-        }
-        return label;
-    }
-
-    internal static string Match(List<Turn> turns,double start,double end)
-    {
-        if (end<=start) return "unknown";
-        int lo=FirstCandidate(turns,start);
-        double covered=0,until=start;
-        string? label=null;
-        bool mixed=false;
-        for(int i=lo;i<turns.Count && turns[i].Start<end;i++)
-        {
-            var t=turns[i];
-            double a=Math.Max(start,t.Start),b=Math.Min(end,t.End);
-            if (a>=b) continue;
-            if (a<until-.02) return "overlap";
-            if (label!=null && t.Label!=label) mixed=true;
-            label=t.Label;
-            covered+=Math.Max(0,b-Math.Max(a,until));
-            until=Math.Max(until,b);
-        }
-        return mixed || covered<.5*(end-start) ? "unknown" : label??"unknown";
-    }
+    internal static string Match(List<Turn> turns,double start,double end)=>new Timeline(turns).Match(start,end);
+    internal static string MatchWord(List<Turn> turns,double start,double end)=>new Timeline(turns).MatchWord(start,end,0,0);
+    internal static string InPause(List<Turn> turns,double time,double start,double end)=>new Timeline(turns).InPause(time,start,end);
 }

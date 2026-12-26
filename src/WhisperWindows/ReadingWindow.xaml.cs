@@ -16,8 +16,80 @@ public partial class ReadingWindow : Window
 
     internal void Display(FlowDocument document)
     {
+        CloseFind();
         Article.Document=document;
+        _turns=document.Blocks.OfType<Paragraph>().Where(p=>p.Tag is Notes.ReviewLine && p.Inlines.LastInline is Run)
+            .Select(p=>(Run)p.Inlines.LastInline!).ToArray();
+        FindSpeaker.ItemsSource=new[]{"All speakers"}.Concat(_turns.Select(Speaker).Distinct()).ToArray();
+        FindSpeaker.SelectedIndex=0;
+        JumpTranscript.IsEnabled=ShowFind.IsEnabled=_turns.Length>0;
         Article.ScrollToHome();
+    }
+
+    private Run[] _turns=[];
+    private readonly List<(Run Turn,int Start,int Count)> _hits=[];
+    private int _match;
+
+    private static string Speaker(Run turn)
+    {
+        var row=(Notes.ReviewLine)turn.Tag;
+        return row.Source+(row.Label.Length>0?" · "+row.Label:"");
+    }
+
+    private void Top_Click(object sender,RoutedEventArgs e)=>Article.ScrollToHome();
+    private void JumpTranscript_Click(object sender,RoutedEventArgs e)=>_turns.FirstOrDefault()?.BringIntoView();
+    private void CloseFind_Click(object sender,RoutedEventArgs e)=>CloseFind();
+    private void CloseFind()
+    {
+        FindBar.Visibility=Visibility.Collapsed;
+        Query.Clear();
+        _hits.Clear();
+    }
+
+    private void ShowFind_Click(object sender,RoutedEventArgs e)
+    {
+        if(!ShowFind.IsEnabled || !Actions.IsEnabled) return;
+        EndEdit();
+        FindBar.Visibility=Visibility.Visible;
+        Query.Focus();
+        Query.SelectAll();
+        SearchTurns();
+    }
+
+    private void SpeakerChanged(object sender,System.Windows.Controls.SelectionChangedEventArgs e)=>SearchTurns();
+    private void QueryChanged(object sender,System.Windows.Controls.TextChangedEventArgs e)=>SearchTurns();
+    private void FindNext_Click(object sender,RoutedEventArgs e)=>SelectHit(_match+1);
+    private void FindPrevious_Click(object sender,RoutedEventArgs e)=>SelectHit(_match-1);
+    private void SearchTurns()
+    {
+        if(FindBar.Visibility!=Visibility.Visible) return;
+        var query=Query.Text.Trim();
+        _hits.Clear();
+        foreach(var run in _turns)
+        {
+            if(FindSpeaker.SelectedIndex>0 && Speaker(run)!=FindSpeaker.SelectedItem as string) continue;
+            var text=run.Text;
+            if(query.Length==0) { _hits.Add((run,0,text.Length)); continue; }
+            int from=0;
+            while(text.IndexOf(query,from,StringComparison.OrdinalIgnoreCase) is int pos && pos>=0)
+            {
+                _hits.Add((run,pos,query.Length));
+                from=pos+query.Length;
+            }
+        }
+        FindPrevious.IsEnabled=FindNext.IsEnabled=_hits.Count>1;
+        if(_hits.Count==0) { ResultCount.Text="No matches"; Article.Selection.Select(Article.CaretPosition,Article.CaretPosition); }
+        else SelectHit(0);
+    }
+
+    private void SelectHit(int index)
+    {
+        if(_hits.Count==0) return;
+        _match=(index+_hits.Count)%_hits.Count;
+        var (turn,start,count)=_hits[_match];
+        Article.Selection.Select(turn.ContentStart.GetPositionAtOffset(start),turn.ContentStart.GetPositionAtOffset(start+count));
+        ((Paragraph)turn.Parent).BringIntoView();
+        ResultCount.Text=$"{_match+1} of {_hits.Count}";
     }
 
     private MainWindow? _host;
@@ -32,6 +104,7 @@ public partial class ReadingWindow : Window
         _host=host;
         _entry=entry;
         _snapshot=text;
+        ReaderAudio.SetNote(text);
         EndEdit();
         Display(host.RenderNote(text,true,true));
     }
@@ -48,6 +121,7 @@ public partial class ReadingWindow : Window
     private void Correct_Click(object sender,RoutedEventArgs e)=>BeginEdit(true);
     internal void BeginEdit(bool correcting)
     {
+        CloseFind();
         EndEdit();
         var selection=Article.Selection;
         var para=selection.Start.Paragraph;
@@ -86,9 +160,10 @@ public partial class ReadingWindow : Window
         {
             var result=await _host.EditInReader(_entry,_snapshot,_row,NewText.Text.Trim(),EveryTurn.IsChecked==true,_heard,_offset);
             _snapshot=result.Text;
+            ReaderAudio.SetNote(_snapshot);
             EndEdit();
             Notice.Text=result.Status;
-            Article.Document=_host.RenderNote(_snapshot,true,true);
+            Display(_host.RenderNote(_snapshot,true,true));
             Article.UpdateLayout();
             Article.ScrollToVerticalOffset(scroll);
         }
@@ -101,6 +176,21 @@ public partial class ReadingWindow : Window
 
     private void Reader_KeyDown(object sender,System.Windows.Input.KeyEventArgs e)
     {
+        if(e.Key==Key.F && Keyboard.Modifiers==ModifierKeys.Control)
+        {
+            ShowFind_Click(sender,e);
+            e.Handled=true;
+            return;
+        }
+        if(FindBar.Visibility==Visibility.Visible)
+        {
+            if(e.Key==Key.Escape) CloseFind();
+            else if(e.Key==Key.F3 || e.Key==Key.Enter && Query.IsKeyboardFocused)
+                SelectHit(_match+(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)?-1:1));
+            else return;
+            e.Handled=true;
+            return;
+        }
         if(e.Key!=Key.Escape) return;
         e.Handled=true;
         if(_row!=null) EndEdit(); else Close();
