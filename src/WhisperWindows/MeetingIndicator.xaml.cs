@@ -185,9 +185,9 @@ public partial class MeetingIndicator : Window
         return _notes.Markdown();
     }
 
-    internal void WarnSilent(bool silent,int secondsLeft=0)
+    internal void Warn(string? problem,int secondsLeft=0)
     {
-        if(!_processing) Stage.Text=secondsLeft is >0 and <=60 ? $"Stopping in {secondsLeft}s" : silent ? "Check mic · REC" : RecordingLabel;
+        if(!_processing) Stage.Text=secondsLeft is >0 and <=60 ? $"Stopping in {secondsLeft}s" : problem ?? RecordingLabel;
     }
 
     internal void SetTime(string time)

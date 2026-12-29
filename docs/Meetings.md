@@ -1,6 +1,6 @@
 # Recording and meeting notes
 
-Whisper Windows 0.65.1 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
+Whisper Windows 0.66.0 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
 
 | I want to… | Start here | Where the text goes |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ These are the default shortcuts. Change them in **Shortcuts**. To revisit setup,
 
 ### Notes, bookmarks and automatic stop
 
-On the floating recorder, select the bookmark icon to mark a moment. Open **Notes**, type a comment and press **Enter** or **Add**. **Undo** removes the last annotation. Submitted entries appear under **My notes**. The app checkpoints annotations for recovery, but a crash can lose unfinished text or the most recent change. Your annotations stay outside the text sent to the summary model.
+On the floating recorder, select the bookmark icon to mark a moment. Open **Notes**, type a comment and press **Enter** or **Add**. **Undo** removes the last annotation. Submitted entries appear under **My notes**. The app checkpoints annotations for recovery, but a crash can lose unfinished text or the most recent change. Text you are still typing is saved if Windows shuts down normally. Your annotations stay outside the text sent to the summary model.
 
 **Settings → Meetings & memos → Stop and save after** sets a limit for new meetings and voice memos. Choose **Off** to stop manually. A quiet microphone warning does not end the recording. Check mute, the selected input and Windows microphone permissions.
 
@@ -58,13 +58,13 @@ The [PC guide](Compatibility.md) recommends one recognizer for all speech. After
 
 ## Check speaker labels
 
-For a two-person podcast, choose **Record → Preset → Podcast**, then **Speakers → Up to 2** before starting or importing the file. Leave **Labels** on **Auto** or select **Fast** or **Detailed**. A maximum limits numbered voices. It never forces a silent person to appear. If a guest joins another episode, raise the limit or choose **Auto** again.
+For a two-person podcast, choose **Record → Preset → Podcast**, then **Speakers → Up to 2** before starting or importing the file. Leave **Labels** on **Auto** or select **Fast** or **Detailed**. A maximum limits numbered voices. It never forces a silent person to appear. In a long call, it also lets people who speak only briefly get their own label. Choose the number of people you expect. If a guest joins another episode, raise the limit or choose **Auto** again.
 
 ![Podcast preset with a maximum of two speakers and Detailed labels](images/v0651-podcast.png)
 
 The limit is saved separately for each preset on your PC. Imports use the selected preset. For a live meeting with two active tracks, the limit covers both tracks together. The app gives each speaking track one label when possible, then allocates the remaining labels by speech duration. Voices on different tracks are analyzed independently. A low limit can leave speech unidentified or group distinct people together. A voice memo skips speaker analysis.
 
-**Speaker labels** in **Settings → Meetings & memos** controls diarization, the estimate of when different people spoke. **Auto** reuses an available model or starts with Fast. **Fast** uses CAM++ and **Detailed** uses WeSpeaker with more frequent checks. **Off** keeps the source, such as Mic, PC or File. Speaker analysis runs on the CPU.
+**Speaker labels** in **Settings → Meetings & memos** controls diarization, the estimate of when different people spoke. **Auto** uses Fast, or Detailed if only that model is installed. **Fast** uses CAM++ and **Detailed** uses WeSpeaker with more frequent checks. **Off** keeps the source, such as Mic, PC or File. Speaker analysis runs on the CPU.
 
 **Speaker numbers do not establish identity.** Numbering is independent for each audio source. One person can receive several labels, and similar voices can share one. Interruptions, echo, short replies and rapid changes within a single speech chunk are especially difficult. Look for **unknown** and **overlap**. Check any inferred attendee list and action owner before sharing.
 
@@ -100,7 +100,7 @@ An edited transcript may leave the summary out of date. Check it before sharing.
 
 Choose **Settings → Meetings & memos → Meeting summaries**. **Transcript only** skips notes. **Source excerpts** selects timed quotes. A [local AI model](Summary-models.md) can draft a recap and actions. Check the model removal notice when changing modes.
 
-In **Library**, choose a writing template and select **Summarize** or **Highlights**. Select a citation or bookmark to jump to the transcript. The app keeps the transcript during regeneration. Check edited drafts separately. A generated draft can omit a topic, infer agreement or attach a task to the wrong person. Verify decisions, names, amounts and deadlines before circulating it.
+In **Library**, choose a writing template and select **Summarize** or **Highlights**. Select a citation or bookmark to jump to the transcript. The app keeps the transcript during regeneration. Check edited drafts separately. Items marked **To confirm** are quotes that sound like a decision or task. Accepting one in **Tasks…** removes the marker. A generated draft can omit a topic, infer agreement or attach a task to the wrong person. Verify decisions, names, amounts and deadlines before circulating it.
 
 | Control | What it does |
 | --- | --- |

@@ -13,11 +13,18 @@ internal static partial class Notes
             var m=TrackLine.Match(line);
             var speech=m.Success ? m.Groups["speech"].Value : line;
             var stamp=m.Groups["time"].Value;
-            TimeSpan.TryParseExact(stamp,@"hh\:mm\:ss",System.Globalization.CultureInfo.InvariantCulture,out var time);
             var key=Regex.Replace(speech.ToLowerInvariant().Replace("’","'").Replace("gonna","going to")
                 .Replace("wanna","want to"),@"[^\p{L}\p{N}']+"," ").Trim();
-            return new Turn(line,m.Groups["speaker"].Value,m.Groups["source"].Value,(int)time.TotalSeconds,stamp,speech,key);
+            return new Turn(line,m.Groups["speaker"].Value,m.Groups["source"].Value,Seconds(stamp),stamp,speech,key);
         }).ToArray();
+    }
+
+    // TimeSpan rejects "24:00:30" because its hours stop at 23.
+    internal static int Seconds(string stamp)
+    {
+        var parts=stamp.Split(':');
+        return parts.Length==3 && int.TryParse(parts[0],out int h) && int.TryParse(parts[1],out int m) &&
+            int.TryParse(parts[2],out int s) && h<10_000 ? h*3600+m*60+s : 0;
     }
 
     internal static IEnumerable<Turn> WithoutEcho(string transcript) => WithoutEcho(ParseTurns(transcript));

@@ -285,7 +285,7 @@ public partial class MainWindow : Window
             if(!CanOfferRecovery) return;
             var session=sessions[i];
             var when=session.StartedUtc.ToLocalTime().ToString("g");
-            var dur=session.EstimatedDuration.ToString(@"hh\:mm\:ss");
+            var dur=Clock(session.EstimatedDuration);
             var tracks=string.Join(" + ",session.Tracks.Select(t=>t.Label));
             string kind=session.Memo ? "voice memo" : "meeting";
             bool recover=await ConfirmAsync($"Recover unfinished {kind}?",
@@ -379,6 +379,16 @@ public partial class MainWindow : Window
             return settings;
         }
 
+        // An antivirus or sync client can hold the file for a moment at sign-in.
+        static UserSettings? ReadPatiently(string file)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try { return TryRead(file); }
+                catch (Exception ex) when (attempt < 4 && ex is IOException or UnauthorizedAccessException) { Thread.Sleep(150); }
+            }
+        }
+
         try
         {
             if (!File.Exists(path))
@@ -391,7 +401,7 @@ public partial class MainWindow : Window
                 }
                 return new UserSettings { MeetingVirtualKey = DictationShortcut.MeetingKey };
             }
-            var loaded = TryRead(path);
+            var loaded = ReadPatiently(path);
             if (loaded is not null) return loaded;
         }
         catch (JsonException ex)
@@ -414,7 +424,20 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // Starting with defaults would replace the real file at the next save.
             AppLog.Write("Settings", ex, "Could not read settings.json.");
+            try
+            {
+                var recovered = TryRead(lastGood);
+                if (recovered is not null)
+                {
+                    notice = "Another program is using the settings file. Your last working settings were loaded.";
+                    return recovered;
+                }
+            }
+            catch (Exception recEx) when (recEx is JsonException or IOException or UnauthorizedAccessException) { }
+            notice = "Could not open the settings file. Defaults were loaded and changes won’t be saved. Close other programs that use it, then restart.";
+            return new UserSettings { MeetingVirtualKey = DictationShortcut.MeetingKey, ReadFailed = true };
         }
         return new UserSettings { MeetingVirtualKey = DictationShortcut.MeetingKey };
     }
@@ -467,6 +490,11 @@ public partial class MainWindow : Window
         if (_layoutOnly) return true;
         _saveDebounce.Stop();
         _savePending = false;
+        if (_settings.ReadFailed)
+        {
+            SettingsMessage.Text = "Settings weren’t saved because the settings file could not be opened. Restart the app.";
+            return false;
+        }
         try
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(_settings);
@@ -493,6 +521,7 @@ public partial class MainWindow : Window
         _saveDebounce.Stop();
         if (_layoutOnly || !_savePending) return;
         _savePending = false;
+        if (_settings.ReadFailed) return;
         byte[] bytes;
         try { bytes = JsonSerializer.SerializeToUtf8Bytes(_settings); }
         catch (Exception ex) { AppLog.Write("Settings", ex, "Could not serialize background settings save."); return; }
@@ -606,9 +635,18 @@ public partial class MainWindow : Window
         finally { _updatingSettings = false; }
     }
 
+    private readonly KeepAwake _awake=new();
+
+    // The region can use another calendar or other digits. File names must
+    // sort by date and be readable by the Library on every PC.
+    internal static string Stamp(DateTime time)=>time.ToString("yyyy-MM-dd HH-mm-ss",System.Globalization.CultureInfo.InvariantCulture);
+    internal static string Clock(TimeSpan time)=>string.Create(System.Globalization.CultureInfo.InvariantCulture,
+        $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}");
+
     private void SetStatus(State state, string title, string detail)
     {
         _state = state;
+        _awake.Set(state is State.Recording or State.Meeting or State.Processing);
         ResetIdleTimer();
         if(state==State.Ready) CheckRecoveryWhenReady();
         RefreshAnimationState();
@@ -706,6 +744,10 @@ public partial class MainWindow : Window
 
     private int GetCurrentMicrophone()
     {
+        // The saved microphone may have been connected after the list was made.
+        if (MicrophoneSelector.SelectedItem is not ComboBoxItem { Tag: >= 0 } && _settings.MicrophoneName is string saved &&
+            Enumerable.Range(0, WaveIn.DeviceCount).Any(i => WaveIn.GetCapabilities(i).ProductName == saved))
+            RefreshMicrophones();
         if (MicrophoneSelector.SelectedItem is not ComboBoxItem { Tag: int index } || index < 0)
             return -1;
         var name = (string) ((ComboBoxItem)MicrophoneSelector.SelectedItem).Content;
@@ -787,9 +829,12 @@ public partial class MainWindow : Window
                 SetStatus(State.Ready,"Dictation discarded","Nothing saved, copied or typed.");
                 return;
             }
-            if ((error ?? capture.Error) is Exception captureError)
-                throw new InvalidOperationException("The microphone stopped. " + captureError.Message, captureError);
-            capture.Complete();
+            var lostInput=error ?? capture.Error;
+            if(lostInput!=null && (capture.Audio.Length<8000 || !capture.HasSignal))
+                throw new InvalidOperationException("The microphone stopped. " + lostInput.Message, lostInput);
+            // A disconnected device can fail to close. The words are in memory.
+            try { capture.Complete(); }
+            catch(Exception) when(lostInput!=null) { capture.Audio.Position=0; }
             if (capture.Audio.Length < 8000)
             {
                 SetStatus(State.Ready, "Recording was too short", "Hold the shortcut a little longer.");
@@ -884,6 +929,7 @@ public partial class MainWindow : Window
                 return;
             }
             var saveError=await RememberDictation(transcript,raw,snippet,capture.SkipHistory,token);
+            string cutShort=lostInput==null ? "" : "The microphone disconnected, so this may be incomplete. ";
             bool interrupted=false;
             if (_settings.DirectType && target != null && PasteTarget.CanTypeDirect(transcript))
             {
@@ -892,7 +938,7 @@ public partial class MainWindow : Window
                 if (typed == PasteOutcome.Sent)
                 {
                     SetStatus(State.Ready, snippet ? "Snippet typed" : "Typed directly",
-                        saveError == null ? "Your clipboard was left untouched." : "Could not save dictation. " + saveError);
+                        cutShort + (saveError == null ? "Your clipboard was left untouched." : "Could not save dictation. " + saveError));
                     _overlay.ShowResult(OverlayResult.PasteSent);
                     showResult = true;
                     return;
@@ -927,7 +973,7 @@ public partial class MainWindow : Window
                         : "The transcript is also on the clipboard.")
                 : result == PasteOutcome.Blocked ? "The paste shortcut could not be sent."
                 : "No matching text field was available for automatic paste.";
-            SetStatus(State.Ready, title, saveError == null ? detail : detail + " Could not save dictation. " + saveError);
+            SetStatus(State.Ready, title, cutShort + (saveError == null ? detail : detail + " Could not save dictation. " + saveError));
             _overlay.ShowResult(!copied ? (capture.SkipHistory || snippet ? OverlayResult.CheckClipboard : OverlayResult.TranscriptReady)
                 : result == PasteOutcome.Sent ? OverlayResult.PasteSent : OverlayResult.Copied);
             showResult = true;
@@ -1320,7 +1366,11 @@ public partial class MainWindow : Window
         _update?.Cancel();
         _shutdown.Cancel();
         try { _capture?.Dispose(); } catch (Exception) { }
+        // Submit a note that is still being typed. Disposing the recording
+        // waits for it to reach the recovery files.
+        try { _floating?.PersonalNotes(); } catch (Exception) { }
         try { _meeting?.PreserveAudio(); _meeting?.Dispose(); } catch (Exception) { }
+        _awake.Dispose();
         if (_savePending) { try { SaveSettings(); } catch (Exception) { } }
         try { _tray.Visible = false; } catch (Exception) { }
     }
@@ -1419,7 +1469,7 @@ public partial class MainWindow : Window
         public string Timestamp => Recorded.ToString("t");
         public bool CanSave => !Saved;
         public string SaveLabel => Saved ? "Saved" : "Save";
-        internal string FileName => $"Whisper Dictation {Recorded:yyyy-MM-dd HH-mm-ss} {Id:N}.md";
+        internal string FileName => $"Whisper Dictation {Stamp(Recorded)} {Id:N}.md";
 
         internal async Task WriteAsync(string folder, CancellationToken token)
         {
@@ -1442,6 +1492,8 @@ public partial class MainWindow : Window
 
     internal sealed class UserSettings : System.Text.Json.Serialization.IJsonOnDeserializing
     {
+        // Defaults stand in for a file that could not be opened. Not saved.
+        internal bool ReadFailed { get; init; }
         public int MicrophoneIndex { get; set; } = -1;
         public string? MicrophoneName { get; set; }
         public int TriggerVirtualKey { get; set; } = DictationShortcut.DefaultKey;

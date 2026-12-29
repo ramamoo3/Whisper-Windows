@@ -1,4 +1,4 @@
-# Whisper Windows · v0.65.1
+# Whisper Windows · v0.66.0
 
 **Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under **Settings → Performance** and quit from the tray before reopening. To use AI summaries again, select a local model in Meeting summaries.
 
@@ -68,9 +68,9 @@ Right-click the tray icon for **Microphone**, **Cleanup** and **Open notes folde
 
 **Shortcuts** at the bottom left lets you change your keys at any time. Find voice commands beside **Ready to dictate** on **Record**. Try “create a list, one milk, two bread” or “first, milk, second, bread” for a numbered list, “new paragraph” for formatting or “scratch that” to undo the last sentence in the current recording. Enable each command separately there.
 
-Both indicators start at the bottom center of your main screen. Drag the meeting bar to remember its location. **Check mic** indicates low input, which can also happen during a pause. Recording continues.
+The dictation indicator appears near your text cursor by default. The meeting bar starts at the bottom center of your main screen. Drag it to remember its location. **Check mic** indicates low input, which can also happen during a pause. **Check PC audio** means that no sound has played through the Windows default device for a few minutes. If you switch playback devices, the recording follows. If one source disconnects, the other keeps recording. The PC stays awake while recording and transcribing, but closing the lid can still put it to sleep. Some laptops may also sleep on battery.
 
-**Analytics** shows 30 days of local counts and durations. Disable counting or reset totals there. **Settings → General & updates → Settings backup** exports a readable JSON file with learned spellings, shortcuts, appearance, text tools and privacy preferences. Keep it private. Restoring replaces these preferences after confirmation. Model files, device and folder choices, launch settings, activity totals and notes stay on the current machine. See **Help & docs** for storage and uninstall instructions.
+**Analytics** shows 30 days of local counts and durations. Disable counting or reset totals there. **Settings → General & updates → Settings backup** exports a readable JSON file with learned spellings, shortcuts, and appearance, text, language, transcript and privacy preferences. Keep it private. Restoring replaces these preferences after confirmation. Presets, speaker settings, the summary choice, snippets, model files, device and folder choices, launch settings, activity totals and notes stay on the current machine. See **Help & docs** for storage and uninstall instructions.
 
 ## Choose a transcription device
 
@@ -86,7 +86,7 @@ Get everyone's permission. **PC audio** captures notifications too. Press **Win 
 
 **Preset** sets both the format and the audio inputs. Automatic, Meeting and General capture the microphone and PC. Podcast captures PC sound only. Lecture, Interview and Personal notes use only the microphone. Check the input label before starting. Use headphones on calls to reduce echo.
 
-**Speakers** sets the maximum number of voices for this preset, including imports. For two hosts, choose **Podcast → Up to 2**. Set **Speakers** back to **Auto** to let the app estimate the count. **Labels** selects the analysis method. Auto reuses an installed model or chooses Fast. Detailed uses more overlapping audio. Off skips speaker labels. The first download takes 31–34 MiB. Keep the app open until the transcript is saved.
+**Speakers** sets the maximum number of voices for this preset, including imports. For two hosts, choose **Podcast → Up to 2**. Set **Speakers** back to **Auto** to let the app estimate the count. **Labels** selects the analysis method. Auto uses Fast, or Detailed if only that model is installed. Detailed uses more overlapping audio. Off skips speaker labels. The first download takes 31–34 MiB. Keep the app open until the transcript is saved.
 
 Speaker labels are estimates. Overlap and unclear turns can appear as **overlap** or **unknown**. To correct a label, open **Library → Edit speakers**, select a turn and type a name or choose a label. To merge or rename a speaker, apply the change to all matching turns on that source. Select **Save speaker**. Generated notes use anonymous speaker IDs during processing. Renaming all matching turns also updates attendee, owner and citation labels locally in an unchanged draft. Edited drafts stay intact.
 
@@ -114,9 +114,9 @@ AI drafts list attendees, a summary, key discussion points and action items befo
 
 Choose **Import audio** to process a local WAV, MP3, M4A or FLAC file. Import reads the original using Windows codecs without recording the microphone or changing the file. Cancelling during transcription may leave partial text in Library. Keep the original if you plan to compare voice settings.
 
-**Fast** uses 3D-Speaker CAM++ with overlapping ten-second windows. **Detailed** uses WeSpeaker and examines more overlapping windows. **Auto** reuses an existing speaker model and prefers Fast on fresh installs. The first use of each model requires a download. An added speaker model stays available for offline switching. Uncertain turns can still be labeled unknown.
+**Fast** uses 3D-Speaker CAM++ with overlapping ten-second windows. **Detailed** uses WeSpeaker and examines more overlapping windows. **Auto** uses Fast, or Detailed if only that model is installed. The first use of each model requires a download. An added speaker model stays available for offline switching. Uncertain turns can still be labeled unknown.
 
-For a model comparison, choose **Off · transcript only** before recording. Choose **Podcast** for prerecorded audio. Start a new recording for each duration, stop it, and wait for the transcript to appear in Library. Save each transcript once so every model receives the same text.
+For a model comparison, choose **Transcript only** before recording. Choose **Podcast** for prerecorded audio. Start a new recording for each duration, stop it, and wait for the transcript to appear in Library. Save each transcript once so every model receives the same text.
 
 ## Model downloads
 

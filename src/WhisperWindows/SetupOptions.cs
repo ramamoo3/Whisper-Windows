@@ -329,6 +329,7 @@ public partial class MainWindow
         try
         {
             await _cleanupTask;
+            if(tour && TourFolder.Text!=Folder) LocalSummary.CheckPath(TourFolder.Text,allowCloud:true);
             if(tour && TourNotes.SelectedIndex<0) throw new IOException("Choose a Notes option on the recording step.");
             if(folder!=null && !folder.Equals(Models,StringComparison.OrdinalIgnoreCase))
             {
@@ -403,7 +404,9 @@ public partial class MainWindow
                 _settings.QwenAsr=TourAsr.SelectedIndex==2;
                 _settings.CohereAsr=TourAsr.SelectedIndex==3;
                 if(_settings.CohereAsr && TourCohereLanguage.SelectedValue is string lang) _settings.CohereLanguage=lang;
-                if(_tourLanguage!=null)
+                // Parakeet detects the language itself. Keep the saved choice
+                // for when the user switches back to another model.
+                if(_tourLanguage!=null && speech?.Name!=MeetingBundle.Parakeet.Name)
                 {
                     _settings.Language=_tourLanguage;
                     PlanLanguage.SelectedIndex=TourLanguages.SelectedIndex;

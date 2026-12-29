@@ -366,6 +366,7 @@ static class Layout
         app.ThemeMode=theme=="light"? ThemeMode.Light : ThemeMode.Dark;
 #pragma warning restore WPF0001
         CheckEditors();
+        ReliabilityChecks.CheckWindow();
         var window=new MainWindow(true);
         if(window.TryFindResource("TextFillColorPrimaryBrush") is not SolidColorBrush ink ||
             (ink.Color.R>128)!=(theme=="dark")) throw new Exception("Theme changed during dispatcher checks");
@@ -642,6 +643,7 @@ static class Layout
             if(window.GoGeneralPanel.Visibility!=Visibility.Visible ||
                window.SettingsIndex.Children.OfType<System.Windows.Controls.Button>().Count(b=>b.Visibility==Visibility.Visible)!=1)
                 throw new Exception("Uninstall search should open General & updates only");
+            ReliabilityChecks.CheckSettingsSearch(window);
             window.SettingsQuery.Clear();
             window.OpenSettingsGroup(window.GoAppearancePanel);
             window.AnimationChoice.SelectedIndex=1;

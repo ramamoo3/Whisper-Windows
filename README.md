@@ -84,7 +84,7 @@ Use **Settings → General & updates** for **Check for Updates** and **Uninstall
 
 ## Documentation and support
 
-[User guide](docs/Guide.md) · [Meetings and recovery](docs/Meetings.md) · [Summary models](docs/Summary-models.md) · [Installation and deployment](docs/INSTALLATION.md) · [What changed in 0.65.1](docs/releases/v0.65.1.md)
+[User guide](docs/Guide.md) · [Meetings and recovery](docs/Meetings.md) · [Summary models](docs/Summary-models.md) · [Installation and deployment](docs/INSTALLATION.md) · [What changed in 0.66.0](docs/releases/v0.66.0.md)
 
 [Report a bug](https://github.com/ramamoo3/Whisper-Windows/issues/new) · [Report a security issue](SECURITY.md) · [Build and contribute](CONTRIBUTING.md) · [Apache 2.0 license](LICENSE) · [Third-party notices](src/WhisperWindows/THIRD-PARTY-NOTICES.md)
 

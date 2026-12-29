@@ -125,7 +125,7 @@ public partial class MainWindow
         void Report()
         {
             if(_closing || _work?.Token!=token || token.IsCancellationRequested) return;
-            string clock=watch.Elapsed.ToString(@"hh\:mm\:ss");
+            string clock=Clock(watch.Elapsed);
             MeetingStatus.Text=$"{detail} · {clock} · Transcript in Library";
             _floating?.Processing(stage,clock+" · "+detail.Split('·').Last().Trim());
         }
@@ -304,16 +304,32 @@ public partial class MainWindow
             StopMeeting();
             return;
         }
-        var title = (_quickMemo ? "Memo · Mic only" : "Recording")+$" · {_meeting.Elapsed:hh\\:mm\\:ss}";
-        _floating?.SetTime(_meeting.Elapsed.ToString(@"hh\:mm\:ss"));
+        var title = (_quickMemo ? "Memo · Mic only" : "Recording")+" · "+Clock(_meeting.Elapsed);
+        _floating?.SetTime(Clock(_meeting.Elapsed));
         _tray.Text = "Whisper Windows · " + title;
-        bool silent=_meeting.SilentMic;
-        _floating?.WarnSilent(silent,_cutoffMinutes*60-(int)_meeting.Elapsed.TotalSeconds);
-        MeetingStatus.Text = title + (silent ? " · No mic signal. Check the mute switch or input device." : _cutoffMinutes>0 ? $" · Auto-stop after {CutoffLabel(_cutoffMinutes)}." : " · Stop to save and transcribe.");
-        if (_meeting.Error != null) _meetingTask = FinishMeeting();
+        bool silent=_meeting.SilentMic,noPlayback=!silent && _meeting.SilentPC;
+        string? lost=_meeting.LostSource;
+        _floating?.Warn(lost!=null ? lost+" lost · REC" : silent ? "Check mic · REC" : noPlayback ? "Check PC audio · REC" : null,
+            _cutoffMinutes*60-(int)_meeting.Elapsed.TotalSeconds);
+        MeetingStatus.Text = title + (lost!=null ? $" · {(lost=="Mic"?"Microphone":"PC audio")} disconnected. Still recording {(lost=="Mic"?"PC audio":"your microphone")}." :
+            silent ? " · No mic signal. Check the mute switch or input device." :
+            noPlayback ? " · No PC audio. Check that the call plays through the Windows default device." : _cutoffMinutes>0 ? $" · Auto-stop after {CutoffLabel(_cutoffMinutes)}." : " · Stop to save and transcribe.");
+        if (_meeting.MustStop) _meetingTask = FinishMeeting();
     }
 
     private void Meeting_Click(object sender,RoutedEventArgs e) => ToggleMeeting();
+
+    // A recording and its recovery must use the same speaker model. Auto
+    // prefers Fast, which does about half the work of Detailed.
+    internal static (ModelFile File,bool Detailed) ChooseVoices(int mode,bool fast,bool detailed,bool capable)=>mode switch
+    {
+        2=>(ModelFile.Voices,true),
+        0 when detailed && !fast=>(ModelFile.Voices,capable),
+        _=>(ModelFile.FastVoices,false)
+    };
+    private (ModelFile File,bool Detailed) InstalledVoices(int mode)=>ChooseVoices(mode,
+        File.Exists(Path.Combine(Models,ModelFile.FastVoices.Name)),File.Exists(Path.Combine(Models,ModelFile.Voices.Name)),
+        Notes.FreeGB()>=8 && Environment.ProcessorCount>=8);
 
     private bool _quickMemo;
     private void Memo_Click(object sender,RoutedEventArgs e)
@@ -369,10 +385,7 @@ public partial class MainWindow
         SetStatus(State.Preparing,quickMemo?"Preparing memo":import==null?"Preparing meeting":"Opening recording",import==null?"Recording starts when the timer appears.":"The source file stays on your PC.");
         CancelWork.Visibility = Visibility.Visible;
         MeetingStatus.Text = "Checking audio settings…";
-        _detailed=VoiceMode.SelectedIndex==2 || VoiceMode.SelectedIndex==0 &&
-            File.Exists(Path.Combine(Models,ModelFile.Voices.Name)) && Notes.FreeGB()>=8 && Environment.ProcessorCount>=8;
-        var voiceFile=_detailed || VoiceMode.SelectedIndex==0 && File.Exists(Path.Combine(Models,ModelFile.Voices.Name)) &&
-            !File.Exists(Path.Combine(Models,ModelFile.FastVoices.Name)) ? ModelFile.Voices : ModelFile.FastVoices;
+        (var voiceFile,_detailed)=InstalledVoices(VoiceMode.SelectedIndex);
         if (plan.VoiceMode!=3 && (!File.Exists(Path.Combine(Models,voiceFile.Name)) || !File.Exists(Path.Combine(Models,ModelFile.Segmentation.Name)))) ShowPage(false);
         try
         {
@@ -386,7 +399,7 @@ public partial class MainWindow
             pending.Token.ThrowIfCancellationRequested();
             var folder = Folder;
             _started=DateTime.Now;
-            _path = Path.Combine(folder,$"Whisper Meeting {_started:yyyy-MM-dd HH-mm-ss} {Guid.NewGuid():N}.md");
+            _path = Path.Combine(folder,$"Whisper Meeting {Stamp(_started)} {Guid.NewGuid():N}.md");
             _summaryModel = plan.Summary;
             _meetingTemplate=plan.Template;
             int? device = import==null && plan.Mic ? GetCurrentMicrophone() : null;
@@ -462,12 +475,10 @@ public partial class MainWindow
             session.Tracks is [{ Label:"Mic" }];
         var folder = Folder;
         _started = session.StartedUtc.ToLocalTime();
-        _path = Path.Combine(folder, $"Whisper Meeting {_started:yyyy-MM-dd HH-mm-ss} {Guid.NewGuid():N}.md");
+        _path = Path.Combine(folder, $"Whisper Meeting {Stamp(_started)} {Guid.NewGuid():N}.md");
         _summaryModel = _quickMemo && SelectedSummary!=null ? "" : SelectedSummary;
         _meetingTemplate = (Notes.Template)Math.Clamp(session.Template, 0, Notes.Templates.Length - 1);
-        _detailed = session.VoiceMode == 2;
-        var voiceFile = _detailed || session.VoiceMode == 0 && File.Exists(Path.Combine(Models, ModelFile.Voices.Name)) && !File.Exists(Path.Combine(Models, ModelFile.FastVoices.Name))
-            ? ModelFile.Voices : ModelFile.FastVoices;
+        (var voiceFile,_detailed)=InstalledVoices(session.VoiceMode);
         var candidateVoice = Path.Combine(Models, voiceFile.Name);
         var candidateSeg = Path.Combine(Models, ModelFile.Segmentation.Name);
         _voice = session.VoiceMode != 3 && File.Exists(candidateVoice) && File.Exists(candidateSeg) ? candidateVoice : null;
@@ -589,8 +600,10 @@ public partial class MainWindow
                 var warning=await Task.Run(()=>session.CheckTranscript(path,personal.Length>0,pending.Token),pending.Token);
                 if(warning!=null)
                 {
-                    message+=warning;
-                    return;
+                    // Some words are missing, but the rest is still worth
+                    // summarizing. The audio stays available for a retry.
+                    message+=warning+" ";
+                    if(!session.PartialTranscript) return;
                 }
                 saved = true;
                 if(!imported) TrackUsage(null,session.Elapsed);

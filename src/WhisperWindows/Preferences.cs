@@ -432,7 +432,9 @@ public partial class MainWindow
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or NotSupportedException or ArgumentException)
         { BackupStatus.Text="Cannot read this backup. Choose a valid Whisper Windows settings file."; return; }
         var transcribingLabel=p.ProcessingTheme switch { null=>"Keep current", "Match"=>"Match style", _=>p.ProcessingTheme };
-        if(!await ConfirmAsync("Restore settings?",$"Replace your portable preferences and learned spellings?\n\nIndicator   {p.OverlayStyle ?? "Keep current"} · {p.OverlayPosition ?? "Keep current"}\nTranscribing   {transcribingLabel}\nDictation   {p.Dictation.Display()}\nMeeting   {p.Meeting.Display()}\nLearned spellings   {p.Spellings.Count}\nSave new dictations   {(p.Persist?"On":"Off")}\nCount activity   {(p.CountUsage?"On":"Off")}",
+        string backupModel=p.QwenAsr==null && p.Parakeet==null && p.CohereAsr==null ? "Keep current" :
+            MeetingChoices[p.CohereAsr==true ? 3 : p.QwenAsr==true ? 2 : p.Parakeet==true ? 1 : 0];
+        if(!await ConfirmAsync("Restore settings?",$"Replace your portable preferences and learned spellings?\n\nIndicator   {p.OverlayStyle ?? "Keep current"} · {p.OverlayPosition ?? "Keep current"}\nTranscribing   {transcribingLabel}\nDictation   {p.Dictation.Display()}\nMeeting   {p.Meeting.Display()}\nTranscript model   {backupModel}\nAuto-stop   {(p.AutoCutoffMinutes==0?"Off":CutoffLabel(p.AutoCutoffMinutes))}\nLearned spellings   {p.Spellings.Count}\nSave new dictations   {(p.Persist?"On":"Off")}\nCount activity   {(p.CountUsage?"On":"Off")}",
             "Restore")) return;
         if(!Restore.IsEnabled || _closing) return;
         var old=Portable.From(_settings);
@@ -471,6 +473,7 @@ public partial class MainWindow
         finally { _loadingPreferences=false; }
         InitTextOptions();
         UpdateShortcutLabel();
+        UpdateControls();
         Heard.Clear(); Spelling.Clear(); LearnStatus.Text="";
         Candidates.ItemsSource=null;
         UpdateStorageHint();

@@ -1,6 +1,6 @@
 # Install Whisper Windows
 
-Whisper Windows 0.65.1 runs on Windows 11 x64 (Intel or AMD). Setup includes .NET and installs for your Windows account. Allow [microphone access for desktop apps](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows) for live recording. Connect to the internet to download the models you choose.
+Whisper Windows 0.66.0 runs on Windows 11 x64 (Intel or AMD). Setup includes .NET and installs for your Windows account. Allow [microphone access for desktop apps](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows) for live recording. Connect to the internet to download the models you choose.
 
 ## Verify the download
 
@@ -13,7 +13,7 @@ Whisper Windows 0.65.1 runs on Windows 11 x64 (Intel or AMD). Setup includes .NE
 
 Compare all 64 characters with the installer entry in `SHA256SUMS.txt`. Uppercase and lowercase letters are equivalent. **If the checksum differs or the source is uncertain, stop.**
 
-> **Windows warning** · The 0.65.1 installer is unsigned. [Microsoft Defender SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may flag an unfamiliar download. A matching checksum verifies the file against the release. It cannot establish the publisher's identity. If Windows blocks installation, leave protections enabled and ask your administrator to review the [security guidance](../SECURITY.md).
+> **Windows warning** · The 0.66.0 installer is unsigned. [Microsoft Defender SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may flag an unfamiliar download. A matching checksum verifies the file against the release. It cannot establish the publisher's identity. If Windows blocks installation, leave protections enabled and ask your administrator to review the [security guidance](../SECURITY.md).
 
 ## First run
 
@@ -39,7 +39,7 @@ Open **Settings → Storage & downloads** to find the actual folders. Changing t
 | Downloaded models | `%LOCALAPPDATA%\Whisper Windows\Models` |
 | Temporary audio and recovery files | `%LOCALAPPDATA%\Whisper Windows\Temp` |
 
-Copy your notes folder separately. **Settings → General & updates → Settings backup → Back up…** saves shortcuts, preferences and spellings to a readable JSON file. Keep it private. It excludes notes, snippets, models, devices and folder choices.
+Copy your notes folder separately. **Settings → General & updates → Settings backup → Back up…** saves shortcuts, spellings, and appearance, text, language and transcript preferences to a readable JSON file. Keep it private. It excludes presets, speaker settings, the summary choice, notes, snippets, models, devices and folder choices.
 
 ## Uninstall and reinstall
 

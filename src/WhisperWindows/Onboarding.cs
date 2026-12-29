@@ -82,7 +82,7 @@ public partial class MainWindow
             2=>" · "+SpeechLanguage.Label(preferred),
             _=>""
         };
-        TourNotice.Text = _step==6 ? $"Speech · {model?.Label} · {SpeechLanguage.Label(primary)}\nMeetings · {TourAsr.SelectedItem}{language} · Speakers {TourVoice.SelectedItem}\nNotes · {TourSummary.SelectedItem}"
+        TourNotice.Text = _step==6 ? $"Speech · {model?.Label} · {SpeechLanguage.Label(primary)}\nMeetings · {TourAsr.SelectedItem}{language} · Speaker labels {TourVoice.SelectedItem}\nNotes · {TourSummary.SelectedItem}"
             : _step==0 && FirstSetup ? "Skip uses the selected speech model. You can replay setup in Settings."
             : "You can change these choices in Settings or replay the tour.";
     }
@@ -142,7 +142,10 @@ public partial class MainWindow
     private void TourFolder_Click(object sender,RoutedEventArgs e)
     {
         var picker=new Microsoft.Win32.OpenFolderDialog{Title="Save new notes here",InitialDirectory=TourFolder.Text};
-        if(picker.ShowDialog(this)==true) TourFolder.Text=picker.FolderName;
+        if(picker.ShowDialog(this)!=true) return;
+        try { LocalSummary.CheckPath(picker.FolderName,allowCloud:true); }
+        catch(IOException ex) { TourNotice.Text=ex.Message; return; }
+        TourFolder.Text=picker.FolderName;
     }
 
     private void UpdateTourShortcut()

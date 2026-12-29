@@ -177,6 +177,20 @@ public partial class MainWindow
         (GoSpeechPanel,SpeechPanel),(GoMeetingPanel,MeetingPanel),(GoDictationPanel,DictationPanel),(GoPerformancePanel,PerformancePanel),
         (GoPrivacyPanel,PrivacyPanel),(GoStoragePanel,StoragePanel),(GoAppearancePanel,AppearancePanel),(GoGeneralPanel,GeneralPanel)];
     private Button? _previousSetting;
+    private Dictionary<Button,string>? _settingLabels;
+
+    // People search for the words they saw on screen. Collect those labels so
+    // that a new or renamed setting is always found.
+    private static IEnumerable<string> VisibleLabels(DependencyObject parent)
+    {
+        foreach(var item in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+        {
+            if(item is ContentControl {Content:string text} and not Button and not ComboBoxItem) yield return text;
+            else if(item is TextBlock {Text:{Length:>0} heading} block && block.FontWeight==FontWeights.SemiBold && heading.Length<=48)
+                yield return heading;
+            foreach(var label in VisibleLabels(item)) yield return label;
+        }
+    }
 
     private void SettingsLink_Click(object sender,RoutedEventArgs e)=>OpenSettingsGroup((Button)sender);
 
@@ -207,14 +221,18 @@ public partial class MainWindow
         string[] terms=SettingsQuery.Text.Split(' ',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
         SettingsPlaceholder.Visibility=SettingsQuery.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
         int visible=0;
+        var labels=_settingLabels??=SettingGroups.ToDictionary(row=>row.Link,row=>string.Join(' ',VisibleLabels(row.Panel).Distinct()));
         foreach(var (link,_) in SettingGroups)
         {
-            string keywords=$"{link.Content} {System.Windows.Automation.AutomationProperties.GetHelpText(link)} {link.CommandParameter}";
+            string keywords=$"{link.Content} {System.Windows.Automation.AutomationProperties.GetHelpText(link)} {link.CommandParameter} {labels[link]}";
             bool show=terms.All(term=>keywords.Contains(term,StringComparison.OrdinalIgnoreCase));
             link.Visibility=show?Visibility.Visible:Visibility.Collapsed;
             if(show) visible++;
         }
         SettingsEmpty.Visibility=visible==0?Visibility.Visible:Visibility.Collapsed;
+        SettingsEmpty.Text=terms.Any(t=>t.Length>=3 && ("shortcuts".StartsWith(t,StringComparison.OrdinalIgnoreCase) ||
+            "hotkeys".StartsWith(t,StringComparison.OrdinalIgnoreCase) || "keyboard".StartsWith(t,StringComparison.OrdinalIgnoreCase)))
+            ? "Change your keys under Shortcuts at the bottom left." : "No matching settings. Try another word.";
         SettingsPage.ScrollToTop();
     }
 
@@ -314,10 +332,6 @@ public partial class MainWindow
         InstallHint.Text=DifferentSummary && _installed!=null ? "Applying this choice removes the previous summary model after setup succeeds." :
             model==null ? "Balanced choice · "+(BalancedSummary()?.Name.Replace("llama.cpp · ","")??"Source excerpts") : "";
     }
-
-    internal static string AsrRecommendation(ulong gpu,double ram)=>gpu>=6_000_000_000 && ram>=6
-        ? "Qwen3-ASR is a good fit for the selected GPU."
-        : ram>=16 ? "Qwen3-ASR can run on CPU with slower transcription." : "Try Parakeet for European languages or Whisper for wider coverage.";
 
     private string AsrAdvice(int choice)
     {
@@ -422,7 +436,8 @@ public partial class MainWindow
             _saving.Remove(item.Id);
             done.TrySetResult();
             _saveTasks.Remove(done.Task);
-            if (!savedOk && (sender == SaveSession || _history.Contains(item))) button.IsEnabled = true;
+            // SaveSession serves every selected dictation, so always enable it.
+            if (sender == SaveSession || !savedOk && _history.Contains(item)) button.IsEnabled = true;
         }
     }
 
@@ -508,7 +523,7 @@ public partial class MainWindow
         if (history)
             foreach (var item in session.Where(d=>!d.Saved))
             {
-                var title = $"Dictation {item.Recorded:yyyy-MM-dd HH-mm-ss}";
+                var title = $"Dictation {Stamp(item.Recorded)}";
                 if (title.Contains(query,StringComparison.OrdinalIgnoreCase) ||
                     item.Transcript.Contains(query,StringComparison.OrdinalIgnoreCase))
                     result.Add(new Entry(Path.Combine(folder,item.FileName),title,false,item));

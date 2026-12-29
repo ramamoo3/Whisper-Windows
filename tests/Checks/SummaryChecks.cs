@@ -56,14 +56,14 @@ internal static class SummaryChecks
             if(schema.GetProperty("name").GetString()=="meeting_section")
             {
                 Maps.Add(input);
-                string Find(string id)=>input.Contains($"[{id}]")?id:"skip";
-                var keys=schema.GetProperty("schema").GetProperty("properties").GetProperty("main")
-                    .GetProperty("enum").EnumerateArray().Select(x=>x.GetString()!).ToArray();
+                var fields=schema.GetProperty("schema").GetProperty("properties");
+                var keys=fields.GetProperty("main").GetProperty("enum").EnumerateArray().Select(x=>x.GetString()!).ToArray();
                 if(keys.Any(id=>id!="skip" && !input.Contains($"[{id}]"))) throw new Exception("Invalid section ids");
-                answer=JsonSerializer.Serialize(new {
-                    main=mode=="bad-id" && Maps.Count==2?"E999":keys[0],detail=keys[1],
-                    decision=Find("E1"),follow_up=Find("E3"),question="skip",dissent=Find("E4")
-                });
+                // Leave every list empty. Explicit outcomes must survive a model
+                // that overlooks them.
+                answer=JsonSerializer.Serialize(fields.EnumerateObject().ToDictionary(field=>field.Name,field=>(object)(
+                    field.Name=="main" ? mode=="bad-id" && Maps.Count==2 ? "E999" : keys[0] :
+                    field.Name=="detail" ? keys[1] : Array.Empty<string>())));
             }
             else if(schema.GetProperty("name").GetString()=="meeting_brief")
             {

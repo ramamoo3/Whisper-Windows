@@ -1,6 +1,6 @@
 # Choose a local summarizer
 
-Whisper Windows 0.65.1 · [Meeting guide](Meetings.md) · [PC recommendations](Compatibility.md#recommend-for-my-pc)
+Whisper Windows 0.66.0 · [Meeting guide](Meetings.md) · [PC recommendations](Compatibility.md#recommend-for-my-pc)
 
 Open **Settings → Meetings & memos → Meeting summaries**. Choose how to turn an existing transcript into notes. Changing this setting does not change speech recognition or speaker labels.
 
@@ -37,7 +37,7 @@ The **Balanced** recommendation considers available dedicated GPU memory and sys
 
 ## Check a draft
 
-**Long meetings.** When a meeting has at least 40 transcript sections and no longer fits in a single model request, the app asks the local model to select source IDs from each part. It reviews those selections for explicit decisions and commitments and looks for later corrections across the whole recording. It uses a short second pass to paraphrase selected points. If a paraphrase fails the evidence checks, you can still read the cited source wording. Check the transcript for missing context. English-language rules for commitments and reversals are conservative and may miss implied assignments or statements in other languages.
+**Long meetings.** When a meeting has at least 40 transcript sections and no longer fits in a single model request, the app asks the local model to select turns from each part. A part can contribute several decisions, tasks, questions and concerns. Each one quotes the transcript. **To confirm** marks a decision or task that sounds likely but was not stated outright, such as “let’s go with option B” or “Marcus, can you send the deck?” The app also looks for later corrections across the whole recording. It uses a short second pass to paraphrase selected points. If a paraphrase fails the evidence checks, you can still read the cited source wording. Check the transcript for missing context. These rules look for English wording and still miss outcomes phrased in other ways, especially decisions and concerns. In one unseen test meeting they could list about half of the outcomes. See the [fix report](Fix-report-0.66.md).
 
 1. Open a saved meeting in **Library**. Pick a template and choose **Summarize**, or **Highlights** for excerpts. Voice memos start with excerpts when notes are enabled. Generate a full draft here if needed.
 2. Follow a source reference to the timed transcript. Check whether a suggestion became a decision, an owner was misidentified, a deadline changed or a correction was missed. Overlapping voices can affect both words and attribution.

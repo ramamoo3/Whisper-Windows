@@ -93,7 +93,9 @@ internal sealed class FollowUpList
             if(line is "Action items" or "Action items and reminders") { actions=true; continue; }
             if(!line.StartsWith("- ",StringComparison.Ordinal)) { actions=false; continue; }
             if(!actions) continue;
+            // Choosing a suggestion confirms it, so don't keep the marker.
             var text=line[2..].Trim();
+            if(text.StartsWith(Notes.ToConfirm,StringComparison.Ordinal)) text=text[Notes.ToConfirm.Length..];
             if(Valid(text) && seen.Add(Key(text))) yield return text;
         }
     }

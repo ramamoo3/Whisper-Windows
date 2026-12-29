@@ -252,12 +252,16 @@ internal sealed class SpeakerAnalysis : IDisposable
         {
             token.ThrowIfCancellationRequested();
             int left=-1,right=-1;
-            float highest=limit>0 && groups.Count>limit ? .29f : mergeSimilarity;
+            // A noisy long call leaves many brief fragments. They are not extra
+            // people, so they must not force two real voices together.
+            bool crowded=limit>0 && (longCall ? groups.Count(g=>g.Weight>=12) : groups.Count)>limit;
+            float highest=crowded ? .29f : mergeSimilarity;
             for(int i=0;i<groups.Count;i++)
                 for(int j=i+1;j<groups.Count;j++)
                 {
                     float similarity=TensorDot(groups[i].Center,groups[j].Center);
                     if(similarity<=highest || groups[i].Windows.Overlaps(groups[j].Windows)) continue;
+                    if(longCall && similarity<=mergeSimilarity && (groups[i].Weight<12 || groups[j].Weight<12)) continue;
                     highest=similarity;
                     left=i;
                     right=j;
@@ -303,10 +307,15 @@ internal sealed class SpeakerAnalysis : IDisposable
         // speaker. Require sustained evidence for additional references.
         var candidates=groups.OrderByDescending(g=>g.Weight)
             .Where((g,i)=>i<2 || samples.Count<24 || g.IndependentExamples || g.Longest>=5)
-            .Where((g,i)=>!longCall || i<2 || g.Weight>=12);
+            .Where((g,i)=>!longCall || i<2 || g.Weight>=12 || limit>0 && g.Weight>=4 && g.IndependentExamples);
         var references=new List<Group>();
         foreach(var candidate in candidates)
         {
+            // The user expects more people than were established. Give the
+            // free places to quieter voices heard at different times, but only
+            // if they aren't close enough to be a noisy sample of someone else.
+            if(longCall && references.Count>=2 && candidate.Weight<12 &&
+                (candidate.Windows.Count<2 || references.Any(r=>TensorDot(candidate.Center,r.Center)>=.45f))) continue;
             if(longCall && references.Count>=2 && candidate.BoundarySplit(references)) continue;
             references.Add(candidate);
             if(references.Count>=(limit>0 ? limit : Meeting.MaximumSpeakers)) break;

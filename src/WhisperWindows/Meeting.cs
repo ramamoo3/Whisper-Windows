@@ -70,6 +70,12 @@ internal sealed class Meeting : IDisposable
     private readonly TimeSpan? recoveredDuration;
     public TimeSpan Elapsed => imported?.TotalTime ?? recoveredDuration ?? captureTime?.Invoke() ?? clock.Elapsed;
     internal bool SilentMic => tracks.Count>0 && tracks[0].Label=="Mic" && tracks[0].Silent;
+    // Nobody may be speaking on the call, so wait longer than for the mic.
+    internal bool SilentPC => tracks.LastOrDefault() is {Label:"PC"} pc && pc.Silent;
+    // Losing one device must not cost the user the other side of the call.
+    // A disk error affects every source, so stop and keep what was written.
+    internal bool MustStop => tracks.Count>0 && (tracks.All(t=>t.Error!=null) || tracks.Any(t=>t.StorageFailed));
+    internal string? LostSource => MustStop ? null : tracks.FirstOrDefault(t=>t.Error!=null)?.Label;
     internal IOException? CloseError { get; private set; }
 
     internal void PreserveAudio()
@@ -89,8 +95,14 @@ internal sealed class Meeting : IDisposable
     // before disposing the only copy of the audio. Personal notes don't count.
     private readonly HashSet<string> detectedSources=new(StringComparer.Ordinal);
     internal void MarkSpeechDetected(string source)=>detectedSources.Add(source);
+    // "Um" is dropped on purpose. Only speech that produced no words at all
+    // means that something was lost.
+    internal static bool Unrecognized(IReadOnlyList<SpeechSegment> segments)=>
+        !segments.Any(s=>TranscriptClipboard.HasWords(s.Text));
+    internal bool PartialTranscript {get;private set;}
     internal string? CheckTranscript(string path,bool hasNotes,CancellationToken token)
     {
+        PartialTranscript=false;
         var transcribed=new HashSet<string>(StringComparer.Ordinal);
         bool inTranscript=false;
         foreach(var line in File.ReadLines(path))
@@ -112,6 +124,7 @@ internal sealed class Meeting : IDisposable
             var lost=missing.FirstOrDefault(t=>detectedSources.Contains(t.Label));
             if(lost==null) return null;
             PreserveAudio();
+            PartialTranscript=true;
             return $"Partial transcript. No words recognized on {lost.Label}. Audio kept in Temp for recovery on restart.";
         }
         string notes=hasNotes ? " Your annotations are in the note." : "";
@@ -271,7 +284,7 @@ internal sealed class Meeting : IDisposable
 
     public Meeting(string folder,int? device,bool playback,int template=0,int voiceMode=0,bool memo=false,int speakerLimit=0) : this(folder,
         device is int index ? new WaveInEvent { DeviceNumber = index, WaveFormat = new WaveFormat(16000,16,1), BufferMilliseconds = 100 } : null,
-        playback ? () => new WasapiLoopbackCapture() : null, template, voiceMode,memo,speakerLimit:speakerLimit) { }
+        playback ? () => new PlaybackCapture() : null, template, voiceMode,memo,speakerLimit:speakerLimit) { }
 
     internal Meeting(string folder,IWaveIn? mic,Func<IWaveIn>? playback,int template=0,int voiceMode=0,bool memo=false,
         Func<TimeSpan>? captureTime=null,int speakerLimit=0)
@@ -505,8 +518,8 @@ internal sealed class Meeting : IDisposable
                     next[i]=chunk.Next;
                     if(chunk.Audio.Length>0)
                     {
-                        MarkSpeechDetected(names[i]);
                         var segments=await recognizer.DecodeChunk(chunk,token);
+                        if(Unrecognized(segments)) MarkSpeechDetected(names[i]);
                         var parts=segments.SelectMany(s=>AttributeTimed(s,timelines[i],chunk.Offset)
                             .Select(p=>(p.Start,p.Label,p.Text,End:chunk.Offset+s.End)));
                         // Only compare text that falls inside the one-second replay.
@@ -677,7 +690,7 @@ internal sealed class Meeting : IDisposable
             {
                 if(disposed) return;
                 try { file.Flush(flushToDisk:false); }
-                catch(IOException ex) { error ??= ex.Message; }
+                catch(IOException ex) { StorageFailed=true; error ??= ex.Message; }
             }
             WriteSidecar(metaPath,metadata with {Annotations=items,Revision=version});
         }
@@ -696,13 +709,22 @@ internal sealed class Meeting : IDisposable
         private long sampleTime;
         private long lastSignal;
         private long lastPacketMs;
-        internal bool Silent=>MicSignal.Silent((long)elapsed().TotalMilliseconds,Interlocked.Read(ref lastSignal),true);
+        internal bool Silent
+        {
+            get
+            {
+                long now=(long)elapsed().TotalMilliseconds,last=Interlocked.Read(ref lastSignal);
+                return label=="Mic" ? MicSignal.Silent(now,last,true) : MicSignal.SilentPlayback(now,last);
+            }
+        }
         internal float Level=>Environment.TickCount64-Interlocked.Read(ref sampleTime)<230 ? level : 0;
         private volatile bool stopping;
         private bool accepting = true;
         private bool disposed;
         private volatile string? error;
         public string? Error => error;
+        internal volatile bool StorageFailed;
+        private WaveFormat? lastFormat;
 
         public Track(string folder, string label, IWaveIn input, Func<TimeSpan> elapsed,
             string sessionId, DateTime startedUtc, int template, int voiceMode,bool memo=false,int speakerLimit=0)
@@ -868,6 +890,13 @@ internal sealed class Meeting : IDisposable
                 try
                 {
                     var srcFormat = input!.WaveFormat;
+                    // Following the user to another playback device can
+                    // change the sample rate. Don't carry half a sample over.
+                    if(!ReferenceEquals(srcFormat,lastFormat))
+                    {
+                        resampleAcc=resampleWeight=resamplePos=0;
+                        lastFormat=srcFormat;
+                    }
                     int converted = ConvertToPcm16Mono(args.Buffer.AsSpan(0, args.BytesRecorded), srcFormat, out var outBuf);
                     byte[] writeBuf = converted < 0 ? args.Buffer : outBuf;
                     int writeLen = converted < 0 ? args.BytesRecorded : converted;
@@ -882,14 +911,17 @@ internal sealed class Meeting : IDisposable
                         lastPacketMs = Math.Max(1, nowMs);
                         Live?.Push(writeBuf, writeLen);
                     }
-                    if(MeterEnabled || label=="Mic")
                     {
                         level=Peak(args.Buffer.AsSpan(0,args.BytesRecorded),srcFormat);
-                        if(label=="Mic" && level>=.045f) Interlocked.Exchange(ref lastSignal,Math.Max(1,(long)elapsed().TotalMilliseconds));
+                        if(level>=(label=="Mic" ? .045f : .01f)) Interlocked.Exchange(ref lastSignal,Math.Max(1,(long)elapsed().TotalMilliseconds));
                         Interlocked.Exchange(ref sampleTime,Environment.TickCount64);
                     }
                 }
-                catch (Exception ex) { error = ex.Message; }
+                catch (Exception ex)
+                {
+                    StorageFailed=ex is IOException or UnauthorizedAccessException;
+                    error = ex.Message;
+                }
             }
         }
 

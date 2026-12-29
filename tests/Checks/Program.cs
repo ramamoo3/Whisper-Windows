@@ -17,6 +17,14 @@ if(args is ["--standby-model",var standbyFolder]) { SleepChecks.Live(Path.GetFul
 if(args is ["--cohere"]) { await CohereChecks.Live(Check); return; }
 if(args is ["--compare-asr"]) { await CohereChecks.Live(Check,true); return; }
 if(args is ["--cohere-workflow"]) { CohereWorkflow.Run(); return; }
+if(args is ["--reliability"])
+{
+    // List every failure instead of stopping at the first.
+    int failed=0;
+    await ReliabilityChecks.Run((ok,name)=>{ Console.WriteLine((ok ? "PASS " : "FAIL ")+name); if(!ok) failed++; });
+    Environment.ExitCode=failed;
+    return;
+}
 if(args is ["--long-recording"]) { await LongRecordingChecks.Run(Check); return; }
 if(args is ["--speaker-regression"]) { await DiarizationUpgrade.PodcastRegression(Check); return; }
 if(args is ["--speaker-ci"]) { await DiarizationUpgrade.ReleaseAudio(Check); return; }
@@ -624,6 +632,7 @@ CohereChecks.Run(Check);
 ModelStorageChecks.Run(Check);
 FollowUpChecks.Run(Check);
 WorkflowChecks.Run(Check);
+await ReliabilityChecks.Run(Check);
 Check(SpeakerAnalysis.Match(ranges,0,1)=="Speaker 1" && SpeakerAnalysis.Match(ranges,1.6,1.9)=="overlap","speaker and simultaneous voices");
 Check(SpeakerAnalysis.Match(ranges,2.6,3.2)=="unknown" && SpeakerAnalysis.Match(ranges,7,8)=="unknown","ambiguous and unsupported times stay unknown");
 List<SpeakerAnalysis.Turn> pauseRanges=[new(0,1,"Speaker 1"),new(0.1,1.1,"Speaker 2"),new(2.05,2.5,"Speaker 3")];

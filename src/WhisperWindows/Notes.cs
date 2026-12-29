@@ -15,7 +15,7 @@ internal static partial class Notes
 
     public static string RemoveFillers(string input)
     {
-        var text = Regex.Replace(input,@"(?i)\b(?:u+h+m*|u+m+|e+r+m+|a+h+m+)\b[, ]*", "");
+        var text = Regex.Replace(input,@"(?i)(?<!\w|\w-)(?:u+h+m*|u+m+|e+r+m+|a+h+m+)(?!\w|-\w)[, ]*", "");
         text = Regex.Replace(text,@",[ \t]*([.?!])","$1");
         return Regex.Replace(text,@"[ \t]+([.,?!])","$1").Trim(' ', ',');
     }
@@ -173,7 +173,11 @@ internal static partial class Notes
         return note[..hash]+Digest(revised)+" -->"+newline+revised.Replace("\n",newline)+note[right..];
     }
 
-    internal sealed record Passage(string Time,string Source,string Speech,string Speaker="S_UNKNOWN",string Id="");
+    internal sealed record Passage(string Time,string Source,string Speech,string Speaker="S_UNKNOWN",string Id="")
+    {
+        // Set only when Speech has a masked name. Never send this to a model.
+        internal string? Original { get; init; }
+    }
     internal static List<Passage> Passages(string transcript) => Passages(transcript,new Speakers());
 
     // Session-local only. Never serialize the display labels or the original rows.
@@ -201,6 +205,47 @@ internal static partial class Notes
             ids.GetValueOrDefault((row.Source,row.Speaker),"S_UNKNOWN");
         public string Display(string id) => labels.GetValueOrDefault(id,id);
         public string Redact(string text) => names?.Replace(text.Normalize(),"…") ?? text;
+
+        // Find an exact masked quote in its turn and return the words spoken.
+        public string? Restore(string text,Passage turn)
+        {
+            if(turn.Original==null || names==null) return null;
+            bool quoted=text.StartsWith('“') && text.EndsWith('”');
+            var quote=quoted ? text[1..^1] : text;
+            var hidden=names.Matches(turn.Original);
+            int Position(int at)
+            {
+                int shift=0;
+                foreach(Match name in hidden)
+                {
+                    if(name.Index-shift>=at) break;
+                    shift+=name.Length-1;
+                }
+                return at+shift;
+            }
+            string? result=null;
+            for(int at=turn.Speech.IndexOf(quote,StringComparison.OrdinalIgnoreCase);at>=0;
+                at=turn.Speech.IndexOf(quote,at+1,StringComparison.OrdinalIgnoreCase))
+            {
+                var spoken=turn.Original[Position(at)..Position(at+quote.Length)];
+                // The same words said to two people can't be told apart.
+                if(result!=null && result!=spoken) return null;
+                result=spoken;
+            }
+            return result==null ? null : quoted ? "“"+result+"”" : result;
+        }
+
+        // Match "Priya" to one labelled speaker. Keep the spoken name otherwise.
+        public string Person(string name)
+        {
+            var matches=labels.Values.Where(label=>
+            {
+                var full=label[(label.IndexOf(" · ",StringComparison.Ordinal)+3)..];
+                return full.Equals(name,StringComparison.OrdinalIgnoreCase) ||
+                    full.StartsWith(name+" ",StringComparison.OrdinalIgnoreCase);
+            }).Take(2).ToArray();
+            return matches.Length==1 ? matches[0] : name;
+        }
     }
 
     private static List<Passage> Passages(string transcript,Speakers speakers)

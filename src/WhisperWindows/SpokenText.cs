@@ -8,6 +8,10 @@ internal static class MicSignal
     // a longer grace period so ordinary listening pauses do not trigger alerts.
     internal static bool Silent(long elapsed,long last,bool meeting) =>
         elapsed-last >= (meeting ? last==0 ? 8000 : 30000 : 2000);
+
+    // A call can be quiet for a while. Total silence for this long usually
+    // means that its sound is going somewhere else.
+    internal static bool SilentPlayback(long elapsed,long last)=>elapsed-last>=(last==0 ? 60_000 : 240_000);
 }
 
 internal static class SpokenText
@@ -57,7 +61,7 @@ internal static class SpokenText
                 }
                 else
                 {
-                    var last=before.LastIndexOfAny(['.','!','?','\n',';']);
+                    var last=SentenceEnd(before);
                     result=last<0 ? "" : before[..(last+1)];
                     if(inList && result.EndsWith('\n')) insert=number==0 ? "• " : $"{number}. ";
                     else insert=result.EndsWith('\n') || result.Length==0 ? "" : " ";
@@ -80,13 +84,22 @@ internal static class SpokenText
             result=Regex.Replace(result,@"[ \t]+([,.;:!?])","$1");
             result=Regex.Replace(result,@"(?i)(?<![.@])\bi\b(?![.@])","I");
             result=Regex.Replace(result,@"(?i)\b([a-z0-9-]+) dot (com|org|net|edu|gov|io|ai|co|dev)\b","$1.$2");
-            result=Regex.Replace(result,@"(?i)\b(?!(?:look|looking|looked|work|working|worked|live|living|lived|stay|staying|stayed|meet|meeting|met|arrive|arriving|arrived|start|starting|started|stop|stopping|stopped|check|checking|checked|point|pointing|pointed|aim|aiming|aimed|be|is|are|was|were|been|here|there|back|down|up|over|out|available|hosted|found|seen|posted|published|listed|go|going|visit|visiting)\b)([\w.+-]+) at ([a-z0-9-]+\.(?:com|org|net|edu|gov|io|ai|co|dev))\b","$1@$2");
+            result=Regex.Replace(result,@"(?i)\b(?!(?:look|looking|looked|work|working|worked|live|living|lived|stay|staying|stayed|meet|meeting|met|arrive|arriving|arrived|start|starting|started|stop|stopping|stopped|check|checking|checked|point|pointing|pointed|aim|aiming|aimed|be|is|are|was|were|been|here|there|back|down|up|over|out|available|hosted|found|seen|posted|published|listed|go|going|visit|visiting|me|us|you|him|her|it|them|they|we|he|she|this|that|these|those|more|online|now|today|everything|everyone|anyone|details|page|site|website|only|also|just|directly|again|and|or|not|read|look|see)\b)([\w.+-]+) at ([a-z0-9-]+\.(?:com|org|net|edu|gov|io|ai|co|dev))\b","$1@$2");
             result=Regex.Replace(result,@"(?i)\b((?:1[0-2]|[1-9])(?::[0-5]\d)?)\s*([ap])\.?\s*m(?:\.(?=\s+[a-z])|\b)",
                 m=>m.Groups[1].Value+" "+m.Groups[2].Value.ToUpperInvariant()+"M");
             result=Regex.Replace(result,@"(?m)(?:^|(?<=[.!?]) +)(?:• |\d+\. )?(?!\S+@|\w+\.[a-z]{2})[a-z]",
                 m=>m.Value[..^1]+char.ToUpperInvariant(m.Value[^1]));
         }
         return result.ReplaceLineEndings(Environment.NewLine);
+    }
+
+    // The dot in "3.50" or "example.com" doesn't end a sentence.
+    private static int SentenceEnd(string text)
+    {
+        for(int i=text.Length-1;i>=0;i--)
+            if(text[i] is '!' or '?' or '\n' or ';' ||
+                text[i]=='.' && (i+1==text.Length || char.IsWhiteSpace(text[i+1]))) return i;
+        return -1;
     }
 
     // Bare numbers are ambiguous outside an explicit list command. Require

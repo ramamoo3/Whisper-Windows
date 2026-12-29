@@ -860,7 +860,7 @@
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Open a meeting in Library. Select Voice to pick an installed Microsoft desktop voice and speed, then Read summary aloud. Playback stops when you start recording. For a transcript without notes, choose Source excerpts or a local model in Settings, then generate notes in Library."/>
        </Expander>
        <Expander Header="How do I mark a moment or find a quote?" Margin="0,2">
-        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Use the bookmark or Notes button on the floating timer. Your comments stay in memory until you stop, then appear under My notes. Select a timestamp or a summary reference to jump to the transcript. Open the book icon and press Ctrl+F to search by words or speaker."/>
+        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Use the bookmark or Notes button on the floating timer. Your comments are kept with the temporary recording until you stop, then appear under My notes. Select a timestamp or a summary reference to jump to the transcript. Open the book icon and press Ctrl+F to search by words or speaker."/>
        </Expander>
        <Expander Header="Which model should I use?" Margin="0,2">
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Choose Recommend for my PC on Record. Pick a language and priority, then Review setup. To compare models on your own voice, test the same audio file after each switch. The test measures the active speech model only. Change the model for completed recordings separately in Settings if needed."/>
@@ -883,8 +883,8 @@
        <Expander Header="How do I keep my history private?" Margin="0,2">
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="History searches saved dictations and the last 50 from this session. Unsaved entries disappear on quit. Clear session on Record clears the in-memory list. Delete saved entries in History. Turn activity counting off or clear totals in Analytics."/>
        </Expander>
-       <Expander Header="Why does Check mic appear?" Margin="0,2">
-        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="The microphone has been quiet. Check mute, Windows microphone access and the selected input. PC playback is monitored separately. A warning does not stop the recording."/>
+       <Expander Header="Why does Check mic or Check PC audio appear?" Margin="0,2">
+        <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="The microphone has been quiet. Check mute, Windows microphone access and the selected input. Check PC audio means that no sound has played through the Windows default device for a few minutes. Set your call to use that device. If one source disconnects, the other keeps recording."/>
        </Expander>
        <Expander Header="How do I uninstall Whisper Windows?" Margin="0,2">
         <TextBlock Style="{StaticResource Secondary}" Margin="12,7,10,12" TextWrapping="Wrap" Text="Save any session dictations you want to keep. Quit Whisper Windows from the system tray. In Windows Settings, open Apps → Installed apps → Whisper Windows → Uninstall. Leave personal file options unchecked to keep your notes and recordings. The uninstaller removes the app, settings and verified model files."/>
@@ -903,7 +903,7 @@
       <Button x:Name="GoDictationPanel" Style="{StaticResource SettingsLink}" Click="SettingsLink_Click" Tag="&#xE8D2;" Content="Dictation &amp; text"
               AutomationProperties.HelpText="Voice commands, typing, cleanup" CommandParameter="format punctuation clipboard paste correction fillers smart editing dictation text lists"/>
       <Button x:Name="GoPerformancePanel" Style="{StaticResource SettingsLink}" Click="SettingsLink_Click" Tag="&#xE9D9;" Content="Performance"
-              AutomationProperties.HelpText="Processor, graphics and idle memory" CommandParameter="cpu gpu graphics vram ram idle unload standby always on speed device memory performance"/>
+              AutomationProperties.HelpText="Processor, graphics and idle memory" CommandParameter="cpu gpu graphics vram ram idle timeout unload standby always on speed device memory performance"/>
       <Button x:Name="GoPrivacyPanel" Style="{StaticResource SettingsLink}" Click="SettingsLink_Click" Tag="&#xE72E;" Content="Privacy"
               AutomationProperties.HelpText="Screen sharing, history, activity counts" CommandParameter="analytics security screen protection skip private history auto save automatic clipboard"/>
       <Button x:Name="GoStoragePanel" Style="{StaticResource SettingsLink}" Click="SettingsLink_Click" Tag="&#xE8B7;" Content="Storage &amp; downloads"
@@ -1010,7 +1010,7 @@
       <StackPanel>
        <DockPanel>
         <ComboBox x:Name="MeetingSpeakers" ItemsSource="{Binding ItemsSource,ElementName=VoiceMode}" SelectedIndex="{Binding SelectedIndex,ElementName=VoiceMode,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsEnabled,ElementName=VoiceMode}" DockPanel.Dock="Right" MinWidth="150" AutomationProperties.Name="Speaker labels"/>
-       <ContentControl Style="{StaticResource SettingInfo}" Content="Speaker labels" Tag="Auto reuses a downloaded model. Fast uses less processing. Detailed checks more often for speaker changes. Memos use one microphone."/>
+       <ContentControl Style="{StaticResource SettingInfo}" Content="Speaker labels" Tag="Auto uses Fast, or Detailed if only that is downloaded. Fast uses less processing. Detailed checks more often for speaker changes. Memos use one microphone."/>
        </DockPanel>
        <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="0,12"/>
       <DockPanel>
@@ -1394,7 +1394,7 @@
      </Border>
      <Border Style="{StaticResource SettingRow}">
       <StackPanel>
-       <ContentControl Style="{StaticResource SettingInfo}" Content="Settings backup" Tag="Exports a readable JSON file with shortcuts, preferences and spellings. Notes, snippets, models, devices and folders are excluded."/>
+       <ContentControl Style="{StaticResource SettingInfo}" Content="Settings backup" Tag="Exports a readable JSON file with shortcuts, spellings, and appearance, text, language and transcript preferences. Presets, speaker settings, the summary choice, notes, snippets, models, devices and folders are excluded."/>
        <WrapPanel Margin="0,8,0,0"><Button Content="Back up…" Click="Backup_Click"/><Button x:Name="Restore" Content="Restore…" Click="Restore_Click" Margin="8,0,0,0"/></WrapPanel>
        <TextBlock x:Name="BackupStatus" Style="{StaticResource Secondary}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel>
@@ -1478,8 +1478,8 @@
         <StackPanel x:Name="TourRecording">
          <TextBlock Text="Preset" Margin="0,8,0,3"/>
          <ComboBox x:Name="TourNotes" SelectionChanged="TourOptions_Changed" AutomationProperties.Name="Notes"/>
-         <TextBlock Text="Speakers" Margin="0,8,0,3"/>
-         <ComboBox x:Name="TourVoice" SelectionChanged="TourOptions_Changed" AutomationProperties.Name="Voice analysis"/>
+         <TextBlock Text="Speaker labels" Margin="0,8,0,3"/>
+         <ComboBox x:Name="TourVoice" SelectionChanged="TourOptions_Changed" AutomationProperties.Name="Speaker labels"/>
          <TextBlock x:Name="TourSources" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,8,0,0"/>
         </StackPanel>
         <StackPanel x:Name="TourStorage">

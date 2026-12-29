@@ -157,7 +157,7 @@ internal static partial class Notes
                 link an earlier proposal or agreement to a later change via supersedes and keep the
                 latest status. Never assume different subjects are related. Keep at most 24 IDs.
                 """,ReduceSchema);
-            var spans=Sections(source.Select(p=>p with {Speech=speakers.Redact(p.Speech)}).ToList());
+            var spans=Masked(source,speakers);
             if(kind is Template.Podcast or Template.Lecture && spans.Count>=40)
             {
                 var digest=await ListeningDigest(spans,kind,speakers,token,progress);
@@ -177,7 +177,7 @@ internal static partial class Notes
             int firstBatch=await Fit(lines,0,budget,token);
             if(firstBatch<lines.Length && spans.Count>=40 &&
                kind is Template.Meeting or Template.General or Template.Personal or Template.Interview)
-                return await MeetingDigest(spans,lines,speakers,token,progress);
+                return await MeetingDigest(spans,lines,speakers,kind,token,progress);
             if(firstBatch<lines.Length)
             {
                 map=map with {
@@ -251,6 +251,7 @@ internal static partial class Notes
                 {
                     if(kind is Template.Meeting or Template.Personal or Template.General)
                     {
+                        RecoverExplicit(selected,spans);
                         selected=CheckReversals(selected,spans);
                         RecoverCommitments(selected,spans);
                     }
@@ -279,8 +280,7 @@ internal static partial class Notes
         var reply=spans[next];
         if(turn.Speaker!=reply.Speaker || turn.Source!=reply.Source || turn.Speaker=="S_OVERLAP" ||
            !Regex.IsMatch(reply.Speech,@"(?i)^(?:correction\b|(?:actually,?\s+)?(?:scratch that|cancel that|disregard that)\b)")) return false;
-        if(TimeSpan.TryParse(turn.Time,out var at) && TimeSpan.TryParse(reply.Time,out var after) &&
-           (after-at).TotalSeconds is <0 or >45) return false;
+        if(Seconds(reply.Time)-Seconds(turn.Time) is <0 or >45) return false;
         var last=Regex.Split(turn.Speech,@"(?<=[.!?])\s+")[^1];
         return last.Contains(fact.Text,StringComparison.OrdinalIgnoreCase);
     }
@@ -356,12 +356,19 @@ internal static partial class Notes
                     if(status is "agreed" or "reversed" && !Regex.IsMatch(evidence,agreed) &&
                         !Regex.IsMatch(evidence,reversed) && !Regex.IsMatch(evidence,Uncertain))
                     {
+                        // "Let's go with option B" settles something without the
+                        // word agreed. Keep the sentence and ask the user to confirm.
+                        if(status=="agreed" && matches.FirstOrDefault(m=>Strength(m.Sentence,"decisions")!=null) is {Turn:not null} said)
+                        {
+                            yield return new("",category,said.Sentence.Trim(),[said.Turn.Id],Unconfirmed,null,null);
+                            continue;
+                        }
                         if(evidence.Length<=360 && evidence.IndexOfAny(['\n','\r','<','>','[',']','#','|'])<0)
                             yield return new("","topics",evidence,ids,null,null,null);
                         continue;
                     }
                     matches=matches.Where(m=>status switch {
-                        "agreed"=>Regex.IsMatch(m.Sentence,agreed) && !Regex.IsMatch(m.Sentence,Uncertain) && !Regex.IsMatch(m.Sentence,reversed),
+                        "agreed"=>Regex.IsMatch(m.Sentence,agreed) && !Doubtful(m.Sentence) && !Regex.IsMatch(m.Sentence,reversed),
                         "reversed"=>Regex.IsMatch(m.Sentence,reversed) && !Regex.IsMatch(m.Sentence,@"(?i)\b(?:not|never|if|unless|[a-z]+n['’]t)\b|\?"),
                         "proposed"=>true,
                         _=>false
@@ -372,6 +379,11 @@ internal static partial class Notes
                     // Preserve verbatim speech when it lacks an English action
                     // marker (including multilingual meetings). Do not invent
                     // a commitment, owner or deadline from the category alone.
+                    if(matches.FirstOrDefault(m=>Requested(m.Sentence) && Strength(m.Sentence,"action_items")!=null) is {Turn:not null} request)
+                    {
+                        yield return new("",category,request.Sentence.Trim(),[request.Turn.Id],Unconfirmed,null,DueDate(request.Sentence));
+                        continue;
+                    }
                     if(matches.Length>0 && !matches.Any(m=>Regex.IsMatch(m.Sentence,ActionCue)))
                     {
                         var (turn,sentence)=matches[0];
@@ -404,12 +416,12 @@ internal static partial class Notes
     // A reducer may link "launch the pilot in Paris" to a reversal
     // of "launch the pilot in Rome". Require the same subject words.
     internal static string DecisionSubject(string text) => Regex.Replace(text.ToLowerInvariant().Trim().TrimEnd('.'),
-        @"^(?:we (?:have )?)?(?:(?:agreed|approved|decided|proposed|reversed|revoked|rescinded|cancelled|canceled) )?(?:the decision )?(?:to )?(?:the )?","");
+        Lead+@"(?:(?:we(?: have|['’]ve)?(?: all)?|it was) )?(?:(?:agreed|approved|decided|proposed|reversed|revoked|rescinded|cancelled|canceled) )?(?:(?:the|our) decision (?:is )?)?(?:to |that )?(?:the )?","");
 
     private static List<Fact> UniqueFacts(IEnumerable<Fact> facts) => facts.OrderBy(Latest)
-        .GroupBy(f=>(f.Category,Key:f.Category=="decisions"?DecisionSubject(f.Text):f.Text.TrimEnd('.').ToUpperInvariant(),
+        .GroupBy(f=>(f.Category,Key:(f.Category=="decisions"?DecisionSubject(f.Text):f.Text.TrimEnd('.').ToUpperInvariant())+(f.Text.Contains('…')?f.Evidence[0]:""),
             Owner:f.Category=="decisions"?null:f.Owner))
-        .Select(g=>g.LastOrDefault(f=>f.Status!="proposed")??g.Last()).OrderBy(Latest).ToList();
+        .Select(g=>g.LastOrDefault(f=>f.Status is not ("proposed" or Unconfirmed))??g.Last()).OrderBy(Latest).ToList();
 
     // A short handover may omit the final change of plan. Recover a literal
     // statement only. Never transfer a reversal to a similar project or site.
@@ -419,7 +431,7 @@ internal static partial class Notes
         foreach(var turn in spans)
         {
             if(turn.Speaker=="S_OVERLAP" || turn.Speech.Length>360) continue;
-            var change=Regex.Match(turn.Speech,@"(?i)^we (?:have )?(?:reversed|revoked|rescinded|cancelled|canceled) the decision to (?<subject>[\p{L}\p{N} '%’\-]{4,220})[.!]?$");
+            var change=Regex.Match(turn.Speech,"(?i)"+Lead+@"we(?: have|['’]ve)? (?:reversed|revoked|rescinded|cancelled|canceled) the decision to (?<subject>[\p{L}\p{N} '%’\-]{4,220})[.!]?$");
             if(!change.Success || Regex.IsMatch(turn.Speech,Uncertain) ||
                 Regex.IsMatch(turn.Speech,@"(?i)\b(?:but|except|pending|provided|depending|unless|because|as long as)\b")) continue;
             string subject=change.Groups["subject"].Value.Trim();
@@ -490,20 +502,48 @@ internal static partial class Notes
         for(int i=0;i<spans.Count;i++)
         {
             var p=spans[i];
-            if(!Regex.IsMatch(p.Speaker,@"^S\d+$") || p.Speech.Length>240 ||
-                Regex.IsMatch(p.Speech,@"(?i)\b(if|unless|maybe|might|not|never|instead|probably|try|actually)\b|[?…]")) continue;
-            var pledge=Regex.Match(p.Speech,
-                @"(?i)^I(?: will| shall|['’]ll) (?<task>(?:send|deliver|review|schedule|submit|prepare|follow up|share|write|update|check) [^.!?]+?)(?: by (?<due>(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|noon|tonight))?[.!]?$");
-            if(!pledge.Success) continue;
-            var task=pledge.Groups["task"].Value;
-            if(Terms(task).Count<2 || facts.Any(f=>f.Category=="action_items" &&
-                (f.Evidence.Contains(p.Id) || Repeats(f.Text,task)))) continue;
-            if(i+1<spans.Count && Regex.IsMatch(spans[i+1].Speech,@"(?i)^(no\b|actually|correction|scratch that|cancel|instead|sorry|disregard that)")) continue;
-            // A later withdrawal or changed deadline makes automatic recovery unsafe.
-            if(spans.Skip(i+1).Any(q=>q.Speech.Contains(task,StringComparison.OrdinalIgnoreCase))) continue;
-            facts.Add(new("","action_items",task,[p.Id],null,p.Speaker,
-                pledge.Groups["due"].Success ? pledge.Groups["due"].Value : null));
+            if(!Regex.IsMatch(p.Speaker,@"^S\d+$")) continue;
+            var sentences=Sentences(p.Speech);
+            for(int k=0;k<sentences.Length;k++)
+            {
+                var sentence=sentences[k].Trim();
+                if(sentence.Length>240 || sentence.Contains("...") || sentence.Contains('…') && p.Original==null ||
+                    Regex.IsMatch(sentence,@"(?i)\b(if|unless|maybe|might|not|never|instead|probably|try|actually)\b|\?")) continue;
+                var pledge=Regex.Match(sentence,"(?i)"+Lead+
+                    @"I(?: will| shall|['’]ll) (?<task>(?:send|deliver|review|schedule|submit|prepare|follow up|share|write|update|check|draft|book|email|circulate|finali[sz]e|organi[sz]e|arrange|document|coordinate|put together|reach out) [^.!?]+?)(?: by (?<due>(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|noon|tonight))?[.!]?$");
+                if(!pledge.Success || Housekeeping.IsMatch(sentence) && !pledge.Groups["due"].Success) continue;
+                var task=pledge.Groups["task"].Value;
+                // On its own or with a date, a promise is plain. In passing, ask.
+                bool plain=sentences.Length==1 || pledge.Groups["due"].Success;
+                var item=new Fact("","action_items",plain ? task : sentence,[p.Id],plain ? null : Unconfirmed,p.Speaker,
+                    pledge.Groups["due"].Success ? pledge.Groups["due"].Value : plain ? null : DueDate(sentence));
+                if(Terms(task).Count<2 || facts.Any(f=>f.Category=="action_items" && f.Status!=Unconfirmed && Repeats(f.Text,task))) continue;
+                string next=k+1<sentences.Length ? sentences[k+1] : i+1<spans.Count ? spans[i+1].Speech : "";
+                if(Denied.IsMatch(next)) continue;
+                // A later withdrawal or changed deadline makes automatic recovery unsafe.
+                if(sentences.Skip(k+1).Concat(spans.Skip(i+1).Select(q=>q.Speech)).Any(q=>q.Contains(task,StringComparison.OrdinalIgnoreCase))) continue;
+                // The speaker's own promise replaces the same sentence marked for confirmation.
+                if(plain) facts.RemoveAll(f=>f.Category=="action_items" && f.Status==Unconfirmed && f.Evidence.Contains(p.Id) &&
+                    f.Text.Contains(task,StringComparison.OrdinalIgnoreCase));
+                if(!Covered(facts,item)) facts.Add(item);
+            }
         }
+    }
+
+    // Mask labelled names after cutting the text into spans, and keep the
+    // original beside each span for the note. A name split by a cut would leak
+    // half of itself, so mask that turn first and don't restore it.
+    private static List<Passage> Masked(List<Passage> source,Speakers speakers)
+    {
+        var result=new List<Passage>();
+        foreach(var p in source)
+        {
+            var whole=speakers.Redact(p.Speech);
+            if(whole==p.Speech) { result.AddRange(Sections([p])); continue; }
+            var parts=Sections([p with {Speech=p.Speech.Normalize()}]).Select(x=>x with {Speech=speakers.Redact(x.Speech),Original=x.Speech}).ToList();
+            result.AddRange(string.Concat(parts.Select(x=>x.Speech))==whole ? parts : Sections([p with {Speech=whole}]));
+        }
+        return result.Select((p,i)=>p with {Id="E"+(i+1),Original=p.Original==p.Speech ? null : p.Original}).ToList();
     }
 
     private static string Attendees(IEnumerable<Passage> source,Speakers speakers)
@@ -521,17 +561,32 @@ internal static partial class Notes
         return $"{p.Id} {p.Time} {label}".Trim();
     }
 
+    internal const string ToConfirm="To confirm · ";
     private static string Render(List<Fact> facts,Dictionary<string,Passage> spans,Speakers speakers)
     {
+        // The model never sees a labelled name. The note quotes this same file,
+        // so restore the name locally instead of dropping the whole sentence.
+        // If two turns say the same about different people, quote the later one.
+        facts=facts.Select(f=>
+        {
+            if(!f.Text.Contains('…')) return f;
+            var spoken=f.Evidence.Select(id=>(Id:id,Text:speakers.Restore(f.Text,spans[id]))).Where(x=>x.Text!=null).ToArray();
+            return spoken.Length==0 ? f : spoken.All(x=>x.Text==spoken[0].Text) ? f with {Text=spoken[0].Text!} :
+                f with {Text=spoken[^1].Text!,Evidence=[spoken[^1].Id]};
+        }).DistinctBy(f=>(f.Category,f.Text,f.Owner,f.Status)).ToList();
         string Citation(Fact fact) => "["+string.Join("; ",fact.Evidence.Select(id=>Reference(spans[id],speakers)))+"]";
         string Detail(Fact f)
         {
             string prefix=f.Category switch {
-                "decisions"=>$"**{f.Status}** · ", "open_questions"=>"**Open question** · ",
-                "dissent"=>"**Dissent** · ", _=>""
+                "decisions"=>f.Status==Unconfirmed ? $"**{ToConfirm[..^3]}** · " : $"**{f.Status}** · ",
+                "open_questions"=>f.Status==Unconfirmed ? "**Question** · " : "**Open question** · ",
+                "dissent"=>f.Status==Unconfirmed ? "**Concern** · " : "**Dissent** · ",
+                "action_items" when f.Status==Unconfirmed=>$"**{ToConfirm[..^3]}** · ", _=>""
             };
-            var owner=f.Category is "action_items" or "decisions" ?
-                " · Owner: "+(f.Owner==null?"Unassigned":speakers.Display(f.Owner)):"";
+            // An unconfirmed decision has no owner to report. A task can name one.
+            var owner=f.Category=="action_items" || f.Category=="decisions" && f.Status!=Unconfirmed ?
+                " · Owner: "+(f.Owner!=null ? speakers.Display(f.Owner) :
+                    f.Category=="action_items" && NamedOwner(f.Text) is {} name ? speakers.Person(name) : "Unassigned"):"";
             var due=f.Deadline==null?"":" · Due: "+f.Deadline;
             return $"- {prefix}{f.Text}{owner}{due} {Citation(f)}";
         }
@@ -543,15 +598,16 @@ internal static partial class Notes
             (other.Text.Contains(f.Text,StringComparison.OrdinalIgnoreCase) ||
              f.Text.Contains(other.Text,StringComparison.OrdinalIgnoreCase) || Repeats(other.Text,f.Text)));
         var distinct=facts.Where(f=>!Redundant(f) && !f.Text.Contains('…') && !f.Text.Contains("...")).OrderBy(Latest).ToList();
-        var highlights=distinct.Where(f=>f.Category=="decisions").OrderByDescending(Latest)
+        var highlights=distinct.Where(f=>f.Category=="decisions" && f.Status!=Unconfirmed).OrderByDescending(Latest)
             .Concat(distinct.Where(f=>f.Category=="topics"))
+            .Concat(distinct.Where(f=>f.Category=="decisions" && f.Status==Unconfirmed))
             .Concat(distinct.Where(f=>f.Category is "dissent" or "open_questions" or "action_items" or "key_numbers_and_entities"))
             .Take(2).ToArray();
         if(highlights.Length==0) throw new InvalidDataException("No verified highlights.");
         string Highlight(Fact f)
         {
             if(f.Category is "decisions" or "dissent" or "open_questions") return Detail(f)[2..];
-            return (f.Category=="action_items"?"Action · ":"")+f.Text+" "+Citation(f);
+            return (f.Category!="action_items" ? "" : f.Status==Unconfirmed ? "Action to confirm · " : "Action · ")+f.Text+" "+Citation(f);
         }
         var summary=string.Join("\n\n",highlights.Select(Highlight));
         var points=distinct.Where(f=>f.Category!="action_items" && !highlights.Contains(f)).Select(Detail);
