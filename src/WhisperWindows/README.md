@@ -1,4 +1,4 @@
-# Whisper Windows · v0.66.2
+# Whisper Windows · v0.67.0
 
 **Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under **Settings → Performance** and quit from the tray before reopening. To use AI summaries again, select a local model in Meeting summaries.
 
@@ -16,13 +16,13 @@ Click a text field, hold **Win + Ctrl + .** while speaking, then release. If the
 
 Choose **Voice memo** on Record to capture a thought with just the microphone. Use the red Stop button when you finish. You get a saved Library note without typing into another app or changing your meeting preset. This shortcut uses your primary speech model and skips speaker analysis. When summaries are enabled, it saves quick excerpts. You can run the full local model later from Library.
 
-Use the pencil in **Library** to give a note a searchable title. Enter **voice memo** in Search to find memos. To keep existing installations compatible, the underlying file still has a Whisper Meeting name. Memos share your notes folder, recording cutoff, analytics totals and meeting retention choices.
+In **Library**, choose **⋯ → Edit title…** to give a note a searchable title. Enter **voice memo** in Search to find memos. To keep existing installations compatible, the underlying file still has a Whisper Meeting name. Memos share your notes folder, recording cutoff, analytics totals and meeting retention choices.
 
 For a newly completed meeting with AI summaries enabled, **Open note** lets you review the transcript and early source excerpts while the model runs. The timer shows elapsed time. **Skip summary** keeps saved text. If a retry fails, the previous draft stays in place. Long lectures and podcasts may use AI to select direct quotes across sections.
 
-In **Library**, choose **Tasks…** to type a follow-up or accept a suggested action. Check the wording and owner first. Mark tasks done or reopen them, then **Save tasks**. Your checklist lives in the same Markdown file. It stays separate from the generated summary, copied recap and read-aloud. Changing the summary or a speaker name leaves your checklist unchanged. Use **All notes → Open tasks** to find unfinished items across meetings and memos. Press **Ctrl+F** to search within the current filter.
+In **Library**, choose **⋯ → Tasks…** to type a follow-up or accept a suggested action. Check the wording and owner first. Mark tasks done or reopen them, then **Save tasks**. Your checklist lives in the same Markdown file. It stays separate from the generated summary, copied recap and read-aloud. Changing the summary or a speaker name leaves your checklist unchanged. Use **All notes → Open tasks** to find unfinished items across meetings and memos. Press **Ctrl+F** to search within the current filter.
 
-Choose **Copy recap…** to edit an intact generated recap before copying. Check names, tasks and quoted speech. Your edits affect only this copy. The app leaves out the full transcript, personal annotations and attendee list. Short quoted excerpts can still contain everything someone said. Windows clipboard exclusions cannot prevent other applications from reading copied material.
+Choose **⋯ → Copy recap…** to edit an intact generated recap before copying. Check names, tasks and quoted speech. Your edits affect only this copy. The app leaves out the full transcript, personal annotations and attendee list. Short quoted excerpts can still contain everything someone said. Windows clipboard exclusions cannot prevent other applications from reading copied material.
 
 ## Reading and updates
 
@@ -66,7 +66,7 @@ Right-click the tray icon for **Microphone**, **Cleanup** and **Open notes folde
 
 **Cleanup** applies to dictations and meetings. **None** keeps the original wording, **Light** removes fillers, **Medium** also handles short explicit corrections, and **High** also collapses repeated starts. Learned spellings apply independently. Review important wording and names.
 
-**Shortcuts** at the bottom left lets you change your keys at any time. Find voice commands beside **Ready to dictate** on **Record**. Try “create a list, one milk, two bread” or “first, milk, second, bread” for a numbered list, “new paragraph” for formatting or “scratch that” to undo the last sentence in the current recording. Enable each command separately there.
+**Shortcuts** at the bottom left lets you change your keys at any time. Turn on voice commands under **Settings → Dictation & text**. Try “create a list, one milk, two bread” or “first, milk, second, bread” for a numbered list, “new paragraph” for formatting or “scratch that” to undo the last sentence in the current recording. Each command has its own switch.
 
 The dictation indicator appears near your text cursor by default. The meeting bar starts at the bottom center of your main screen. Drag it to remember its location. **Check mic** indicates low input, which can also happen during a pause. **Check PC audio** means that no sound has played through the Windows default device for a few minutes. If you switch playback devices, the recording follows. If one source disconnects, the other keeps recording. The PC stays awake while recording and transcribing, but closing the lid can still put it to sleep. Some laptops may also sleep on battery.
 
@@ -130,4 +130,4 @@ Summaries run in a private local process. The app stops it after writing a draft
 
 Choose **Library** and select a note. The list stays narrow so the reading area can grow. Select **Summarize** (or **Highlights** in Source excerpts mode) to regenerate a draft from an existing transcript. To switch between prose AI summaries and Source excerpts, select the desired option under **Settings → Meetings & memos → Meeting summaries**.
 
-Choose one note, Ctrl-click several, or Shift-click a range. Select **Delete** and review the confirmation. Saved Markdown files go to the Windows Recycle Bin where supported. Other drives may delete permanently. Removing a session-only dictation cannot be undone. Original imported audio files stay in place.
+In **Library**, select a note and choose **⋯ → Delete…**. In **History**, or with several notes selected, use the **Delete** button. Ctrl-click or Shift-click to select several. Review the confirmation. Saved Markdown files go to the Windows Recycle Bin where supported. Other drives may delete permanently. Removing a session-only dictation cannot be undone. Original imported audio files stay in place.

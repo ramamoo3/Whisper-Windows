@@ -256,7 +256,10 @@ public partial class MainWindow
         FloatButton.Visibility = _state == State.Meeting ? Visibility.Visible : Visibility.Collapsed;
         DeleteNotes.Content=Files.SelectedItems.Count>1 ? $"Delete ({Files.SelectedItems.Count})" : "Delete";
         Restore.IsEnabled=Teach.IsEnabled=CopyHistory.IsEnabled=idle;
-        DeleteNotes.IsEnabled=idle && !_savingLabel && Files.SelectedItems.Count>0;
+        DeleteNotes.IsEnabled=DeleteNote.IsEnabled=idle && !_savingLabel && Files.SelectedItems.Count>0;
+        // Library keeps one-note deletion under More. History and multiple selections need the button.
+        DeleteNotes.Visibility=HistoryNav.IsChecked==true || Files.SelectedItems.Count>1 ? Visibility.Visible : Visibility.Collapsed;
+        DeleteNote.Visibility=Files.SelectedItems.Count==1 ? Visibility.Visible : Visibility.Collapsed;
         ReviewSpeakers.IsEnabled=ApplyLabel.IsEnabled=idle && !_savingLabel;
         UndoSpeaker.IsEnabled=ApplyLabel.IsEnabled && _reviewSnapshot!=null &&
             Files.SelectedItem is Entry undo && CanRestoreEdit(undo,_reviewSnapshot,false);

@@ -1,6 +1,6 @@
 # Recording and meeting notes
 
-Whisper Windows 0.66.2 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
+Whisper Windows 0.67.0 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
 
 | I want to… | Start here | Where the text goes |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ On the floating recorder, select the bookmark icon to mark a moment. Open **Note
 
 ### Voice memos and imports
 
-**Voice memo** uses the microphone and your dictation model. It skips speaker analysis and leaves the meeting preset unchanged. With summaries enabled, memos initially get excerpts. For a prose draft, enable a local summary model, open the memo in Library and select **Summarize**. The pencil lets you rename the displayed title. Memos use the same notes folder and removal options as meetings.
+**Voice memo** uses the microphone and your dictation model. It skips speaker analysis and leaves the meeting preset unchanged. With summaries enabled, memos initially get excerpts. For a prose draft, enable a local summary model, open the memo in Library and select **Summarize**. **⋯ → Edit title…** lets you rename the displayed title. Memos use the same notes folder and removal options as meetings.
 
 **Import audio** opens a local WAV, MP3, M4A or FLAC file using Windows codecs. WAV files can be 16-bit, 24-bit, 32-bit or surround. Compressed WAV files from phone systems work if Windows has the codec. It leaves the original file unchanged. Cancelling can leave partial text in Library. Keep the original if you want to compare recognizers or rerun speaker analysis.
 
@@ -100,13 +100,13 @@ An edited transcript may leave the summary out of date. Check it before sharing.
 
 Choose **Settings → Meetings & memos → Meeting summaries**. **Transcript only** skips notes. **Source excerpts** selects timed quotes. A [local AI model](Summary-models.md) can draft a recap and actions. Check the model removal notice when changing modes.
 
-In **Library**, choose a writing template and select **Summarize** or **Highlights**. Select a citation or bookmark to jump to the transcript. The app keeps the transcript during regeneration. Check edited drafts separately. Items marked **To confirm** are quotes that sound like a decision or task. Accepting one in **Tasks…** removes the marker. A generated draft can omit a topic, infer agreement or attach a task to the wrong person. Verify decisions, names, amounts and deadlines before circulating it.
+In **Library**, choose a writing template and select **Summarize** or **Highlights**. Select a citation or bookmark to jump to the transcript. The app keeps the transcript during regeneration. Check edited drafts separately. Items marked **To confirm** are quotes that sound like a decision or task. Accepting one in **⋯ → Tasks…** removes the marker. A generated draft can omit a topic, infer agreement or attach a task to the wrong person. Verify decisions, names, amounts and deadlines before circulating it.
 
 | Control | What it does |
 | --- | --- |
 | **Read summary aloud** | Plays the draft or excerpts. Use the arrow for one section, or pause and skip between sections. Choose an installed Microsoft desktop voice and speed under **Voice**. The choice lasts until you quit. Starting a recording stops playback. |
-| **Tasks…** | Add your own items or accept suggested actions individually. **Save tasks** writes the checklist into the Markdown file. Completing an item leaves the original summary unchanged. Use the **Open tasks** filter to find unfinished work. |
-| **Copy recap…** | Review an editable copy of an unchanged generated draft. The copy omits the full transcript, attendee list, source links and personal annotations. The recap itself can still contain names and sensitive quotes. Other apps may read the clipboard. |
+| **⋯ → Tasks…** | Add your own items or accept suggested actions individually. **Save tasks** writes the checklist into the Markdown file. Completing an item leaves the original summary unchanged. Use the **Open tasks** filter to find unfinished work. |
+| **⋯ → Copy recap…** | Review an editable copy of an unchanged generated draft. The copy omits the full transcript, attendee list, source links and personal annotations. The recap itself can still contain names and sensitive quotes. Other apps may read the clipboard. |
 | **Export…** | Saves timed transcript rows as text, SubRip or WebVTT. Subtitle end times are approximate. Check synchronization before distribution. |
 
 A transcript-only note needs excerpts or a summary before playback. Saved checklist entries stay outside summary generation, playback and copied recaps. The original action may still appear in the draft.
@@ -126,7 +126,7 @@ Temporary meeting tracks use about 115 MB per hour each. The app normally remove
 
 ## Reading and removing notes
 
-Search Library by title or text. Select one note, **Ctrl**-click several or **Shift**-click a range, then choose **Delete** and review the confirmation. Saved files go to the Windows Recycle Bin where supported. Some drives may delete them permanently. Removing an unsaved session dictation cannot be undone. Imported source recordings stay in place.
+Search Library by title or text. To delete one note, select it and choose **⋯ → Delete…**. To delete several, **Ctrl**-click them or **Shift**-click a range, then choose **Delete**. Review the confirmation. Saved files go to the Windows Recycle Bin where supported. Some drives may delete them permanently. Removing an unsaved session dictation cannot be undone. Imported source recordings stay in place.
 
 ## Storage and uninstall
 

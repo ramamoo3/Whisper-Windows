@@ -22,7 +22,17 @@ public partial class MainWindow
         NoteToolbar.Tag=width<860 ? "Compact" : "Full";
         LibraryPersist.Content=width<860 ? "Auto-save" : "Auto-save new dictations";
         NotesFolderButton.Content=width<610 ? "Folder" : width<660 ? "Open folder" : "Open notes folder";
-        ReviewSpeakers.Content=width<610 ? "Speakers" : "Edit speakers";
+    }
+
+    private void LibraryMore_Click(object sender,RoutedEventArgs e)
+    {
+        var menu=LibraryMore.ContextMenu;
+        menu.PlacementTarget=LibraryMore;
+        // Line up the right edges so the menu stays inside the window.
+        menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Custom;
+        menu.CustomPopupPlacementCallback=(popup,button,_)=>
+            [new(new System.Windows.Point(button.Width-popup.Width,button.Height),System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal)];
+        menu.IsOpen=true;
     }
 
     private void InitNotes()
@@ -103,11 +113,10 @@ public partial class MainWindow
 
     private void Help_Click(object sender,RoutedEventArgs e)
     {
-        var tip=sender==AnalysisHelp ? AnalysisTip : VoiceTip;
-        var message=((Button)sender).Tag.ToString();
-        tip.Visibility=tip.Text==message && tip.Visibility==Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-        tip.Text=message;
-        if(tip.Visibility==Visibility.Visible) tip.BringIntoView();
+        bool show=AnalysisTip.Visibility!=Visibility.Visible;
+        AnalysisTip.Text=AnalysisHelp.Tag.ToString();
+        AnalysisTip.Visibility=show ? Visibility.Visible : Visibility.Collapsed;
+        if(show) AnalysisTip.BringIntoView();
     }
 
     private void Preferences_Click(object sender,RoutedEventArgs e)
@@ -467,7 +476,9 @@ public partial class MainWindow
         LibraryStatus.Text="";
         LibraryResults.Visibility=LibraryEmpty.Visibility=Visibility.Collapsed;
         LibraryPersist.Visibility=history ? Visibility.Visible : Visibility.Collapsed;
-        LibraryFilter.Visibility=history ? Visibility.Collapsed : Visibility.Visible;
+        LibraryFilter.Visibility=LibraryMore.Visibility=history ? Visibility.Collapsed : Visibility.Visible;
+        RefreshHistory.Visibility=NotesFolderButton.Visibility=LibraryPersist.Visibility;
+        UpdateControls();
         EmptyAction.Content=history ? "View recent dictations" : "Go to Record";
         Query.ToolTip=history ? "Search dictations · Ctrl+F" : "Search titles, tasks, notes and transcripts · Ctrl+F";
         System.Windows.Automation.AutomationProperties.SetName(Files,history ? "Dictations" : "Meeting notes");
@@ -640,7 +651,7 @@ public partial class MainWindow
             {
                 int pendingTasks=entries.Sum(entry=>entry.PendingTasks);
                 EmptyTitle.Text=query.Length==0 ? "No open tasks" : "No matching notes with open tasks";
-                EmptyHelp.Text=query.Length==0 ? "Select All notes, open a note and choose Tasks to add a follow-up." : "Try another search or select All notes.";
+                EmptyHelp.Text=query.Length==0 ? "Select All notes, open a note and choose Tasks from the ⋯ menu to add a follow-up." : "Try another search or select All notes.";
                 if(pendingTasks>0) LibraryStatus.Text+=$" · {pendingTasks} open {(pendingTasks==1?"task":"tasks")}";
             }
             else if(filter!=NoteFilter.All && entries.Count==0) EmptyHelp.Text="Try another search or select All notes.";

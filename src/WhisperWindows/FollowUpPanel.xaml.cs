@@ -168,6 +168,8 @@ public partial class MainWindow
             _answer=answer;
             Shell.IsEnabled=false;
             parent.Children.Add(panel);
+            // The input cannot take focus until the new panel has been laid out.
+            panel.UpdateLayout();
             panel.Input.Focus();
             await answer.Task;
         }
@@ -177,7 +179,7 @@ public partial class MainWindow
             if(panel!=null) parent.Children.Remove(panel);
             if(_answer==answer) _answer=null;
             Shell.IsEnabled=true;
-            if(!_closing) ((UIElement)sender).Focus();
+            if(!_closing) LibraryMore.Focus();
         }
     }
 }

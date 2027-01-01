@@ -412,15 +412,6 @@
     </StackPanel>
     </Grid>
     <StackPanel Orientation="Horizontal" Visibility="{Binding Visibility,ElementName=LibraryPage}">
-     <Button x:Name="NameNote" Height="36" Width="40" Margin="0,0,6,0" Click="NameNote_Click" Padding="0"
-             Visibility="{Binding Visibility,ElementName=ReadNote}" AutomationProperties.Name="Edit title" ToolTip="Edit the title in this note. The file name stays unchanged.">
-      <TextBlock Style="{StaticResource Icon}" Text="&#xE70F;" FontSize="15"/>
-     </Button>
-     <Button x:Name="FollowUps" Height="36" Margin="0,0,6,0" Click="FollowUps_Click" Content="Tasks…"
-             Visibility="{Binding Visibility,ElementName=ReadNote}" AutomationProperties.Name="Review follow-up tasks"
-             ToolTip="Review action items and manage your own checklist in this note."/>
-     <Button x:Name="CopyRecap" Height="36" Margin="0,0,6,0" Click="CopyRecap_Click" Visibility="Collapsed"
-             Content="Copy recap…" ToolTip="Review summaries, quotes and named tasks before copying. Omits personal notes, the attendee list and the full transcript."/>
      <Button x:Name="ExportTranscript" Height="36" Margin="0,0,6,0" Click="ExportTranscript_Click"
              Style="{StaticResource NoteButton}" Content="Export…" Tag="&#xE74E;" Visibility="{Binding Visibility,ElementName=ReadNote}"
              AutomationProperties.Name="Export transcript" ToolTip="Save this transcript as TXT, SRT or WebVTT. Subtitle timing is approximate."/>
@@ -428,6 +419,26 @@
              Style="{StaticResource NoteButton}" ContentTemplate="{x:Null}" Padding="0" Visibility="Collapsed"
              AutomationProperties.Name="Open reading mode" ToolTip="Reading mode · Open this meeting in a larger window">
       <TextBlock Style="{StaticResource Icon}" Text="&#xE736;" FontSize="17"/>
+     </Button>
+     <Button x:Name="LibraryMore" Height="36" Width="40" Margin="0,0,6,0" Click="LibraryMore_Click"
+             Style="{StaticResource NoteButton}" ContentTemplate="{x:Null}" Padding="0"
+             AutomationProperties.Name="More note actions" ToolTip="More actions">
+      <Button.ContextMenu>
+       <ContextMenu>
+        <MenuItem x:Name="NameNote" Header="Edit title…" Click="NameNote_Click" Visibility="{Binding Visibility,Source={x:Reference ReadNote}}"
+                  ToolTip="Edit the title in this note. The file name stays unchanged."/>
+        <MenuItem x:Name="FollowUps" Header="Tasks…" Click="FollowUps_Click" Visibility="{Binding Visibility,Source={x:Reference ReadNote}}"
+                  ToolTip="Review action items and manage your own checklist in this note."/>
+        <MenuItem x:Name="CopyRecap" Header="Copy recap…" Click="CopyRecap_Click" Visibility="Collapsed"
+                  ToolTip="Review summaries, quotes and named tasks before copying. Omits personal notes, the attendee list and the full transcript."/>
+        <MenuItem x:Name="DeleteNote" Header="Delete…" Click="DeleteNotes_Click" Foreground="{DynamicResource DeleteInk}"
+                  ToolTip="To delete several notes at once, Ctrl-click or Shift-click them in the list."/>
+        <Separator Visibility="{Binding Visibility,Source={x:Reference DeleteNote}}"/>
+        <MenuItem Header="Refresh" Click="Refresh_Click"/>
+        <MenuItem Header="Open notes folder" Click="OpenNotes_Click"/>
+       </ContextMenu>
+      </Button.ContextMenu>
+      <TextBlock Style="{StaticResource Icon}" Text="&#xE712;" FontSize="17"/>
      </Button>
     </StackPanel>
    </StackPanel>
@@ -483,7 +494,8 @@
             <TextBlock Text="Labels" VerticalAlignment="Center" Margin="0,0,5,0"/>
             <ComboBox x:Name="VoiceMode" MinWidth="100" SelectionChanged="Options_Changed" AutomationProperties.Name="Speaker analysis mode" ToolTip="Speaker labels · Choose analysis speed or switch labels off."/>
             </StackPanel>
-            <Button Content="?" ToolTip="Show or hide details" Padding="6,1" Margin="5,0,0,0" Click="Help_Click" x:Name="AnalysisHelp" AutomationProperties.Name="About speaker limits and labels" Tag="Two hosts? Choose Up to 2 for this preset. Auto removes the limit. Unclear speech may stay unknown. Choose Fast or Detailed for speaker labels. First use downloads 31–34 MiB."/>
+            <Button Content="&#xE946;" ToolTip="Show or hide details" Width="26" Height="26" Padding="0" Margin="5,0,0,0" Click="Help_Click" x:Name="AnalysisHelp"
+                    FontSize="15" FontFamily="{DynamicResource SymbolThemeFontFamily}" Background="Transparent" BorderThickness="0" AutomationProperties.Name="About speaker limits and labels" Tag="Two hosts? Choose Up to 2 for this preset. Auto removes the limit. Unclear speech may stay unknown. Choose Fast or Detailed for speaker labels. First use downloads 31–34 MiB."/>
            </StackPanel>
           </WrapPanel>
           <TextBlock x:Name="AnalysisTip" Visibility="Collapsed" Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="6,4" AutomationProperties.LiveSetting="Polite"/>
@@ -495,9 +507,7 @@
       </Grid>
      </Border>
      <Border Style="{StaticResource Card}" Padding="22,16">
-      <Grid>
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-       <StackPanel Margin="0,0,14,0" VerticalAlignment="Center">
+       <StackPanel>
        <WrapPanel Margin="0,0,0,10">
         <TextBlock x:Name="DictationHeading" Text="Dictation" Style="{StaticResource RecordTitle}"/>
         <Border Style="{StaticResource KeyChip}"><TextBlock x:Name="HotkeyHint" Text="Win + Ctrl + ." FontSize="13" ToolTip="Hold to dictate and release to transcribe."/></Border>
@@ -530,20 +540,7 @@
        </Border>
        <TextBlock x:Name="RecordButtonDetail" Style="{StaticResource Secondary}" Margin="0,4,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
        </StackPanel>
-       <Border Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" Padding="16,2,0,0" VerticalAlignment="Center">
-        <StackPanel>
-         <TextBlock Text="Voice commands" FontWeight="SemiBold" Margin="0,0,0,5"/>
-       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><CheckBox x:Name="SpokenLists" Content="Spoken lists" Click="Preferences_Click"/>
-        <Button Grid.Column="1" Content="?" ToolTip="Show or hide an example" Click="Help_Click" Margin="10,0,0,0" Width="23" Height="23" VerticalAlignment="Center" Padding="6,1" AutomationProperties.Name="About Spoken lists" Tag="Say “start a list, milk, next item, bread, end list” for bullets or “create a list, one milk, two bread” for numbers."/></Grid>
-       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><CheckBox x:Name="SmartFormat" Content="Smart formatting" Click="Preferences_Click"/>
-        <Button Grid.Column="1" Content="?" ToolTip="Show or hide an example" Click="Help_Click" Margin="10,0,0,0" Width="23" Height="23" VerticalAlignment="Center" Padding="6,1" AutomationProperties.Name="About Smart formatting" Tag="Say “new line”, “new paragraph”, “comma”, “full stop”, “question mark” or “exclamation point”. Also formats times, email addresses and web domains."/></Grid>
-       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><CheckBox x:Name="SmartEdit" Content="Smart editing" Click="Preferences_Click"/>
-        <Button Grid.Column="1" Content="?" ToolTip="Show or hide an example" Click="Help_Click" Margin="10,0,0,0" Width="23" Height="23" VerticalAlignment="Center" Padding="6,1" AutomationProperties.Name="About Smart editing" Tag="Say “scratch that” to remove the last sentence or “delete last word” to undo a word. Say “2, actually 3” to correct a number. Only affects this dictation."/></Grid>
-        </StackPanel>
-       </Border>
-      </Grid>
       </Border>
-     <TextBlock x:Name="VoiceTip" Style="{StaticResource Secondary}" Visibility="Collapsed" Margin="16,0,16,10" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
      <DockPanel Margin="0,17,0,10">
       <Button x:Name="ClearHistoryButton" Visibility="Collapsed" DockPanel.Dock="Right" Content="Clear session" ToolTip="Clear all session dictations from memory. Saved files stay in History." Click="ClearHistory_Click" IsEnabled="False"/>
       <TextBlock Text="Recent dictations" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -632,7 +629,7 @@
    <Grid x:Name="LibraryPage" Grid.Row="1" Visibility="Collapsed" Margin="0,0,6,18">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <DockPanel Margin="0,0,0,8">
-     <Button DockPanel.Dock="Right" Click="Refresh_Click" Content="&#xE72C;" MinWidth="34" Margin="8,0,0,0"
+     <Button x:Name="RefreshHistory" DockPanel.Dock="Right" Click="Refresh_Click" Content="&#xE72C;" MinWidth="34" Margin="8,0,0,0"
              FontFamily="{DynamicResource SymbolThemeFontFamily}" AutomationProperties.Name="Refresh" ToolTip="Refresh results"/>
      <ComboBox x:Name="LibraryFilter" DockPanel.Dock="Right" Margin="8,0,0,0" MinWidth="136" SelectedIndex="0"
                SelectionChanged="LibraryFilter_Changed" AutomationProperties.Name="Filter notes"
@@ -1049,16 +1046,16 @@
      <Border Style="{StaticResource SettingRow}">
       <StackPanel>
        <DockPanel Margin="0,4">
-        <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource SettingsSwitch}" IsChecked="{Binding IsChecked,ElementName=SpokenLists,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" Click="Preferences_Click" AutomationProperties.Name="Spoken lists"/>
-       <ContentControl Style="{StaticResource SettingInfo}" Content="Spoken lists" Tag="Say “start a list,” then “next item” between entries. Say “end list” when done."/>
+        <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource SettingsSwitch}" x:Name="SpokenLists" Click="Preferences_Click" AutomationProperties.Name="Spoken lists"/>
+       <ContentControl Style="{StaticResource SettingInfo}" Content="Spoken lists" Tag="Say “start a list, milk, next item, bread, end list” for bullets or “create a list, one milk, two bread” for numbers."/>
        </DockPanel>
        <DockPanel Margin="0,4">
-        <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource SettingsSwitch}" IsChecked="{Binding IsChecked,ElementName=SmartFormat,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" Click="Preferences_Click" AutomationProperties.Name="Smart formatting"/>
-       <ContentControl Style="{StaticResource SettingInfo}" Content="Smart formatting" Tag="Say “new line” or “comma” to add formatting while you dictate."/>
+        <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource SettingsSwitch}" x:Name="SmartFormat" Click="Preferences_Click" AutomationProperties.Name="Smart formatting"/>
+       <ContentControl Style="{StaticResource SettingInfo}" Content="Smart formatting" Tag="Say “new line”, “new paragraph”, “comma”, “full stop”, “question mark” or “exclamation point”. Also formats times, email addresses and web domains."/>
        </DockPanel>
        <DockPanel Margin="0,4">
-        <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource SettingsSwitch}" IsChecked="{Binding IsChecked,ElementName=SmartEdit,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" Click="Preferences_Click" AutomationProperties.Name="Smart editing"/>
-       <ContentControl Style="{StaticResource SettingInfo}" Content="Smart editing" Tag="Say “scratch that” to undo the last sentence in the current dictation."/>
+        <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource SettingsSwitch}" x:Name="SmartEdit" Click="Preferences_Click" AutomationProperties.Name="Smart editing"/>
+       <ContentControl Style="{StaticResource SettingInfo}" Content="Smart editing" Tag="Say “scratch that” to remove the last sentence or “delete last word” to undo a word. Say “2, actually 3” to correct a number. Only affects this dictation."/>
        </DockPanel>
       </StackPanel>
      </Border>

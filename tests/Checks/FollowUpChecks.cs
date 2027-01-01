@@ -129,7 +129,8 @@ internal static class FollowUpChecks
         var parent=(Grid)window.Confirmation.Parent;
         FollowUpPanel Open()
         {
-            Click(window.FollowUps);
+            if(!window.FollowUps.IsEnabled || window.FollowUps.Visibility!=Visibility.Visible) throw new Exception("Tasks missing from the More menu");
+            window.FollowUps.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var panel=parent.Children.OfType<FollowUpPanel>().Single();
             panel.Measure(new Size(720,440));
             panel.Arrange(new Rect(0,0,720,440));

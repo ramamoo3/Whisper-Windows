@@ -8,7 +8,7 @@ Once the speech model is ready, choose how you want to use the recording. No cal
 
 ![Record page with Voice memo, Import audio and dictation](images/v065-home.png)
 
-- **Capture a thought.** Choose **Voice memo**, speak, then stop. Only the microphone is recorded. You'll find the note in **Library** with a microphone icon. Use the pencil to give it a searchable title. Search for **voice memo** to see all memos. This uses your dictation model and skips speaker analysis. Your meeting preset stays unchanged. When summaries are enabled, you get quick excerpts. If you have a local AI model, use **Summarize** later for a longer draft.
+- **Capture a thought.** Choose **Voice memo**, speak, then stop. Only the microphone is recorded. You'll find the note in **Library** with a microphone icon. Choose **⋯ → Edit title…** to give it a searchable title. Search for **voice memo** to see all memos. This uses your dictation model and skips speaker analysis. Your meeting preset stays unchanged. When summaries are enabled, you get quick excerpts. If you have a local AI model, use **Summarize** later for a longer draft.
 - **Dictate into an app.** Put the cursor in a text field, hold **Win + Ctrl + .**, speak and release. For a draft in Whisper Windows, enable **Live preview** and choose **Record here**. A six-second window refreshes about every two seconds on a fast PC. Only the final pass copies or pastes. Try **Dictionary → Voice snippets** for reusable replies. Speak the entire trigger, such as “insert my office hours,” by itself.
 - **Run a meeting.** Ask everyone before recording. Check the **Preset**, audio sources and speaker setting on Record. Press **Win + Ctrl + ,** or **Record meeting**. On the timer, **CC** opens live captions. Bookmark an important moment or enter a timestamped comment under **Notes**. Press the shortcut again to stop.
 
@@ -22,11 +22,11 @@ Once the speech model is ready, choose how you want to use the recording. No cal
 ![Library in light mode with a timestamped source link and playback controls](images/v065-library.png)
 
 3. Choose **Read summary aloud**, or use the arrow beside it to play one section such as **Action items**. Under **Voice**, choose an installed Microsoft desktop voice and speed for this session. You can pause, skip sections, resume or stop. Switching notes or starting a recording stops playback. The reader skips personal notes, citations, attendee lists and the full transcript. For a transcript-only file, first choose **Highlights** or **Summarize** with the corresponding option enabled in Settings.
-4. Use **Copy recap…** on an unchanged generated draft. Review and edit what will go on the clipboard. Edits here leave the saved file intact. The recap omits personal annotations, the attendee list, citations and the full transcript. Check for names, dates, tasks and verbatim quotes, which may include entire short turns.
+4. Choose **⋯ → Copy recap…** on an unchanged generated draft. Review and edit what will go on the clipboard. Edits here leave the saved file intact. The recap omits personal annotations, the attendee list, citations and the full transcript. Check for names, dates, tasks and verbatim quotes, which may include entire short turns.
 
-![Playing the second of three sections with pause and skip controls](images/v065-playback.png)
+![Playing the last of three sections with pause and skip controls](images/v065-playback.png)
 
-5. Choose **Tasks…** to add a follow-up or review suggestions from the generated draft. Check the owner and due date. **Save tasks** writes the checklist to the same Markdown file. Replacing the summary leaves it intact. The checklist stays out of read-aloud and copied recaps. The original action in the summary can still appear there.
+5. Choose **⋯ → Tasks…** to add a follow-up or review suggestions from the generated draft. Check the owner and due date. **Save tasks** writes the checklist to the same Markdown file. Replacing the summary leaves it intact. The checklist stays out of read-aloud and copied recaps. The original action in the summary can still appear there.
 6. Filter **All notes** by **Open tasks**, **Meetings** or **Voice memos**. Press **Ctrl+F** to search within that filter. After a crash, you can keep one unfinished recording for later and recover another.
 
 ![Follow-up tasks with separately selectable suggestions](images/v065-tasks.png)

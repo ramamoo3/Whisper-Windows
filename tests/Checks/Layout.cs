@@ -22,6 +22,15 @@ static class Layout
             if(!button.IsEnabled) throw new Exception($"Disabled editor control {button.Name}");
             button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         }
+        void Choose(System.Windows.Controls.MenuItem item)
+        {
+            Click(window.LibraryMore);
+            var menu=window.LibraryMore.ContextMenu;
+            if(!menu.IsOpen || !menu.Items.Contains(item) || item.Visibility!=Visibility.Visible || !item.IsEnabled)
+                throw new Exception($"More menu is missing {item.Name}");
+            menu.IsOpen=false;
+            item.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+        }
         static async Task Until(Func<bool> ready,string message)
         {
             for(int i=0;i<250;i++) { if(ready()) return; await Task.Delay(20); }
@@ -41,7 +50,7 @@ static class Layout
                 await Until(()=>window.Preview.Document.Tag as string==note,"Meeting failed to load");
                 if(window.LibraryTemplate.SelectedIndex!=(int)Notes.Template.Personal || window.CopyRecap.Visibility!=Visibility.Visible)
                     throw new Exception("Memo template or recap missing");
-                Click(window.CopyRecap);
+                Choose(window.CopyRecap);
                 if(window.ConfirmInput.Text.Replace("\r\n","\n")!="Summary\nHello") throw new Exception("Unsafe copy preview");
                 window.ConfirmInput.Text="Unsaved edit";
                 Click(window.ConfirmCancel);
@@ -64,7 +73,12 @@ static class Layout
                 await Until(()=>window.LibraryStatus.Text=="1 note" && window.Preview.Document.Tag as string==note,
                     "Clearing memo filter failed");
                 Console.WriteLine("PASS filters, task counts, empty states and query reset");
-                Click(window.NameNote);
+                Choose(window.DeleteNote);
+                if(window.ConfirmTitle.Text!="Delete this note?") throw new Exception("Delete skipped confirmation");
+                Click(window.ConfirmCancel);
+                await Until(()=>window.Shell.IsEnabled,"Cancel delete");
+                if(!File.Exists(file)) throw new Exception("Canceled delete removed the note");
+                Choose(window.NameNote);
                 window.ConfirmInput.Text="Weekly review";
                 Click(window.ConfirmAccept);
                 await Until(()=>window.Files.SelectedItem is MainWindow.Entry {DisplayName:"Weekly review"} && window.Preview.Document.Tag!=null,"Rename did not refresh Library");
@@ -273,7 +287,7 @@ static class Layout
                 assign.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
                 if(reader.SpeakerName.Text!="Sam" || reader.EveryTurn.IsChecked==true) throw new Exception("Reader context menu scope");
                 Click(reader.CancelEdit);
-                Click(window.CopyRecap);
+                Choose(window.CopyRecap);
                 if(!window.ConfirmDetails.Text.Contains("transcript changed")) throw new Exception("Stale recap copied without notice");
                 Click(window.ConfirmCancel);
                 await Until(()=>window.Shell.IsEnabled,"Cancel stale recap");
@@ -436,9 +450,7 @@ static class Layout
                window.DictationHeading.FontSize!=window.MeetingHeading.FontSize ||
                window.DictationHeading.FontWeight!=window.MeetingHeading.FontWeight)
                 throw new Exception("Record headers differ");
-            var tips=new[]{window.SpokenLists,window.SmartFormat,window.SmartEdit}
-                .Select(box=>Left((FrameworkElement)((System.Windows.Controls.Grid)box.Parent).Children[1])).ToArray();
-            if(tips.Max()-tips.Min()>1 || Math.Abs(window.HotkeyHint.ActualHeight-window.MeetingHint.ActualHeight)>1)
+            if(Math.Abs(window.HotkeyHint.ActualHeight-window.MeetingHint.ActualHeight)>1)
                 throw new Exception("Misaligned dictation controls");
             window.AnalysisHelp.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             if(window.AnalysisTip.Visibility!=Visibility.Visible) throw new Exception("Missing inline help");
@@ -498,6 +510,9 @@ static class Layout
             window.HomePage.Visibility=Visibility.Collapsed;
             window.LibraryNav.IsChecked=true;
             if(window.LibraryPersist.Visibility!=Visibility.Collapsed) throw new Exception("Auto-save visible on meetings");
+            if(new FrameworkElement[]{window.DeleteNotes,window.NotesFolderButton,window.RefreshHistory}.Any(x=>x.Visibility==Visibility.Visible) ||
+                window.LibraryMore.Visibility!=Visibility.Visible || window.DeleteNote.Visibility==Visibility.Visible)
+                throw new Exception("Library actions should be under More");
             window.LibraryPage.Visibility=Visibility.Visible;
             window.LibraryResults.Visibility=Visibility.Visible;
             window.PageTitle.Text="Library";
@@ -512,7 +527,7 @@ static class Layout
             window.ShowNote(shareable,true);
             window.LibraryTemplate.SelectedIndex=1;
             Render("library");
-            if(Left(window.NameNote)<Left(window.PageTitle)+window.PageTitle.DesiredSize.Width-1 || window.Query.ActualWidth<120)
+            if(Left(window.ExportTranscript)<Left(window.PageTitle)+window.PageTitle.DesiredSize.Width-1 || window.Query.ActualWidth<120)
                 throw new Exception($"Library actions overlap at {size}");
             FollowUpChecks.Layout(window,()=>Render("tasks"));
             if(window.CopyRecap.Visibility!=Visibility.Visible) throw new Exception("Review copy control hidden");
@@ -585,11 +600,20 @@ static class Layout
             }
             reader.Close();
             CheckRow();
+            window.Files.SelectAll();
+            content.UpdateLayout();
+            if(window.DeleteNotes.Visibility!=Visibility.Visible || window.DeleteNotes.Content.ToString()!="Delete (2)" ||
+                !window.DeleteNotes.IsEnabled || window.DeleteNote.Visibility==Visibility.Visible)
+                throw new Exception("Several Library notes cannot be deleted together");
+            CheckRow();
+            window.Files.UnselectAll();
             if(window.Files.ActualWidth>241 || window.Preview.ActualWidth<=window.Files.ActualWidth) throw new Exception("Library list too wide");
             var item1=new MainWindow.Dictation(DateTime.Today,"Test dictation",Guid.NewGuid());
             var item2=item1 with {Id=Guid.NewGuid()};
             window.HistoryNav.IsChecked=true;
             if(window.Files.Items.Count!=0 || window.LibraryPersist.Visibility!=Visibility.Visible) throw new Exception("Stale library state in history");
+            if(new FrameworkElement[]{window.DeleteNotes,window.NotesFolderButton,window.RefreshHistory}.Any(x=>x.Visibility!=Visibility.Visible) ||
+                window.LibraryMore.Visibility==Visibility.Visible) throw new Exception("History lost its toolbar actions");
             window.LibraryResults.Visibility=Visibility.Visible;
             var history=new[]{new MainWindow.Entry(item1.FileName,"Dictation 2026-12-12 17-12-12",false,item1),
                 new MainWindow.Entry(item2.FileName,"Dictation 2026-12-12 15-10-09",false,item2)};
@@ -802,6 +826,19 @@ static class Layout
             ((System.Windows.Controls.RadioButton)window.Cleanup.Children[2]).IsChecked=true;
             window.AutoCutoff.SelectedIndex=4;
             Render("tools");
+            var saved=(MainWindow.UserSettings)typeof(MainWindow).GetField("_settings",
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(window)!;
+            foreach(var (command,enabled) in new (System.Windows.Controls.CheckBox,Func<bool>)[]{(window.SpokenLists,()=>saved.SpokenLists),
+                (window.SmartFormat,()=>saved.SmartFormat),(window.SmartEdit,()=>saved.SmartEdit)})
+            {
+                if(!window.SettingsPage.IsAncestorOf(command) || command.ActualWidth<30) throw new Exception("Voice command missing from Settings");
+                foreach(bool value in new[]{true,false})
+                {
+                    command.IsChecked=value;
+                    command.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                    if(enabled()!=value) throw new Exception("Voice command switch did not update preferences");
+                }
+            }
             foreach(System.Windows.Controls.RadioButton option in window.Cleanup.Children)
                 if(option.IsChecked!=true && option.Foreground is SolidColorBrush brush && theme=="dark" &&
                    brush.Color.R+brush.Color.G+brush.Color.B<300) throw new Exception("Dark cleanup label on dark surface");
