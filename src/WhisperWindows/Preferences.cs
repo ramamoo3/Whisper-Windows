@@ -61,10 +61,10 @@ internal sealed class TextRules
             .Where(g=>g.Count()>=2).OrderByDescending(g=>g.Count()).Take(6).Select(g=>g.Key).ToArray();
     }
 
-    internal static string Cleanup(string text,int level)
+    internal static string Cleanup(string text,int level,string? language=null,int lean=0)
     {
         if(level==0) return text;
-        text=level==1 ? Notes.RemoveFillers(text) : Notes.Clean(text);
+        text=level==1 ? Notes.RemoveFillers(text,language,lean) : Notes.Clean(text,language,lean);
         if(level<3) return text;
         // Limit de-stuttering to repeated starts. Keep emphasis, numbers and negations.
         return Regex.Replace(text,@"(?i)\b(i|we|the|a|an|it|they|you|he|she)(?:,?\s+\1\b)+","$1");
@@ -216,17 +216,19 @@ public partial class MainWindow
         CutoffHint.Text=SaveSettings() ? "" : "Could not save this setting.";
     }
 
+    private static string CleanupAdvice(int level)=>level switch
+    {
+        1=>"Remove fillers such as “um” and “uh”.",
+        2=>"Remove fillers and short corrections like “Tuesday, sorry, no, Friday”.",
+        3=>"Also collapse repeated starts like “I, I”. Review wording before sharing.",
+        _=>"Keep fillers, corrections and repeated words."
+    };
+
     private void Cleanup_Changed(object sender,RoutedEventArgs e)
     {
         int level=Cleanup.Children.IndexOf((RadioButton)sender);
         if(level<0) return;
-        CleanupHint.Text=level switch
-        {
-            1=>"Remove fillers such as “um” and “uh”.",
-            2=>"Remove fillers and short corrections like “Tuesday, sorry, no, Friday”.",
-            3=>"Also collapse repeated starts like “I, I”. Review wording before sharing.",
-            _=>"Keep fillers, corrections and repeated words."
-        };
+        CleanupHint.Text=CleanupAdvice(level);
         if(_loadingPreferences) return;
         _settings.CleanupLevel=level;
         if(!SaveSettings()) CleanupHint.Text+=" Could not save this setting.";

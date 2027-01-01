@@ -75,6 +75,8 @@ public partial class MainWindow
         new("en","English"),new("ar","Arabic"),new("zh","Chinese (Mandarin)"),new("nl","Dutch"),
         new("fr","French"),new("de","German"),new("el","Greek"),new("it","Italian"),new("ja","Japanese"),
         new("ko","Korean"),new("pl","Polish"),new("pt","Portuguese"),new("es","Spanish"),new("vi","Vietnamese")];
+    internal static bool NanoSpeaks(string? code)=>CohereOptions.Any(x=>x.Code==code);
+
     private void CohereLanguage_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if(_settingMeeting || CohereLanguage.SelectedItem is not SpeechLocale language) return;
@@ -132,7 +134,9 @@ public partial class MainWindow
 
     private bool TourUsesNano=>TourModel.SelectedItem is SpeechChoice {Bundle:{} speech} && speech==MeetingBundle.Cohere ||
         TourAsr.SelectedItem is MeetingChoice {Bundle:{} meeting} && meeting==MeetingBundle.Cohere;
-    private void ShowTourLanguage()=>TourCohereRow.Visibility=_step==0 && TourUsesNano ? Visibility.Visible : Visibility.Collapsed;
+    // Ask only when the language chosen above doesn't already answer it.
+    private void ShowTourLanguage()=>TourCohereRow.Visibility=_step==LanguageStep && TourUsesNano &&
+        TourCohereLanguage.SelectedValue as string!=TourCode ? Visibility.Visible : Visibility.Collapsed;
 
     internal static string SummaryFolder(string models) => Path.Combine(models,"LocalSummaries");
     private string PrivateRoot => SummaryFolder(Models);
@@ -351,7 +355,7 @@ public partial class MainWindow
         {
             await _cleanupTask;
             if(tour && TourFolder.Text!=Folder) LocalSummary.CheckPath(TourFolder.Text,allowCloud:true);
-            if(tour && TourNotes.SelectedIndex<0) throw new IOException("Choose a Notes option on the recording step.");
+            if(tour && TourNotes.SelectedIndex<0) throw new IOException("Choose a recording preset in step 1, under Advanced choices.");
             if(folder!=null && !folder.Equals(Models,StringComparison.OrdinalIgnoreCase))
             {
                 await _releasing;
@@ -422,15 +426,9 @@ public partial class MainWindow
                 NoteStyle.SelectedIndex=TourNotes.SelectedIndex;
                 VoiceMode.SelectedIndex=TourVoice.SelectedIndex;
                 _settings.MeetingSpeech=(TourAsr.SelectedItem as MeetingChoice)?.Bundle?.Name;
-                if(TourUsesNano && TourCohereLanguage.SelectedValue is string lang) _settings.CohereLanguage=lang;
-                // Parakeet and Nano don't use this setting. Keep the saved
-                // choice for when the user switches back to another model.
-                if(_tourLanguage!=null && speech?.Bundle==null)
-                {
-                    _settings.Language=_tourLanguage;
-                    PlanLanguage.SelectedIndex=TourLanguages.SelectedIndex;
-                }
+                SaveTourLanguage(speech);
                 RefreshMeetingAsr();
+                if(TourCleanupLevel>=0) ((System.Windows.Controls.RadioButton)Cleanup.Children[TourCleanupLevel]).IsChecked=true;
                 StartupCheckbox.IsChecked=TourStartup.IsChecked;
                 if(_settings.StartAtLogin!=TourStartup.IsChecked) throw new IOException("Could not update launch at sign-in.");
                 if(!SaveSettings()) throw new IOException("Could not save preferences.");
@@ -447,7 +445,7 @@ public partial class MainWindow
             _setupCancel=null;
             TourNext.IsEnabled=TourBack.IsEnabled=TourStartup.IsEnabled=true;
             SkipTour.Content=_reviewingPlan?"Cancel":"Skip tour";
-            SkipTour.Visibility=_step==6 && !_reviewingPlan?Visibility.Collapsed:Visibility.Visible;
+            SkipTour.Visibility=_step==ReadyStep && !_reviewingPlan?Visibility.Collapsed:Visibility.Visible;
             if(!_closing)
             {
                 var nextState = SpeechReady ? before : State.SetupError;

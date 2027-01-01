@@ -6,7 +6,7 @@ Windows 11 x64 · [Install](INSTALLATION.md) · [Meeting notes](Meetings.md) · 
 
 Once the speech model is ready, choose how you want to use the recording. No calendar, meeting bot or subscription is required.
 
-![Record page with Voice memo, Import audio and dictation](images/v065-home.png)
+![Record page with Voice memo, Import audio and dictation](images/app-home.png)
 
 - **Capture a thought.** Choose **Voice memo**, speak, then stop. Only the microphone is recorded. You'll find the note in **Library** with a microphone icon. Choose **⋯ → Edit title…** to give it a searchable title. Search for **voice memo** to see all memos. This uses your dictation model and skips speaker analysis. Your meeting preset stays unchanged. When summaries are enabled, you get quick excerpts. If you have a local AI model, use **Summarize** later for a longer draft.
 - **Dictate into an app.** Put the cursor in a text field, hold **Win + Ctrl + .**, speak and release. For a draft in Whisper Windows, enable **Live preview** and choose **Record here**. A six-second window refreshes about every two seconds on a fast PC. Only the final pass copies or pastes. Try **Dictionary → Voice snippets** for reusable replies. Speak the entire trigger, such as “insert my office hours,” by itself.
@@ -14,26 +14,26 @@ Once the speech model is ready, choose how you want to use the recording. No cal
 
 ## From a meeting to a recap
 
-![Floating progress bar with elapsed time and Open note](images/v065-progress.png)
+![Floating progress bar with elapsed time and Open note](images/app-progress.png)
 
 1. For a new meeting with local AI enabled, select **Open note** as soon as the transcript and excerpts are ready. You can read them while the model works. **Skip summary** keeps the saved text. If you try to regenerate a draft and the job fails, the previous draft stays in place.
 2. In **Library**, click a citation to check a claim. Open the book icon and press **Ctrl+F** to search words or move through a speaker's turns. Correct names before sharing. **Export** creates a separate TXT, SRT or WebVTT file. Saved start times have one-second precision and end times are estimates.
 
-![Library in light mode with a timestamped source link and playback controls](images/v065-library.png)
+![Library in light mode with a timestamped source link and playback controls](images/app-library.png)
 
 3. Choose **Read summary aloud**, or use the arrow beside it to play one section such as **Action items**. Under **Voice**, choose an installed Microsoft desktop voice and speed for this session. You can pause, skip sections, resume or stop. Switching notes or starting a recording stops playback. The reader skips personal notes, citations, attendee lists and the full transcript. For a transcript-only file, first choose **Highlights** or **Summarize** with the corresponding option enabled in Settings.
 4. Choose **⋯ → Copy recap…** on an unchanged generated draft. Review and edit what will go on the clipboard. Edits here leave the saved file intact. The recap omits personal annotations, the attendee list, citations and the full transcript. Check for names, dates, tasks and verbatim quotes, which may include entire short turns.
 
-![Playing the last of three sections with pause and skip controls](images/v065-playback.png)
+![Playing the last of three sections with pause and skip controls](images/app-playback.png)
 
 5. Choose **⋯ → Tasks…** to add a follow-up or review suggestions from the generated draft. Check the owner and due date. **Save tasks** writes the checklist to the same Markdown file. Replacing the summary leaves it intact. The checklist stays out of read-aloud and copied recaps. The original action in the summary can still appear there.
 6. Filter **All notes** by **Open tasks**, **Meetings** or **Voice memos**. Press **Ctrl+F** to search within that filter. After a crash, you can keep one unfinished recording for later and recover another.
 
-![Follow-up tasks with separately selectable suggestions](images/v065-tasks.png)
+![Follow-up tasks with separately selectable suggestions](images/app-tasks.png)
 
 ## Find a setting
 
-![Seven searchable groups of settings](images/v065-settings.png)
+![Seven searchable groups of settings](images/app-settings.png)
 
 Use **Ctrl+F** in Settings and type a term such as “GPU”, “speaker”, “Cohere” or “remove model”. Press **Enter** for the first match. Click an **ⓘ** for a short explanation. **Alt+Left** returns to the index.
 
@@ -51,7 +51,7 @@ Switching between Whisper downloads already removes the previous verified Whispe
 
 ## How the recommendation works
 
-![PC recommendations in a CPU-only test window](images/v065-guide.png)
+![PC recommendations in a CPU-only test window](images/app-guide.png)
 
 Select **Settings → Speech → Recommend for my PC**. Choose your language coverage and priority. **Review setup** shows the proposed changes. **Cancel** leaves settings alone. The example above uses a CPU-only test window.
 
@@ -59,7 +59,7 @@ The guide checks the active device, available dedicated GPU memory, free RAM, pr
 
 | Priority | Behavior |
 | --- | --- |
-| Balanced | Prefer Cohere Nano for English. For other languages, prefer TheWhisper with enough GPU headroom, CPU Parakeet for compatible languages and Whisper Base on smaller PCs. Keep a compatible model that is already fast. With less than 3.5 GB available dedicated graphics memory, choose source excerpts. |
+| Balanced | Prefer Cohere Nano for English, and in the tour for any of its 14 languages. For other languages, prefer TheWhisper with enough GPU headroom, CPU Parakeet for compatible languages and Whisper Base on smaller PCs. Keep a compatible model that is already fast. With less than 3.5 GB available dedicated graphics memory, choose source excerpts. |
 | Quick dictation | Favor Cohere Nano, Parakeet or Whisper Base, Fast speakers and excerpts. |
 | Detailed meetings | Prefer Detailed speakers with at least 8 GB free RAM and eight logical processors. Consider local AI notes within the memory budget, including CPU generation. |
 | Small downloads | Choose Whisper Base, Fast speakers and excerpts. |
@@ -68,7 +68,7 @@ The guide checks the active device, available dedicated GPU memory, free RAM, pr
 
 One recognizer serves all modes by default. Applying a PC recommendation returns to this shared setup. To try a separate recognizer for completed recordings, choose **Settings → Speech → Meetings and imports → Cohere Transcribe 2**. Allow an initial 2.27 GB download. Cohere Transcribe 2 Nano is smaller at 518 MB, runs on CPU and needs you to choose **Audio language** before recording or importing. Memos, live captions and dictation keep using the primary model.
 
-![Choosing French audio for a final transcript using Cohere Nano](images/v065-cohere.png)
+![Choosing French audio for a final transcript using Cohere Nano](images/app-cohere.png)
 
 ## Privacy on a shared or work PC
 

@@ -13,16 +13,26 @@ internal static partial class Notes
     internal static readonly AsyncLocal<HttpClient?> PrivateClient = new();
     private static HttpClient Client => PrivateClient.Value ?? throw new InvalidOperationException("No local summary session.");
 
-    public static string RemoveFillers(string input)
+    public static string RemoveFillers(string input,string? language=null,int lean=0)
     {
-        var text = Regex.Replace(input,@"(?i)(?<!\w|\w-)(?:u+h+m*|u+m+|e+r+m+|a+h+m+)(?!\w|-\w)[, ]*", "");
+        bool? filler=null;
+        bool alone=input.Trim(' ','.',',','!','?','…').Equals("um",StringComparison.OrdinalIgnoreCase);
+        var text = Regex.Replace(input,@"(?i)(?<!\w|\w-)(?<sound>u+h+m*|u+m+|e+r+m+|a+h+m+)(?!\w|-\w)(?<after>[, ]*)",m=>
+        {
+            // A plain "um" is also a word in German, Portuguese and others.
+            if(!m.Groups["sound"].Value.Equals("um",StringComparison.OrdinalIgnoreCase)) return "";
+            if(filler??=EnglishText.UmIsFiller(input,language,lean)) return "";
+            bool unknown=language is null or "" or "auto";
+            bool paused=alone || m.Groups["after"].Value.Contains(',');
+            return unknown && paused && EnglishText.Score(input)==0 && lean>=0 ? "" : m.Value;
+        });
         text = Regex.Replace(text,@",[ \t]*([.?!])","$1");
         return Regex.Replace(text,@"[ \t]+([.,?!])","$1").Trim(' ', ',');
     }
 
-    public static string Clean(string input)
+    public static string Clean(string input,string? language=null,int lean=0)
     {
-        var text=RemoveFillers(input);
+        var text=RemoveFillers(input,language,lean);
         // A bare apology or "no" may be a separate thought. Only infer a
         // calendar correction when both sides are the same kind of date.
         const string weekday=@"(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day";

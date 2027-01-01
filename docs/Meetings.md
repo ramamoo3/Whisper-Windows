@@ -1,6 +1,6 @@
 # Recording and meeting notes
 
-Whisper Windows 0.69.0 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
+Whisper Windows 0.70.0 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
 
 | I want to… | Start here | Where the text goes |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ These are the default shortcuts. Change them in **Settings → Shortcuts**. To r
 
 On the floating recorder, select the bookmark icon to mark a moment. Open **Notes**, type a comment and press **Enter** or **Add**. **Undo** removes the last annotation. Submitted entries appear under **My notes**. The app checkpoints annotations for recovery, but a crash can lose unfinished text or the most recent change. Text you are still typing is saved if Windows shuts down normally. Your annotations stay outside the text sent to the summary model.
 
-**Settings → Meetings & memos → Stop and save after** sets a limit for new meetings and voice memos. Choose **Off** to stop manually. A quiet microphone warning does not end the recording. Check mute, the selected input and Windows microphone permissions.
+**Settings → Meetings & memos → Stop and save after** sets a limit for new meetings and voice memos. New installations start at 1 hour 30 minutes, and older profiles keep their setting. The recording is saved when it stops. Choose **Off** to stop manually. A quiet microphone warning does not end the recording. Check mute, the selected input and Windows microphone permissions.
 
 ### Voice memos and imports
 
@@ -63,7 +63,7 @@ The [PC guide](Compatibility.md) recommends one recognizer for all speech. After
 
 For a two-person podcast, choose **Record → Preset → Podcast**, then **Speakers → Up to 2** before starting or importing the file. Leave **Settings → Meetings & memos → Speaker labels** on **Auto** or select **Fast** or **Detailed**. A maximum limits numbered voices. It never forces a silent person to appear. In a long call, it also lets people who speak only briefly get their own label. Choose the number of people you expect. If a guest joins another episode, raise the limit or choose **Auto** again.
 
-![Podcast preset with a maximum of two speakers](images/v0651-podcast.png)
+![Podcast preset with a maximum of two speakers](images/app-podcast.png)
 
 The limit is saved separately for each preset on your PC. Imports use the selected preset. For a live meeting with two active tracks, the limit covers both tracks together. The app gives each speaking track one label when possible, then allocates the remaining labels by speech duration. Voices on different tracks are analyzed independently. A low limit can leave speech unidentified or group distinct people together. A voice memo skips speaker analysis.
 

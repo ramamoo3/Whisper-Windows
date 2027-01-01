@@ -691,9 +691,10 @@ static class Layout
             if(window.SampleArt.Preset!=FeedbackTheme.SnowGlobe || window.SampleArt.ActualHeight<32 ||
                 window.AnimationChoice.ActualWidth<130) throw new Exception("Theme preview missing");
             if(window.OverlayStyleChoice.Items.Count!=7 || window.OverlayStyleChoice.SelectedIndex!=(int)OverlayStyle.Studio ||
-                window.ProcessingThemeChoice.SelectedIndex!=MainWindow.IndicatorThemeIndex("TheOG") ||
-                window.OverlayPositionChoice.Items.Count!=3 || window.OverlayPositionChoice.SelectedIndex!=(int)OverlayPosition.Caret ||
-                !window.OverlayPreviewHint.Text.Contains("text box"))
+                window.ProcessingThemeChoice.SelectedIndex!=MainWindow.IndicatorThemeIndex("Match") ||
+                window.IndicatorThemeChoice.SelectedIndex!=MainWindow.IndicatorThemeIndex("Match") ||
+                window.OverlayPositionChoice.Items.Count!=3 || window.OverlayPositionChoice.SelectedIndex!=(int)OverlayPosition.BottomCenter ||
+                !window.OverlayPreviewHint.Text.Contains("bottom center"))
                 throw new Exception("Overlay position/style picker mismatch");
             if(window.BarSizeChoice.ActualWidth<130 || window.BarSizeLabel.Text!="100%") throw new Exception("Bar size slider missing");
             // Verify Indicator theme is completely independent from App theme:
@@ -774,8 +775,9 @@ static class Layout
             content.UpdateLayout();
             if(window.OverlayPreviewFrame.Width!=studioWidth || window.OverlayPreviewCustom.StylePreset!=OverlayStyle.Studio)
                 throw new Exception("Closing the style list did not restore the chosen style");
-            window.ProcessingThemeChoice.SelectedIndex=MainWindow.IndicatorThemeIndex("TheOG");
-            window.SetOverlayPositionSelection(OverlayPosition.Caret);
+            window.IndicatorThemeChoice.SelectedIndex=MainWindow.IndicatorThemeIndex("Match");
+            window.ProcessingThemeChoice.SelectedIndex=MainWindow.IndicatorThemeIndex("Match");
+            window.SetOverlayPositionSelection(OverlayPosition.BottomCenter);
             window.SettingsPage.ScrollToTop();
             window.AnimationChoice.SelectedIndex=0;
             window.DictionaryNav.IsChecked=true;
@@ -899,30 +901,85 @@ static class Layout
                 throw new Exception("Invalid summary picker");
             window.Suggestions.SelectedItem=window.Suggestions.Items.Cast<object>()
                 .Single(x=>x.ToString()!.Contains("Instruct 2507"));
-            if(!window.GetSummary.IsEnabled || !Equals(window.GetSummary.Content,"Download & use") || window.Advice.Text!="In use now · Transcript only")
+            if(!window.GetSummary.IsEnabled || !Equals(window.GetSummary.Content,"Download & use") || window.Advice.Text!="In use now · Source excerpts")
                 throw new Exception("Pending summary change is unreachable "+window.Advice.Text);
             Render("summary-change");
-            window.Suggestions.SelectedIndex=0;
+            window.Suggestions.SelectedIndex=1;
             window.HomePage.Visibility=Visibility.Visible;
             window.SettingsPage.Visibility=Visibility.Collapsed;
             window.PageTitle.Text="Record";
+            int level=saved.CleanupLevel, cutoff=saved.AutoCutoffMinutes;
+            (saved.CleanupLevel,saved.AutoCutoffMinutes)=(1,90);
             window.OpenTour();
-            for(int i=0;i<7;i++)
+            window.TourLanguages.SelectedValue="en";
+            window.ShowStep(MainWindow.CleanupStep);
+            Render("tour-first-cleanup");
+            if(((System.Windows.Controls.RadioButton)window.TourCleanup.Children[1]).IsChecked!=true) throw new Exception("Cleaning doesn't start on Light");
+            window.ShowStep(MainWindow.MeetingStep);
+            if(!window.TourDetail.Text.Contains("1 hour 30 min")) throw new Exception("The tour doesn't mention the recording limit");
+            (saved.CleanupLevel,saved.AutoCutoffMinutes)=(level,cutoff);
+            window.OpenTour();
+            window.TourLanguages.SelectedValue="en";
+            for(int i=0;i<=MainWindow.ReadyStep;i++)
             {
                 window.ShowStep(i);
                 Render("tour"+i);
                 if(window.TourNext.ActualWidth<50 || window.TourNext.ActualHeight<15) throw new Exception("Missing tour action");
+                if(window.StepText.Text!=$"Step {i+1} of 5") throw new Exception("Unexpected tour step "+window.StepText.Text);
             }
-            window.ShowStep(0);
-            if(window.TourCohereRow.Visibility!=Visibility.Collapsed) throw new Exception("Unexpected tour language");
-            window.TourModel.SelectedItem=SpeechChoice.Find(MeetingBundle.Cohere.Name);
+            if(!window.TourNotice.Text.Contains("Nano") || !window.TourNotice.Text.Contains("Source excerpts") || !window.TourNotice.Text.Contains("cleanup · Medium"))
+                throw new Exception("Unexpected tour defaults "+window.TourNotice.Text);
+            window.ShowStep(MainWindow.LanguageStep);
+            var nano=SpeechChoice.Find(MeetingBundle.Cohere.Name);
+            foreach(var code in new[]{"fr","ja","european","auto","en"})
+            {
+                window.TourLanguages.SelectedValue=code;
+                var speech=(SpeechChoice)window.TourModel.SelectedItem;
+                if(code.Length==2 ? speech!=nano || window.TourCohereLanguage.SelectedValue as string!=code : speech==nano)
+                    throw new Exception($"Unexpected speech model for {code}: {speech.Label}");
+                if(window.TourCohereRow.Visibility!=Visibility.Collapsed) throw new Exception("Asked for the language twice");
+                if(!window.TourPick.Text.Contains(speech.Label.Split(" · ")[0])) throw new Exception("The tour doesn't name its pick");
+            }
+            window.TourLanguages.SelectedValue="auto";
+            window.TourModel.SelectedItem=nano;
             if(window.TourCohereRow.Visibility!=Visibility.Visible) throw new Exception("Missing dictation language for Nano");
             Render("tour-nano");
+            window.TourAdvanced.IsExpanded=true;
+            Render("tour-advanced");
+            foreach(var choice in new System.Windows.Controls.ComboBox[]{window.TourModel,window.TourAsr,window.TourSummary,window.TourVoice,window.TourNotes})
+                if(choice.ActualWidth<200 || choice.SelectedItem==null) throw new Exception("Missing advanced choice "+choice.Name);
+            window.TourAdvanced.IsExpanded=false;
+            window.ShowStep(MainWindow.CleanupStep);
+            string[] cleaned=[MainWindow.CleanupSample,"I, I can meet on Tuesday, sorry, no, Friday.","I, I can meet on Friday.","I can meet on Friday."];
+            for(int i=3;i>=0;i--)
+            {
+                ((System.Windows.Controls.RadioButton)window.TourCleanup.Children[i]).IsChecked=true;
+                if(window.TourCleaned.Text!=cleaned[i]) throw new Exception("Cleaning example "+window.TourCleaned.Text);
+            }
+            ((System.Windows.Controls.RadioButton)window.TourCleanup.Children[1]).IsChecked=true;
+            if(saved.CleanupLevel==1) throw new Exception("The tour changed cleanup before it was applied");
+            window.ShowStep(MainWindow.MeetingStep);
+            if(window.TourAiPanel.Visibility==Visibility.Visible)
+            {
+                void Tick(bool on)
+                {
+                    window.TourAi.IsChecked=on;
+                    window.TourAi.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                }
+                if(window.TourAi.IsChecked==true) throw new Exception("AI summaries must start off");
+                Tick(true);
+                Render("tour-ai");
+                if(!window.TourSummary.SelectedItem.ToString()!.Contains(((Notes.Choice)window.TourAi.Tag).Name.Replace("llama.cpp · ","")))
+                    throw new Exception("The AI option chose another model");
+                Tick(false);
+                if(!window.TourSummary.SelectedItem.ToString()!.Contains("Source excerpts")) throw new Exception("Turning AI off lost the excerpts");
+            }
+            window.ShowStep(MainWindow.LanguageStep);
             window.TourModel.SelectedIndex=0;
             window.TourAsr.SelectedItem=MeetingChoice.Find(MeetingBundle.Cohere.Name);
             window.TourCohereLanguage.SelectedValue="ja";
             if(window.TourCohereRow.Visibility!=Visibility.Visible) throw new Exception("Missing meeting language for Nano");
-            window.ShowStep(6);
+            window.ShowStep(MainWindow.ReadyStep);
             if(!window.TourNotice.Text.Contains("Japanese") || window.TourCohereRow.Visibility!=Visibility.Collapsed)
                 throw new Exception("Missing audio language from Cohere review");
             window.TourAsr.SelectedIndex=0;
@@ -971,7 +1028,7 @@ static class Layout
             for(int i=0;i<50;i++)
             {
                 window.OpenTour();
-                for(int step=0;step<7;step++) window.ShowStep(step);
+                for(int step=0;step<=MainWindow.ReadyStep;step++) window.ShowStep(step);
             }
             GC.Collect();
             GC.WaitForPendingFinalizers();

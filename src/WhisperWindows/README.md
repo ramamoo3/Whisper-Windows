@@ -1,10 +1,10 @@
-# Whisper Windows · v0.69.0
+# Whisper Windows · v0.70.0
 
-**Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under **Settings → Speech** and quit from the tray before reopening. To use AI summaries again, select a local model in Meeting summaries.
+**Setup option** — Choose **Don’t use my graphics card** only if you had graphics problems. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under **Settings → Speech** and quit from the tray before reopening. To use AI summaries again, select a local model in Meeting summaries.
 
 ## Get started
 
-Choose a speech model in the first-launch tour. Whisper Base downloads about 141 MiB. TheWhisper Large v3 Turbo, the default, downloads about 547 MiB. Wait for **Ready to dictate**.
+Choose your language in the first-launch tour. The app picks a speech model for your PC. For 14 languages that is usually Cohere Transcribe 2 Nano, a 518 MB download. **Advanced choices** holds the other models, folders, speaker labels and summaries. Wait for **Ready to dictate**.
 
 Click a text field, hold **Win + Ctrl + .** while speaking, then release. If the app cannot confirm the paste target, use **Ctrl + V**. Click a shortcut in the tour or in **Settings → Shortcuts** and press the new combination. Press Esc to cancel.
 
@@ -60,15 +60,15 @@ Under **Settings → Speech**, choose TheWhisper, Cohere Transcribe 2 Nano, Para
 
 **Cohere Transcribe 2 Nano** runs on CPU. Choose the spoken language before recording or importing. This optional 518 MB download supports 14 languages. It gives times for speech chunks. Review names, fast speech and speaker changes. When it is only the meeting model, memos, live captions, dictation and Quick test still use the primary model.
 
-**Settings → Meetings & memos → Stop and save after** can stop and save a new meeting after 15 minutes to four hours. The floating bar counts down the final minute. The default is Off. Changes apply to the next recording. Imports are unaffected.
+**Settings → Meetings & memos → Stop and save after** can stop and save a new meeting after 15 minutes to four hours. The floating bar counts down the final minute. New installations start at 1 hour 30 minutes. Older profiles keep their setting. Changes apply to the next recording. Imports are unaffected.
 
 Right-click the tray icon for **Microphone**, **Cleanup** and **Open notes folder**. Choose the microphone before recording.
 
-**Cleanup** applies to dictations and meetings. **None** keeps the original wording, **Light** removes fillers, **Medium** also handles short explicit corrections, and **High** also collapses repeated starts. Learned spellings apply independently. Review important wording and names.
+**Cleanup** applies to dictations and meetings. New installations start with **Light**. **None** keeps the original wording, **Light** removes fillers, **Medium** also handles short explicit corrections, and **High** also collapses repeated starts. Learned spellings apply independently. Review important wording and names.
 
-Change your keys at any time under **Settings → Shortcuts**, or select the keys shown on Record. Turn on voice commands under **Settings → Dictation**. Try “create a list, one milk, two bread” or “first, milk, second, bread” for a numbered list, “new paragraph” for formatting or “scratch that” to undo the last sentence in the current recording. Each command has its own switch.
+Change your keys at any time under **Settings → Shortcuts**, or select the keys shown on Record. Choose voice commands under **Settings → Dictation**. Smart formatting and smart editing are on for new installations. Try “create a list, one milk, two bread” or “first, milk, second, bread” for a numbered list, “new paragraph” for formatting or “scratch that” to undo the last sentence in the current recording. Each command has its own switch. Spoken punctuation uses English commands. Rules that would change ordinary words in another language, such as “um” in German or “i” in Polish, apply only to English.
 
-The dictation indicator appears near your text cursor by default. The meeting bar starts at the bottom center of your main screen. Drag it to remember its location. **Check mic** indicates low input, which can also happen during a pause. **Check PC audio** means that no sound has played through the Windows default device for a few minutes. If you switch playback devices, the recording follows. If one source disconnects, the other keeps recording. The PC stays awake while recording and transcribing, but closing the lid can still put it to sleep. Some laptops may also sleep on battery.
+The dictation indicator appears at the bottom center of your screen by default. Older profiles keep their position. The meeting bar starts at the bottom center of your main screen. Drag it to remember its location. **Check mic** indicates low input, which can also happen during a pause. **Check PC audio** means that no sound has played through the Windows default device for a few minutes. If you switch playback devices, the recording follows. If one source disconnects, the other keeps recording. The PC stays awake while recording and transcribing, but closing the lid can still put it to sleep. Some laptops may also sleep on battery.
 
 **Analytics** shows 30 days of local counts and durations. Disable counting or reset totals there. **Settings → App & updates → Settings backup** exports a readable JSON file with learned spellings, shortcuts, and appearance, text, language, transcript and privacy preferences. Keep it private. Restoring replaces these preferences after confirmation. Presets, speaker settings, the summary choice, snippets, model files, device and folder choices, launch settings, activity totals and notes stay on the current machine. See **Help & docs** for storage and uninstall instructions.
 

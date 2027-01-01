@@ -1,5 +1,7 @@
 #Requires -Version 7
-param([switch]$Verify, [switch]$KeepIntermediates)
+# -Signer names a script that signs the files passed to its -Path parameter.
+# Releases use scripts/Sign-Files.ps1. Without it, the build is unsigned.
+param([switch]$Verify, [switch]$KeepIntermediates, [string]$Signer)
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -36,6 +38,20 @@ function Reset-GeneratedDirectory([string]$Path, [switch]$RemoveOnly) {
     if (!$RemoveOnly) { New-Item -ItemType Directory -Path $fullPath -Force | Out-Null }
 }
 
+# Each file is packed into the next one, so it must be signed before that
+# happens. Signing a file later would break the checksum of its container.
+function Add-Signature([string[]]$Files) {
+    if (!$Signer) { return }
+    & $Signer -Path $Files
+    foreach ($file in $Files) {
+        $signature = Get-AuthenticodeSignature -LiteralPath $file
+        if ($null -eq $signature.SignerCertificate -or $signature.Status -in @('NotSigned','HashMismatch')) {
+            throw "The file was not signed correctly: $file ($($signature.Status))"
+        }
+    }
+}
+
+if ($Signer) { $Signer = (Resolve-Path -LiteralPath $Signer).Path }
 New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
 Reset-GeneratedDirectory $publish
 Reset-GeneratedDirectory $setupOutput
@@ -67,6 +83,8 @@ foreach ($relative in @('win-arm64', 'win-x86', 'vulkan\linux-x64')) {
         Remove-Item -LiteralPath $resolved -Recurse -Force
     }
 }
+
+Add-Signature @((Join-Path $publish 'WhisperWindows.exe'), (Join-Path $publish 'WhisperWindows.dll'))
 
 # Embed only the published payload paths. The uninstaller never recursively
 # deletes an installation or a user-selected notes folder.
@@ -109,7 +127,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Setup did not compile.' }
 
 $builtSetup = Join-Path $setupOutput 'WhisperWindowsSetup.exe'
 if (!(Test-Path -LiteralPath $builtSetup)) { throw 'The setup executable was not created.' }
+Add-Signature $builtSetup
 & (Join-Path $PSScriptRoot 'Build-Launcher.ps1') -Output $setupOutput -Package $package -Installer $installer
+Add-Signature $installer
 
 if ($Verify) {
     $version=(Get-Item -LiteralPath $installer).VersionInfo.ProductVersion

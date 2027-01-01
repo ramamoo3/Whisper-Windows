@@ -22,6 +22,22 @@ internal static class PcGuideChecks
             Balanced(cpu,LanguageGroup.English,avx:false).Speech.Name=="ggml-base.bin" &&
             Balanced(cpu,LanguageGroup.European,avx:false).Speech.Name=="ggml-base.bin",
             "English uses Nano, other European speech uses Parakeet, and both need AVX2");
+        PcPlan Small(LanguageGroup language,string? code,int threads=4,double ram=2.5)=>
+            PcPlan.Choose(cpu,ram,threads,true,language,Priority.Balanced,code:code);
+        check(Small(LanguageGroup.English,"en").Speech.Bundle==MeetingBundle.Cohere && Small(LanguageGroup.European,"fr").Speech.Bundle==MeetingBundle.Cohere &&
+            Small(LanguageGroup.Mixed,"ja").Speech.Bundle==MeetingBundle.Cohere && Small(LanguageGroup.European,"european").Speech.Name=="ggml-base.bin" &&
+            Small(LanguageGroup.English,"en",threads:2).Speech.Name=="ggml-base.bin" && Small(LanguageGroup.English,"en",ram:1.5).Speech.Name=="ggml-base.bin" &&
+            Small(LanguageGroup.English,"en",ram:double.NaN).Speech.Name=="ggml-base.bin" && Small(LanguageGroup.English,"en") is {Summary:null,Voice:1},
+            "small PCs get Nano for its 14 languages and Base otherwise");
+        check(PcPlan.Choose(gpu,16,8,true,LanguageGroup.Mixed,Priority.Balanced,code:"ja").Speech.Bundle==MeetingBundle.Cohere &&
+            PcPlan.Choose(gpu,16,8,true,LanguageGroup.Mixed,Priority.Balanced,code:"auto").Speech.Whisper==ModelFile.TheWhisper,
+            "a named Nano language gets Nano and a mix gets a multilingual model");
+        check(PcPlan.Choose(cpu,16,8,true,LanguageGroup.English,Priority.Meetings).Summary==LocalSummary.Downloads[4] &&
+            PcPlan.Choose(cpu,6.5,4,true,LanguageGroup.English,Priority.Meetings).Summary==LocalSummary.Downloads[7] &&
+            PcPlan.Choose(cpu,5,4,true,LanguageGroup.English,Priority.Meetings).Summary==LocalSummary.Downloads[0] &&
+            PcPlan.Choose(shared,16,8,true,LanguageGroup.English,Priority.Meetings).Summary==LocalSummary.Downloads[4],
+            "PCs without a dedicated graphics card are offered Gemma 4 E2B when it fits");
+        check(Balanced(cpu,LanguageGroup.English).SpeechReason=="Fewest mistakes in our English test. Runs on CPU.","the tour explains only the speech model");
         check(PcPlan.Group("es")==LanguageGroup.European && PcPlan.Group("hi")==LanguageGroup.Mixed &&
             PcPlan.Group("auto")==LanguageGroup.Mixed && PcPlan.Group("en")==LanguageGroup.English,"language routing");
         foreach(var priority in Enum.GetValues<Priority>())

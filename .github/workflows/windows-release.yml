@@ -15,6 +15,14 @@ jobs:
   package:
     name: Build the Windows installer
     runs-on: windows-latest
+    # Releases and manual runs are signed once the variables in docs/Signing.md
+    # are set. Azure accepts only jobs that use the "signing" environment.
+    environment: ${{ vars.SIGNING_ACCOUNT && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && 'signing' || '' }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SIGN: ${{ vars.SIGNING_ACCOUNT && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -40,11 +48,35 @@ jobs:
         shell: pwsh
         run: dotnet run --no-build --project tests/Checks -- --speaker-ci
 
-      - name: Build, verify and clean up the self-contained setup
+      - name: Sign in to Azure for code signing
+        if: env.SIGN == 'true'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      # The GitHub sign-in expires within minutes. Get the longer-lived signing
+      # token now, so a slow build can still sign, and stop early if access is wrong.
+      - name: Check access to the signing service
+        if: env.SIGN == 'true'
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          ./scripts/Build-Setup.ps1 -Verify
+          az account get-access-token --resource https://codesigning.azure.net --output none
+
+      - name: Build, verify and clean up the self-contained setup
+        shell: pwsh
+        env:
+          SIGNING_ENDPOINT: ${{ vars.SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.SIGNING_ACCOUNT }}
+          SIGNING_PROFILE: ${{ vars.SIGNING_PROFILE }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $build = @{ Verify = $true }
+          if ($env:SIGN -eq 'true') { $build.Signer = './scripts/Sign-Files.ps1' }
+          else { Write-Host '::notice::This installer is not signed.' }
+          ./scripts/Build-Setup.ps1 @build
           if ((Test-Path 'artifacts/publish') -or (Test-Path 'artifacts/setup') -or (Test-Path 'artifacts/WhisperWindows.zip')) {
             throw 'Temporary installer outputs were not cleaned up.'
           }

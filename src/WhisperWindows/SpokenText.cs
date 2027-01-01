@@ -21,9 +21,10 @@ internal static class SpokenText
     private static readonly Regex Ordinals=new(
         @"(?i)(?:^|(?<=[.!?:;,\n]))\s*(?:number\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|one|two|three|four|five|six|seven|eight|nine|ten)[,:.)]?\s+");
 
-    internal static string Apply(string input,bool lists,bool format,bool edit)
+    internal static string Apply(string input,bool lists,bool format,bool edit,string? language=null)
     {
         if(!lists && !format && !edit) return input;
+        int english=EnglishText.Score(input,language);
         if(edit)
             input=Regex.Replace(input,@"(?i)(?<![\w.,])\d{1,3}(?:,\d{3})*(?:\.\d+)?,?\s+(?:actually|make that),?\s+(?=\d+\b)","");
         string result="";
@@ -45,7 +46,7 @@ internal static class SpokenText
             }
             else if(inList && cmd=="next item") insert=number==0 ? "\n• " : $"\n{++number}. ";
             else if(inList && cmd.StartsWith("end ")) { inList=false; insert="\n"; }
-            else if(format)
+            else if(format && (cmd!="comma" || english>=0))
                 insert=cmd switch
                 {
                     "new paragraph"=>"\n\n", "new line"=>"\n", "question mark"=>"? ",
@@ -82,10 +83,11 @@ internal static class SpokenText
         if(format)
         {
             result=Regex.Replace(result,@"[ \t]+([,.;:!?])","$1");
-            result=Regex.Replace(result,@"(?i)(?<![.@])\bi\b(?![.@])","I");
+            if(english>0) result=Regex.Replace(result,@"(?i)(?<![.@])\bi\b(?![.@])","I");
             result=Regex.Replace(result,@"(?i)\b([a-z0-9-]+) dot (com|org|net|edu|gov|io|ai|co|dev)\b","$1.$2");
             result=Regex.Replace(result,@"(?i)\b(?!(?:look|looking|looked|work|working|worked|live|living|lived|stay|staying|stayed|meet|meeting|met|arrive|arriving|arrived|start|starting|started|stop|stopping|stopped|check|checking|checked|point|pointing|pointed|aim|aiming|aimed|be|is|are|was|were|been|here|there|back|down|up|over|out|available|hosted|found|seen|posted|published|listed|go|going|visit|visiting|me|us|you|him|her|it|them|they|we|he|she|this|that|these|those|more|online|now|today|everything|everyone|anyone|details|page|site|website|only|also|just|directly|again|and|or|not|read|look|see)\b)([\w.+-]+) at ([a-z0-9-]+\.(?:com|org|net|edu|gov|io|ai|co|dev))\b","$1@$2");
-            result=Regex.Replace(result,@"(?i)\b((?:1[0-2]|[1-9])(?::[0-5]\d)?)\s*([ap])\.?\s*m(?:\.(?=\s+[a-z])|\b)",
+            // German also writes "um 5 am Montag".
+            if(english>=0) result=Regex.Replace(result,@"(?i)\b((?:1[0-2]|[1-9])(?::[0-5]\d)?)\s*([ap])\.?\s*m(?:\.(?=\s+[a-z])|\b)",
                 m=>m.Groups[1].Value+" "+m.Groups[2].Value.ToUpperInvariant()+"M");
             result=Regex.Replace(result,@"(?m)(?:^|(?<=[.!?]) +)(?:• |\d+\. )?(?!\S+@|\w+\.[a-z]{2})[a-z]",
                 m=>m.Value[..^1]+char.ToUpperInvariant(m.Value[^1]));

@@ -519,6 +519,7 @@ internal sealed class Meeting : IDisposable
         var rows=new List<(double Time,string Text)>();
         var next=new long[names.Length];
         var tails=new string[names.Length];
+        int english=0;
         var repeats=new (string Key,string Label,double End,int Count)[names.Length];
         try
         {
@@ -565,7 +566,8 @@ internal sealed class Meeting : IDisposable
                                 repeats[i]=(key,part.Label,part.End,count);
                                 if(count>1 && TextRules.IsRepeatedLoop(key,count)) continue;
                             }
-                            var speech=TextRules.Cleanup(text,cleanup);
+                            english=Math.Clamp(english+EnglishText.Score(text),-50,50);
+                            var speech=TextRules.Cleanup(text,cleanup,null,english);
                             if(cleanup!=0 && !TranscriptClipboard.HasWords(speech)) continue;
                             if(rules!=null) speech=rules.Correct(speech);
                             var time=TimeSpan.FromSeconds(Math.Max(0,part.Start));

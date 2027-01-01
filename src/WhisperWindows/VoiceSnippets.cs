@@ -53,12 +53,12 @@ internal static class VoiceSnippets
         return null;
     }
 
-    internal static (string Text,bool IsSnippet) Format(string raw,MainWindow.UserSettings settings)
+    internal static (string Text,bool IsSnippet) Format(string raw,MainWindow.UserSettings settings,string? language=null)
     {
         if(settings.Snippets.Count>0 && settings.Snippets.TryGetValue(Key(raw),out var expansion))
             return (expansion,true);
-        var text=TextRules.Cleanup(raw,settings.CleanupLevel);
-        text=SpokenText.Apply(text,settings.SpokenLists,settings.SmartFormat,settings.SmartEdit);
+        var text=TextRules.Cleanup(raw,settings.CleanupLevel,language);
+        text=SpokenText.Apply(text,settings.SpokenLists,settings.SmartFormat,settings.SmartEdit,language);
         return (new TextRules(settings.Spellings).Correct(text),false);
     }
 

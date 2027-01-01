@@ -15,6 +15,9 @@ internal enum Priority { Balanced, Dictation, Meetings, Compact }
 // One recognizer for every mode avoids loading a second copy for meeting transcripts.
 internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summary, string Reason, string? Blocker=null)
 {
+    // The reason for the speech model alone.
+    internal string SpeechReason {get;init;}=Reason;
+
     internal static LanguageGroup Group(string? code)=>code?.Trim().ToLowerInvariant() switch
     {
         "en"=>LanguageGroup.English,
@@ -23,17 +26,19 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
         _=>LanguageGroup.Mixed
     };
 
-    // Nano covers only part of the European group and can't detect a language.
-    internal static bool Supports(SpeechChoice model,LanguageGroup language)=>
-        language==LanguageGroup.English || (model.Whisper==null ?
-            language==LanguageGroup.European && model.Bundle==MeetingBundle.Parakeet : !SpeechLanguage.EnglishOnly(model.Name));
+    // Nano covers only part of the European group and can't detect a language,
+    // so it needs the exact one.
+    internal static bool Supports(SpeechChoice model,LanguageGroup language,string? code=null)=>
+        language==LanguageGroup.English || (model.Bundle==MeetingBundle.Cohere ? MainWindow.NanoSpeaks(code) :
+            model.Whisper==null ? language==LanguageGroup.European && model.Bundle==MeetingBundle.Parakeet :
+            !SpeechLanguage.EnglishOnly(model.Name));
 
     internal string Language(LanguageGroup language,string? current)=>Speech.Bundle==MeetingBundle.Parakeet ? "auto" :
         language==LanguageGroup.English ? "en" :
         Group(current)==language ? SpeechLanguage.Resolve(Speech.Name,current) : "auto";
 
     internal static PcPlan Choose(SpeechDevice device,double free,int threads,bool avx2,LanguageGroup languages,
-        Priority goal,string? current=null,double? cost=null)
+        Priority goal,string? current=null,double? cost=null,string? code=null)
     {
         bool english=languages==LanguageGroup.English;
         bool light=!double.IsFinite(free) || free<5 || threads<4;
@@ -43,26 +48,28 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
         var small=ModelFile.Speech[4];
         var large=ModelFile.TheWhisper;
         bool roomy=avx2 && !light && threads>=6 && free>=6;
-        bool nano=roomy && english;
+        // Nano peaked at 0.7 GB of memory and took 0.7 s for eight seconds of speech
+        // when limited to four threads, so it also suits small PCs.
+        bool nano=avx2 && threads>=4 && double.IsFinite(free) && free>=2 && (english || MainWindow.NanoSpeaks(code));
         bool parakeet=roomy && languages!=LanguageGroup.Mixed;
         // Keep a fast listed model. Suggest a listed one in place of a retired one.
         var active=SpeechChoice.All.FirstOrDefault(m=>m.Name==current);
         var measured=current==null ? null : SpeechChoice.Find(current);
         SpeechChoice speech;
         string reason;
-        if(light || compact)
+        if(compact || light && !nano)
         {
             speech=new(small);
             reason=compact?"Smallest download. Expect more missed words.":"Base leaves more room for other apps.";
         }
         else if(goal==Priority.Balanced && cost is >0 and <=.25 && active!=null &&
-            Supports(active,languages) && (active.Whisper!=null || roomy))
+            Supports(active,languages,code) && (active.Whisper!=null || roomy || nano && active.Bundle==MeetingBundle.Cohere))
         {
             speech=active;
             reason="Keep your current model. It’s fast on this PC.";
         }
         else if(slow && measured!=null && measured.Bytes<150_000_000 &&
-            Supports(measured,languages) && goal!=Priority.Meetings)
+            Supports(measured,languages,code) && goal!=Priority.Meetings)
         {
             // Do not suggest a larger model when even the smallest is struggling.
             speech=measured;
@@ -71,7 +78,8 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
         else if(nano && !(slow && current==MeetingBundle.Cohere.Name))
         {
             speech=new(null,MeetingBundle.Cohere);
-            reason="Fewest mistakes in our English test. Runs on CPU.";
+            reason=english ? "Fewest mistakes in our English test. Runs on CPU." :
+                "Small and quick. Runs without a graphics card.";
         }
         else if(gpu && !(slow && current==large.Name) && (goal!=Priority.Dictation || !parakeet))
         {
@@ -90,6 +98,7 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
                 "Smaller models need less processing time.";
         }
 
+        string speechReason=reason;
         int voice=!compact && !light && goal!=Priority.Dictation && free>=8 && threads>=8 ? 2 : 1;
         Notes.Choice? notes=null;
         if(avx2 && !compact && !light && goal!=Priority.Dictation && (goal==Priority.Meetings || device.Budget>=3_500_000_000))
@@ -106,7 +115,7 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
         if(notes==null && goal==Priority.Meetings) reason+=" AI notes need more resources.";
         string? blocker=!avx2 ? "This CPU lacks AVX2. The bundled runtime may be incompatible. Check compatibility before choosing a model manually." :
             free is >0 and <1 ? "Less than 1 GB of RAM is available. Close other apps and refresh." : null;
-        return new(speech,voice,notes,reason,blocker);
+        return new(speech,voice,notes,reason,blocker) {SpeechReason=speechReason};
     }
 
     private long SpeechBytes=>Speech.Bytes;
@@ -132,7 +141,8 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
         var best=smaller;
         if(ModelFile.Speech[4].Size<SpeechBytes)
         {
-            var next=smaller with {Speech=new(ModelFile.Speech[4]),Reason="Low disk space. This smaller model leaves room for recordings."};
+            const string small="Low disk space. This smaller model leaves room for recordings.";
+            var next=smaller with {Speech=new(ModelFile.Speech[4]),Reason=small,SpeechReason=small};
             if(Required(next)<Required(best)) best=next;
             if(disk>=Required(next)) return next;
         }
@@ -185,10 +195,10 @@ public partial class MainWindow
     private double? RecentCost=>HasSample ? _sampleCost!.Cost : (_settings.CountUsage && _speechCosts.Count>=3 ?
         _speechCosts.Order().ElementAt(_speechCosts.Count/2) : null);
 
-    private PcPlan Suggest(LanguageGroup language,Priority goal,SpeechDevice device,double free)
+    private PcPlan Suggest(LanguageGroup language,Priority goal,SpeechDevice device,double free,string? code=null)
     {
         var plan=PcPlan.Choose(device,free,Environment.ProcessorCount,System.Runtime.Intrinsics.X86.Avx2.IsSupported,
-            language,goal,_settings.Speech,RecentCost);
+            language,goal,_settings.Speech,RecentCost,code);
         if(_layoutOnly) return plan;
         try
         {
@@ -201,8 +211,16 @@ public partial class MainWindow
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException) { return plan; }
     }
 
-    private Notes.Choice? BalancedSummary()=>Suggest(PcPlan.Group(RecognitionLanguage),Priority.Balanced,Snapshot(),Notes.FreeGB())
-        is {Blocker:null} plan ? plan.Summary : null;
+    // The AI model to offer on this PC. Source excerpts stay the default, so a
+    // PC without a graphics card can still get a suggestion it can run.
+    private Notes.Choice? SuggestedSummary()
+    {
+        var device=Snapshot();
+        double free=Notes.FreeGB();
+        return new[]{Priority.Balanced,Priority.Meetings}
+            .Select(goal=>Suggest(PcPlan.Group(RecognitionLanguage),goal,device,free))
+            .FirstOrDefault(plan=>plan is {Blocker:null,Summary:not null})?.Summary;
+    }
 
     private SpeechDevice Snapshot()
     {
@@ -251,16 +269,15 @@ public partial class MainWindow
         TourSummary.SelectedItem=TourSummary.Items.Cast<SummaryOption>().First(o=>o.Choice==plan.Summary &&
             o.Excerpts==(plan.Summary==null));
         _tourLanguage=plan.Language(language,_settings.Language);
+        _toldLanguage=false;
         if(plan.Speech.Bundle==MeetingBundle.Cohere) TourCohereLanguage.SelectedValue=_tourLanguage;
     }
 
     private void RecommendTour_Click(object sender,RoutedEventArgs e)
     {
-        var language=(LanguageGroup)TourLanguages.SelectedIndex;
-        var plan=Suggest(language,Priority.Balanced,Snapshot(),Notes.FreeGB());
-        if(plan.Blocker!=null) { TourDetail.Text=plan.Blocker; return; }
-        StagePlan(plan,language);
-        TourDetail.Text=plan.Details+". "+plan.Reason;
+        TourAsr.SelectedIndex=0;
+        PickForThisPc();
+        ShowTourPick();
     }
 
     private void ReviewPlan_Click(object sender,RoutedEventArgs e)
@@ -276,9 +293,13 @@ public partial class MainWindow
         }
         OpenTour();
         _reviewingPlan=true;
-        TourLanguages.SelectedIndex=PlanLanguage.SelectedIndex;
-        StagePlan(plan,(LanguageGroup)PlanLanguage.SelectedIndex);
-        ShowStep(6);
+        var language=(LanguageGroup)PlanLanguage.SelectedIndex;
+        _openingTour=true;
+        if(TourGroup!=language) TourLanguages.SelectedValue=language switch
+            {LanguageGroup.English=>"en",LanguageGroup.European=>OtherEuropean,_=>AnyLanguage};
+        _openingTour=false;
+        StagePlan(plan,language);
+        ShowStep(ReadyStep);
     }
 
     // Two independent processors, one decoded sample. Keep the cold first pass

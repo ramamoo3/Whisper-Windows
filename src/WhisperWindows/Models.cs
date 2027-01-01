@@ -191,9 +191,10 @@ internal sealed record SpeechChoice(ModelFile? Whisper,MeetingBundle? Bundle=nul
     public string Label=>Whisper==null ? Bundle!.Label : Whisper==ModelFile.TheWhisper ? Whisper.Label : "Whisper "+Whisper.Label;
     internal string Name=>Whisper?.Name??Bundle!.Name;
     internal long Bytes=>Whisper?.Size??Bundle!.Files.Sum(f=>f.Size);
-    internal string Hint=>this switch
+    internal string Hint=>Detail+(Bundle==MeetingBundle.Cohere ? " Set Spoken language after switching." : "");
+    internal string Detail=>this switch
     {
-        {Bundle:{} b} when b==MeetingBundle.Cohere=>"14 languages · CPU · 520 MB including voice detection. Set Spoken language after switching.",
+        {Bundle:{} b} when b==MeetingBundle.Cohere=>"14 languages · CPU · 520 MB including voice detection.",
         {Bundle:not null}=>"25 European languages · CPU · 700 MB including voice detection.",
         {Whisper:{} w} when w==ModelFile.TheWhisper=>"39 languages. Whisper Large v3 Turbo covers more. Switching Whisper models replaces the previous download.",
         _=>"Switching Whisper models replaces the previous download."

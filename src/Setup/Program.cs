@@ -82,14 +82,14 @@ internal static class Program
             };
             var cpu = new CheckBox
             {
-                Text = "Use CPU transcription and source excerpts",
+                Text = "Don\u2019t use my graphics card (only if you had problems)",
                 AutoSize = true, Location = new Point(24, 124), TabIndex = 1
             };
             var begin = new Button { Text = "Install", Location = new Point(316, 164), Size = new Size(92, 32), TabIndex = 2 };
             var cancel = new Button { Text = "Cancel", Location = new Point(216, 164), Size = new Size(92, 32), TabIndex = 3 };
             dialog.Controls.Add(new Label
             {
-                Text = "Installs for this Windows account. Speech models download when you choose them.",
+                Text = "A short setup follows. It picks a speech model for this PC and downloads it once.",
                 Location = new Point(24, 54), Size = new Size(392, 34)
             });
             dialog.Controls.AddRange([desktop, cpu, begin, cancel]);
@@ -235,7 +235,7 @@ internal static class Program
     {
         if (HasVcRedist()) return;
         var ask = MessageBox.Show(dialog,
-            "Whisper Windows requires the Microsoft Visual C++ 2015\u20132022 Redistributable (x64).\n\nInstall it automatically now using Windows Package Manager (winget)?",
+            "Whisper Windows needs a free Microsoft component that isn\u2019t on this PC yet: the Visual C++ Redistributable (x64).\n\nInstall it now?",
             Title, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
         if (ask == DialogResult.Yes)
         {
@@ -269,7 +269,7 @@ internal static class Program
         if (!HasVcRedist())
         {
             var dl = MessageBox.Show(dialog,
-                "The Visual C++ 2015\u20132022 Redistributable (x64) was not detected.\n\nOpen Microsoft\u2019s official download page in your browser? You can still finish setup now and install it before launching Whisper Windows.",
+                "The Microsoft Visual C++ Redistributable (x64) is still missing. Whisper Windows needs it to work.\n\nDownload it from Microsoft in your browser? Open the download to install it. Setup will finish in the meantime.",
                 Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
             if (dl == DialogResult.Yes)
             {

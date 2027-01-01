@@ -136,7 +136,7 @@ public partial class MainWindow : Window
         _changingSources=false;
         InitAnimations(layoutOnly);
         // The theme gives these sections small corners. Match the cards around them.
-        foreach(var section in new[]{HardwareGuide,ModelDownloads,AppDataSection})
+        foreach(var section in new[]{HardwareGuide,ModelDownloads,AppDataSection,TourAdvanced})
         {
             section.SetValue(Border.CornerRadiusProperty,new CornerRadius(12));
             section.Expanded+=(_,_)=>section.SetValue(Border.CornerRadiusProperty,new CornerRadius(12,12,0,0));
@@ -918,7 +918,7 @@ public partial class MainWindow : Window
                 ShowHardwareGuide();
             }
             var raw=transcript;
-            var formatted=VoiceSnippets.Format(raw,_settings);
+            var formatted=VoiceSnippets.Format(raw,_settings,PrimaryParakeet ? null : RecognitionLanguage);
             bool snippet=formatted.IsSnippet;
             transcript=formatted.Text;
             if (!snippet && !TranscriptClipboard.HasWords(transcript))
@@ -1140,7 +1140,7 @@ public partial class MainWindow : Window
     {
         _lastShortcutKey = shortcut.Key;
         bool tour = Tour.Visibility == Visibility.Visible;
-        bool meeting = tour ? _step == 2 : _listening == MeetingKeys;
+        bool meeting = tour ? _step == MeetingStep : _listening == MeetingKeys;
         if (!shortcut.IsValid)
         {
             ShowShortcutWarning("Use Win, Ctrl or Alt with a letter, number, punctuation key or F1–F11.");
@@ -1182,7 +1182,7 @@ public partial class MainWindow : Window
     private void ShowShortcutWarning(string text)
     {
         if (_listening != null) _listening.Text = "Try again…";
-        if (Tour.Visibility == Visibility.Visible && _step is 1 or 2)
+        if (Tour.Visibility == Visibility.Visible && _step is DictationStep or MeetingStep)
         {
             TourKeyWarning.Text = text;
             TourKeyWarning.Visibility = Visibility.Visible;
@@ -1544,22 +1544,30 @@ public partial class MainWindow : Window
         public string Animation { get; set; } = "Default";
         public string Appearance { get; set; } = "System";
         public string OverlayStyle { get; set; } = "Studio";
-        public string OverlayPosition { get; set; } = "Caret";
+        public string OverlayPosition { get; set; } = "BottomCenter";
         // Percent of the normal size, for the dictation and recording bars.
         public int BarSize { get; set; } = 100;
-        public string IndicatorTheme { get; set; } = "Default";
-        public string ProcessingTheme { get; set; } = "TheOG";
+        public string IndicatorTheme { get; set; } = "Match";
+        public string ProcessingTheme { get; set; } = "Match";
         public BarPlacement? MeetingPosition { get; set; }
         public bool CountUsage { get; set; } = true;
         public List<UsageDay> ActivityDays { get; set; } = [];
         public bool SpokenLists { get; set; }
-        public bool SmartFormat { get; set; }
-        public bool SmartEdit { get; set; }
+        public bool SmartFormat { get; set; } = true;
+        public bool SmartEdit { get; set; } = true;
         internal const int DefaultIdleMinutes=5;
         public int IdleMinutes {get;set;}=DefaultIdleMinutes;
-        // A saved profile from before idle unloading kept its model resident.
-        // An explicit field, including zero, overwrites this migration value.
-        void System.Text.Json.Serialization.IJsonOnDeserializing.OnDeserializing()=>IdleMinutes=0;
+        // The values above are for new installations. A saved profile that never
+        // named one of these settings keeps what it had when it was written.
+        // An explicit field, including zero, overwrites these values.
+        void System.Text.Json.Serialization.IJsonOnDeserializing.OnDeserializing()
+        {
+            IdleMinutes=AutoCutoffMinutes=CleanupLevel=0;
+            OverlayPosition="Caret";
+            IndicatorTheme="Default";
+            ProcessingTheme="TheOG";
+            SmartFormat=SmartEdit=DirectType=Excerpts=false;
+        }
         public bool FollowCursor {get;set;}
         public bool CompactIndicator {get;set;}
 
@@ -1569,8 +1577,8 @@ public partial class MainWindow : Window
             if (CompactIndicator) { OverlayStyle = "Frosted"; IndicatorTheme = "TheOG"; }
             FollowCursor = CompactIndicator = false;
         }
-        public int AutoCutoffMinutes {get;set;}
-        public int CleanupLevel { get; set; }
+        public int AutoCutoffMinutes {get;set;}=90;
+        public int CleanupLevel { get; set; } = 1;
         public Dictionary<string,string> Spellings { get; set; } = [];
         public Dictionary<string,string> Snippets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public bool Clean { get; set; }
@@ -1587,14 +1595,14 @@ public partial class MainWindow : Window
             else (SpeakerLimits??=[])[preset]=value;
         }
         public int Template { get; set; }
-        public bool Excerpts { get; set; }
+        public bool Excerpts { get; set; } = true;
         public string? ModelFolder { get; set; }
         public string? ManagedId { get; set; }
         public bool DetectSpeakers { get; set; } = true;
         public bool MeetingPC { get; set; } = true;
         public bool Persist { get; set; }
         public bool StartAtLogin { get; set; }
-        public bool DirectType { get; set; }
+        public bool DirectType { get; set; } = true;
     }
 
     private sealed class Capture : IDisposable

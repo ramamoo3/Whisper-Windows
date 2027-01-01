@@ -1,6 +1,6 @@
 # Choose a local summarizer
 
-Whisper Windows 0.69.0 · [Meeting guide](Meetings.md) · [PC recommendations](Compatibility.md#recommend-for-my-pc)
+Whisper Windows 0.70.0 · [Meeting guide](Meetings.md) · [PC recommendations](Compatibility.md#recommend-for-my-pc)
 
 Open **Settings → Meetings & memos → Meeting summaries**. Choose how to turn an existing transcript into notes. Changing this setting does not change speech recognition or speaker labels.
 
@@ -12,7 +12,7 @@ Open **Settings → Meetings & memos → Meeting summaries**. Choose how to turn
 
 Select **Download & use** for new weights or **Apply** when the option needs no download. Check the removal notice before applying. In Settings, switching to another model, excerpts or transcript only can remove the previous verified summary model. Choosing excerpts in the setup tour keeps the installed model.
 
-**For a first test**, try Source excerpts. If you need a written recap, use **Settings → Speech → Recommend for my PC** and review the suggested plan. The guide also changes speech and speaker choices. To change just the summary, use the setting above. Qwen3 4B Instruct 2507 is a reasonable first prose model when it fits. On a busy PC, excerpts leave more room for other work.
+**For a first test**, try Source excerpts. If you need a written recap, use **Settings → Speech → Recommend for my PC** and review the suggested plan. The guide also changes speech and speaker choices. To change just the summary, use the setting above. On a PC with a dedicated graphics card, Qwen3 4B Instruct 2507 is a reasonable first prose model when it fits. Without one, try Gemma 4 E2B. On a busy PC, excerpts leave more room for other work.
 
 ## Available models
 
@@ -34,6 +34,21 @@ The picker compares an estimate with **currently available system RAM**. These n
 LFM3 1.7B, LokalBot v4 4B and Granite 4.1 8B appear only for an existing installation of that model. If you switch away, the app no longer offers it as a new download.
 
 The **Balanced** recommendation considers available dedicated GPU memory and system RAM. **Detailed meetings** can suggest larger models or CPU processing. The guide leaves room for other work and may suggest excerpts when memory or disk space is tight. A larger file does not guarantee that a particular meeting will be summarized more accurately.
+
+## Without a dedicated graphics card
+
+Source excerpts are the default. If you turn on AI summaries, the app suggests **Gemma 4 E2B** when about 7 GB of RAM is free, then Qwen3 4B Instruct 2507 or Qwen 3.5 2B on smaller PCs.
+
+On a processor, the time goes mostly into reading the transcript. A [published test on a laptop Core i5-7200U](https://aitoollabs.dev/posts/best-small-llm-for-cpu/) measured these models without a graphics card:
+
+| Model | Reads | Writes | Peak memory | Basic checks passed |
+| --- | ---: | ---: | ---: | ---: |
+| Qwen 3.5 2B | 26.0 tokens/s | 9.1 tokens/s | 1,517 MiB | 14 of 20 |
+| **Gemma 4 E2B** | 18.5 tokens/s | 7.1 tokens/s | 3,880 MiB | 18 of 20 |
+| Qwen 3.5 4B | 12.0 tokens/s | 4.2 tokens/s | 3,168 MiB | 19 of 20 |
+| Gemma 4 E4B | 11.2 tokens/s | 3.9 tokens/s | 6,002 MiB | 20 of 20 |
+
+In our own topic test, E2B covered all four topics but lost some detail, Qwen 3.5 4B missed a topic in the full recap and Qwen 3.5 2B mixed topics. We ran that test on a graphics card. We have not timed these models on a processor ourselves, and the published test did not use meetings. Check the draft against the transcript.
 
 ## Check a draft
 

@@ -1388,12 +1388,12 @@
        <TextBlock Text="Whisper Windows" FontWeight="SemiBold" VerticalAlignment="Center"/>
       </StackPanel>
      </DockPanel>
-     <ProgressBar x:Name="StepProgress" Height="4" Maximum="7" Margin="0,20,0,28" AutomationProperties.Name="Tour progress"/>
+     <ProgressBar x:Name="StepProgress" Height="4" Maximum="5" Margin="0,20,0,28" AutomationProperties.Name="Tour progress"/>
      <TextBlock x:Name="TourTitle" TextWrapping="Wrap" FontSize="27" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
      <TextBlock x:Name="TourBody" TextWrapping="Wrap" FontSize="15" LineHeight="24" Margin="0,10,0,20"/>
      <Border CornerRadius="12" Padding="18,16" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
       <DockPanel>
-       <TextBlock x:Name="TourIcon" Style="{StaticResource Icon}" FontSize="24" Margin="0,0,16,0"/>
+       <TextBlock x:Name="TourIcon" Style="{StaticResource Icon}" FontSize="24" Margin="0,0,16,0" VerticalAlignment="Top"/>
        <StackPanel>
         <TextBlock x:Name="TourTip" TextWrapping="Wrap" FontWeight="SemiBold"/>
         <StackPanel x:Name="TourShortcutPanel" Visibility="Collapsed" Margin="0,10,0,4">
@@ -1407,46 +1407,73 @@
                     Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Assertive"/>
         </StackPanel>
         <StackPanel x:Name="TourAdvisor" Margin="0,8,0,0">
-         <WrapPanel>
-          <ComboBox x:Name="TourLanguages" Margin="0,0,6,4" AutomationProperties.Name="Recommendation language">
-           <ComboBoxItem Content="Automatic / mixed"/>
-           <ComboBoxItem Content="English only"/>
-           <ComboBoxItem Content="25 European languages" ToolTip="{Binding ToolTip,ElementName=EuropeanOption}"/>
-          </ComboBox>
-          <Button Content="Recommend for my PC" Click="RecommendTour_Click" Margin="0,0,0,4"/>
-         </WrapPanel>
+         <ComboBox x:Name="TourLanguages" DisplayMemberPath="Name" SelectedValuePath="Code" HorizontalAlignment="Left" Width="290" SelectionChanged="TourLanguage_Changed" AutomationProperties.Name="Language you speak"/>
+         <TextBlock Text="Picked for this PC" FontWeight="SemiBold" Margin="0,16,0,4"/>
+         <TextBlock x:Name="TourPick" TextWrapping="Wrap" LineHeight="21" AutomationProperties.LiveSetting="Polite"/>
+         <TextBlock x:Name="TourPickNotes" TextWrapping="Wrap" LineHeight="21"/>
+         <TextBlock x:Name="TourReason" Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,4,0,0"/>
         </StackPanel>
-        <ComboBox x:Name="TourModel" DisplayMemberPath="Label" Margin="0,8,0,0" AutomationProperties.Name="First speech model"/>
-        <DockPanel x:Name="TourCohereRow" Visibility="Collapsed" Margin="0,8,0,0">
+        <DockPanel x:Name="TourCohereRow" Visibility="Collapsed" Margin="0,10,0,0">
          <ComboBox x:Name="TourCohereLanguage" DockPanel.Dock="Right" MinWidth="165" DisplayMemberPath="Name" SelectedValuePath="Code" AutomationProperties.Name="Cohere audio language"/>
          <TextBlock Text="Language for Cohere Nano" VerticalAlignment="Center" TextWrapping="Wrap"/>
         </DockPanel>
-        <Expander x:Name="TourAsrOptions" Header="Advanced · Meetings and imports" Margin="0,8,0,0">
-         <StackPanel>
-          <ComboBox x:Name="TourAsr" SelectionChanged="TourAsr_Changed" AutomationProperties.Name="Meeting recognizer"/>
-          <TextBlock x:Name="TourAsrHint" Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,5,0,0"/>
-         </StackPanel>
-        </Expander>
-        <StackPanel x:Name="TourRecording">
-         <TextBlock Text="Preset" Margin="0,8,0,3"/>
-         <ComboBox x:Name="TourNotes" SelectionChanged="TourOptions_Changed" AutomationProperties.Name="Notes"/>
-         <TextBlock Text="Speaker labels" Margin="0,8,0,3"/>
-         <ComboBox x:Name="TourVoice" SelectionChanged="TourOptions_Changed" AutomationProperties.Name="Speaker labels"/>
-         <TextBlock x:Name="TourSources" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,8,0,0"/>
+        <StackPanel x:Name="TourCleanupPanel" Visibility="Collapsed" Margin="0,8,0,0">
+         <Border HorizontalAlignment="Left" MaxWidth="388" CornerRadius="8" Background="{DynamicResource ControlFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+          <UniformGrid x:Name="TourCleanup" Rows="1" AutomationProperties.Name="Cleaning level">
+           <RadioButton Style="{StaticResource Level}" GroupName="TourCleanupLevel" Content="None" Checked="TourCleanup_Changed"/>
+           <RadioButton Style="{StaticResource Level}" GroupName="TourCleanupLevel" Content="Light" Checked="TourCleanup_Changed"/>
+           <RadioButton Style="{StaticResource Level}" GroupName="TourCleanupLevel" Content="Medium" Checked="TourCleanup_Changed"/>
+           <RadioButton Style="{StaticResource Level}" GroupName="TourCleanupLevel" Content="High" Checked="TourCleanup_Changed"/>
+          </UniformGrid>
+         </Border>
+         <TextBlock x:Name="TourCleanupHint" Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,8,0,14"/>
+         <TextBlock Text="You say" Style="{StaticResource Secondary}"/>
+         <TextBlock x:Name="TourSaid" TextWrapping="Wrap" Margin="0,2,0,10"/>
+         <TextBlock Text="You get" Style="{StaticResource Secondary}"/>
+         <TextBlock x:Name="TourCleaned" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite"/>
         </StackPanel>
-        <StackPanel x:Name="TourStorage">
-         <DockPanel Margin="0,10,0,4"><Button Content="Browse" DockPanel.Dock="Right" Click="BrowseModels_Click" AutomationProperties.Name="Change model location"/><TextBlock Text="Speech, speakers and summaries" TextWrapping="Wrap" VerticalAlignment="Center"/></DockPanel>
-         <TextBlock x:Name="TourModelsPath" Style="{StaticResource Secondary}"/>
-         <DockPanel Margin="0,10,0,4"><Button Content="Browse" DockPanel.Dock="Right" Click="TourFolder_Click" AutomationProperties.Name="Change notes location"/><TextBlock Text="Meeting notes and dictations" VerticalAlignment="Center" TextWrapping="Wrap"/></DockPanel>
-         <TextBlock x:Name="TourFolder" Style="{StaticResource Secondary}"/>
-         <CheckBox x:Name="TourPersist" Margin="0,6,0,0" Content="Auto-save dictations to History"/>
+        <StackPanel x:Name="TourAiPanel" Visibility="Collapsed" Margin="0,10,0,6">
+         <CheckBox x:Name="TourAi" Content="Also write an AI summary" Click="TourAi_Click"/>
+         <TextBlock x:Name="TourAiHint" Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="28,0,0,0"/>
         </StackPanel>
-        <ComboBox x:Name="TourSummary" Margin="0,8,0,0" AutomationProperties.Name="Meeting summaries" SelectionChanged="TourOptions_Changed"/>
         <CheckBox x:Name="TourStartup" Content="Launch at sign-in" Margin="0,8,0,0"/>
         <TextBlock x:Name="TourDetail" Style="{StaticResource Secondary}" Margin="0,6,0,0" LineHeight="19"/>
        </StackPanel>
       </DockPanel>
      </Border>
+     <Expander x:Name="TourAdvanced" Header="Advanced choices" Margin="0,10,0,0">
+      <StackPanel>
+        <DockPanel Margin="0,0,0,8">
+         <ComboBox x:Name="TourModel" DockPanel.Dock="Right" Width="262" DisplayMemberPath="Label" AutomationProperties.Name="First speech model"/>
+         <TextBlock Text="Speech model" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+        </DockPanel>
+        <DockPanel Margin="0,0,0,8">
+         <ComboBox x:Name="TourAsr" DockPanel.Dock="Right" Width="262" SelectionChanged="TourAsr_Changed" AutomationProperties.Name="Meeting recognizer"/>
+         <TextBlock Text="Meetings and imports" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+        </DockPanel>
+        <TextBlock x:Name="TourAsrHint" Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+        <DockPanel Margin="0,0,0,8">
+         <ComboBox x:Name="TourSummary" DockPanel.Dock="Right" Width="262" SelectionChanged="TourSummary_Changed" AutomationProperties.Name="Meeting summaries"/>
+         <TextBlock Text="Meeting summaries" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+        </DockPanel>
+        <TextBlock x:Name="TourSummaryHint" Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+        <DockPanel Margin="0,0,0,8">
+         <ComboBox x:Name="TourVoice" DockPanel.Dock="Right" Width="262" AutomationProperties.Name="Speaker labels"/>
+         <TextBlock Text="Speaker labels" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+        </DockPanel>
+        <DockPanel Margin="0,0,0,8">
+         <ComboBox x:Name="TourNotes" DockPanel.Dock="Right" Width="262" SelectionChanged="TourNotes_Changed" AutomationProperties.Name="Notes"/>
+         <TextBlock Text="Recording preset" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+        </DockPanel>
+        <TextBlock x:Name="TourSources" Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+        <DockPanel Margin="0,0,0,2"><Button Content="Browse" DockPanel.Dock="Right" Click="BrowseModels_Click" AutomationProperties.Name="Change model location"/><TextBlock Text="Model folder" TextWrapping="Wrap" VerticalAlignment="Center"/></DockPanel>
+        <TextBlock x:Name="TourModelsPath" Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+        <DockPanel Margin="0,0,0,2"><Button Content="Browse" DockPanel.Dock="Right" Click="TourFolder_Click" AutomationProperties.Name="Change notes location"/><TextBlock Text="Notes folder" VerticalAlignment="Center" TextWrapping="Wrap"/></DockPanel>
+        <TextBlock x:Name="TourFolder" Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+        <CheckBox x:Name="TourPersist" Content="Auto-save dictations to History"/>
+        <Button Content="Use the recommended speech model" Click="RecommendTour_Click" Margin="0,8,0,0"/>
+      </StackPanel>
+     </Expander>
      <TextBlock x:Name="TourNotice" Style="{StaticResource Secondary}" TextWrapping="Wrap" Margin="0,18,0,0"/>
      <DockPanel Margin="0,22,0,0">
       <Button x:Name="SkipTour" Content="Skip tour" Click="TourFinish_Click"/>

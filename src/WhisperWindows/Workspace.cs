@@ -337,7 +337,8 @@ public partial class MainWindow
             $"{model.Description} {(model.Fits(free)?"Likely to fit":"Low memory")} · {model.EstimatedGB:0.0} GB estimated, {free:0.0} GB available.";
         InstallHint.ToolTip=DownloadHint;
         InstallHint.Text=DifferentSummary && _installed!=null ? "Applying this choice removes the previous summary model after setup succeeds." :
-            model==null ? "Suggested for this PC · "+(BalancedSummary()?.Name.Replace("llama.cpp · ","")??"Source excerpts") : "";
+            model==null ? SuggestedSummary() is {} suited ? "AI model suggested for this PC · "+suited.Name.Replace("llama.cpp · ","") :
+                "Suggested for this PC · Source excerpts" : "";
     }
 
     private string AsrAdvice(MeetingChoice choice)=>choice.Bundle!=null && choice.Bundle==Primary.Bundle

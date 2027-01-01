@@ -17,6 +17,7 @@ if(args is ["--standby-model",var standbyFolder]) { SleepChecks.Live(Path.GetFul
 if(args is ["--cohere"]) { await CohereChecks.Live(Check); return; }
 if(args is ["--compare-asr"]) { await CohereChecks.Live(Check,true); return; }
 if(args is ["--cohere-workflow"]) { CohereWorkflow.Run(); return; }
+if(args is ["--tour-setup"]) { TourSetup.Run(); return; }
 if(args is ["--reliability"])
 {
     // List every failure instead of stopping at the first.
@@ -571,7 +572,7 @@ try
         LocalSummary.Recommended(8,4_000_000_000).Name.EndsWith("Instruct 2507") &&
         LocalSummary.Offered(null).Contains(LocalSummary.Recommended(3)), "current download recommendations");
     string tag=LocalSummary.Downloads[0].Name;
-    Check(LocalSummary.Recommended(6).Name.EndsWith("2B") && LocalSummary.Recommended(10).Name.EndsWith("4B") &&
+    Check(LocalSummary.Recommended(6).Name.EndsWith("Qwen 3.5 2B") && LocalSummary.Recommended(10).Name.EndsWith("Gemma 4 E2B") &&
         LocalSummary.Downloads.Any(m=>m.Name.EndsWith("9B")) && !LocalSummary.Recommended(3).Fits(3) &&
         LocalSummary.Downloads.All(m=>Notes.Known(m.Name)==m && !LocalSummary.IsLlama("qwen3.5:4b")),"llama.cpp tiers and allowlist");
     var from=Path.Combine(sandbox,"From");
@@ -651,6 +652,7 @@ AudioFileChecks.Run(Check);
 ScreenPrivacyChecks.Run(Check);
 SpeechStartupChecks.Run(Check);
 SleepChecks.Run(Check);
+DefaultsChecks.Run(Check);
 StandbyChecks.Run(Check);
 CohereChecks.Run(Check);
 ModelStorageChecks.Run(Check);
@@ -1064,7 +1066,7 @@ try
         "corrupt settings.json backs up and recovers from settings.lastgood.json with notice");
     File.Delete(Path.Combine(settingsDir,"settings.lastgood.json"));
     var defRec=MainWindow.LoadSettingsFrom(settingsDir,out var defNotice);
-    Check(defRec.CleanupLevel==0 && defNotice!=null && defNotice.Contains("corrupt.bak"),
+    Check(defRec.CleanupLevel==1 && defNotice!=null && defNotice.Contains("corrupt.bak"),
         "corrupt settings.json without lastgood loads defaults with notice");
 }
 finally

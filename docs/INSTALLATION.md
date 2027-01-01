@@ -1,8 +1,20 @@
 # Install Whisper Windows
 
-Whisper Windows 0.69.0 runs on Windows 11 x64 (Intel or AMD). Setup includes .NET and installs for your Windows account. Allow [microphone access for desktop apps](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows) for live recording. Connect to the internet to download the models you choose.
+Whisper Windows 0.70.0 runs on Windows 11 x64 (Intel or AMD). Setup includes .NET and installs for your Windows account. Allow [microphone access for desktop apps](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows) for live recording. Connect to the internet to download the models you choose.
+
+## Install
+
+1. Download [Whisper-Windows-Setup.exe](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe). If Edge says it “isn’t commonly downloaded”, open the list of downloads and choose **⋯ → Keep → Show more → Keep anyway**.
+2. Open the file. If Windows says it “protected your PC”, choose **More info → Run anyway**. Do this only for a file you downloaded from this repository. On a managed PC, ask IT first.
+3. Choose **Install**. If setup asks to add a Microsoft component, the [Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170), accept it. The app then opens.
+4. Follow the five-step tour. Choose your language, and the app picks a speech model for this PC. Choose how much to clean up your words, check the two shortcuts, then select **Apply & start**. Wait for the speech model to download. To change your priorities later, open **Settings → Speech → Recommend for my PC → Review setup**.
+5. Click in a text field, hold **Win + Ctrl + .** (period), speak and release. If the app can't confirm where to paste, check the clipboard. For a microphone-only recording, choose **Voice memo**. For calls, see [Meeting notes](Meetings.md).
+
+If the app closes or won't start because of a graphics driver, run setup again and select **Don't use my graphics card**.
 
 ## Verify the download
+
+This is optional. It shows that the file matches the release.
 
 1. Get [Whisper-Windows-Setup.exe](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe) and [SHA256SUMS.txt](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/SHA256SUMS.txt) from the same [stable release](https://github.com/ramamoo3/Whisper-Windows/releases/latest).
 2. In File Explorer, open the folder containing both files. Right-click an empty area, choose **Open in Terminal** and use PowerShell to run [Get-FileHash](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash).
@@ -13,13 +25,7 @@ Whisper Windows 0.69.0 runs on Windows 11 x64 (Intel or AMD). Setup includes .NE
 
 Compare all 64 characters with the installer entry in `SHA256SUMS.txt`. Uppercase and lowercase letters are equivalent. **If the checksum differs or the source is uncertain, stop.**
 
-> **Windows warning** · The 0.69.0 installer is unsigned. [Microsoft Defender SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may flag an unfamiliar download. A matching checksum verifies the file against the release. It cannot establish the publisher's identity. If Windows blocks installation, leave protections enabled and ask your administrator to review the [security guidance](../SECURITY.md).
-
-## First run
-
-1. Open the verified installer, choose whether to create a Desktop shortcut and select **Install**. Setup checks for the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170) and offers to install it if missing.
-2. In the first-run tour, choose your language and **Recommend for my PC**. Review the suggested models, finish the tour and wait for the speech model to download. To change your priorities later, open **Settings → Speech → Recommend for my PC → Review setup**.
-3. Click in a text field, hold **Win + Ctrl + .** (period), speak and release. If the app can't confirm where to paste, check the clipboard. For a microphone-only recording, choose **Voice memo**. For calls, see [Meeting notes](Meetings.md).
+> **Windows warning** · The 0.70.0 installer is unsigned. [Microsoft Defender SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may flag an unfamiliar download. A matching checksum verifies the file against the release. It cannot establish the publisher's identity. On a managed PC, leave protections enabled and ask your administrator to review the [security guidance](../SECURITY.md).
 
 ## Updating
 

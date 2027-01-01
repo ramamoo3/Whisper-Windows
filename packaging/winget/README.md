@@ -26,11 +26,6 @@ Once the release is published on GitHub:
    ```
 3. Validate locally with `winget validate .\artifacts\winget` and submit a PR to `microsoft/winget-pkgs` under `manifests/r/ramamoo3/WhisperWindows/<Version>/`.
 
-## 3. Remove Windows SmartScreen prompts (code signing)
+## 3. Sign the installer
 
-Windows displays a SmartScreen warning for unsigned executables downloaded from the browser until they build reputation or carry a trusted Authenticode signature. As an open-source project you can add automated signing in GitHub Actions via:
-
-- **SignPath Foundation** (free code signing for qualifying OSS repositories).
-- **Microsoft Azure Trusted Signing** (`TrustedSigning` / `signtool` integration in GitHub Actions).
-
-Signing should cover `WhisperWindows.exe`, `WhisperWindowsSetup.exe`, and the final `Whisper-Windows-Setup.exe` before computing `SHA256SUMS.txt`.
+Signing shows a verified publisher name and lets SmartScreen reputation carry over between releases. See [Sign the installer](../../docs/Signing.md).

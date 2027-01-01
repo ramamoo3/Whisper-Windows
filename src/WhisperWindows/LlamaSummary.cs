@@ -48,7 +48,7 @@ internal static partial class LocalSummary
             0=>"Small download. Can mix up topics in multi-part discussions. Verify claims.",
             1=>"Try for short, focused discussions (2–5 min). Check for missing topics in longer notes.",
             2=>"More detail in our 8-minute test, but inconsistent on shorter clips. Verify apparent agreement.",
-            4=>"Fast drafts. Can miss topics or return excerpts for a short meeting.",
+            4=>"Good speed without a graphics card. Can miss topics or return excerpts for a short meeting.",
             5=>"Meeting-tuned model. Review causal claims and disagreements.",
             6=>"High memory use. May return excerpts instead of a full recap.",
             7=>"Try for meeting drafts. Check opinions, implied reasons and missing topics against the transcript.",
@@ -64,7 +64,9 @@ internal static partial class LocalSummary
     {
         // Keep host RAM for CPU fallback even when the GPU could hold the file.
         foreach(var (index,minimum) in new (int,ulong)[]{
-            (11,14_000_000_000),(10,11_000_000_000),(2,5_500_000_000),(7,3_500_000_000),(1,0)})
+            // Without a large graphics card, reading speed matters most. Gemma 4
+            // E2B reads about half as fast again as Qwen 3.5 4B on a laptop CPU.
+            (11,14_000_000_000),(10,11_000_000_000),(2,5_500_000_000),(7,3_500_000_000),(4,0),(7,0)})
             if(gpu>=minimum && Downloads[index].Fits(free)) return Downloads[index];
         return Downloads[0];
     }
