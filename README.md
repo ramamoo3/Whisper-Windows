@@ -8,7 +8,7 @@
 
 <p align="center"><a href="#install-in-3-steps">How to install</a> · <a href="#try-it">Try it</a> · <a href="#faq">Questions</a> · <a href="https://github.com/ramamoo3/Whisper-Windows/releases/latest">What’s new</a></p>
 
-![Whisper Windows with the Aurora theme, Record page, meeting controls and dictation shortcuts](docs/images/intro.png)
+![Whisper Windows: the Record page in the dark theme in front of a meeting note in the light theme](docs/images/hero.png)
 
 ## Install in 3 steps
 
@@ -72,7 +72,7 @@ Click a timestamp in the summary to check what was said. A draft can misstate a 
 
 **Floating bars** come in seven styles and any size from 80% to 200%. Point at a style to preview it.
 
-![Appearance settings with the dictation bar style preview and the bar size slider](docs/images/appearance.png)
+![Appearance settings with the dictation bar style preview and the bar size slider](docs/images/app-appearance.png)
 
 </details>
 
@@ -80,9 +80,9 @@ Click a timestamp in the summary to check what was said. A draft can misstate a 
 
 Start with **Settings → Speech → Recommend for my PC**. Pick a priority and review the plan before applying it. **Quick test** uses a short synthetic English sample. **Test with audio file** times a sample of your own speech. These checks run locally.
 
-![PC recommendation for a CPU configuration with options to test a sample or review setup](docs/images/app-guide.png)
+![Speech settings with the microphone, spoken language and the models for dictation and meetings](docs/images/app-speech.png)
 
-TheWhisper, Cohere Transcribe 2 Nano and Parakeet can handle everyday speech. For completed meetings, you can also choose the larger Cohere Transcribe 2, which works best with a graphics card. Speech recognition, speaker labeling and optional AI notes use different models. [Compare models and trade-offs](docs/Guide.md#model-review) · [Hardware and languages](docs/Compatibility.md) · [Long-call benchmark](docs/Benchmarks.md)
+Cohere Transcribe 2 Nano, TheWhisper and Parakeet can handle everyday speech. TinyASR is the smallest at 100 MB and was the fastest in our English test, but it made more mistakes. For completed meetings, you can also choose the larger Cohere Transcribe 2, which works best with a graphics card. Speech recognition, speaker labeling and optional AI notes use different models. [Compare models and trade-offs](docs/Guide.md#model-review) · [Hardware and languages](docs/Compatibility.md) · [Long-call benchmark](docs/Benchmarks.md)
 
 ## FAQ
 
@@ -96,7 +96,7 @@ Yes. New installations stop and save after 1 hour 30 minutes, so raise **Setting
 The app contacts download hosts for models and GitHub for updates. Recognition and summaries run locally. Notes are readable Markdown files. Recovery audio, settings and drafts may contain sensitive material. Choose a folder outside cloud sync if needed. A destination app, shared screen or clipboard manager can expose text. [Privacy and retention](docs/Guide.md#privacy-on-a-shared-or-work-pc)
 
 ### Can I use it without a dedicated graphics card?
-Yes. Setup picks Cohere Transcribe 2 Nano for its 14 languages, which runs on the processor. Meeting notes start as source excerpts, which need no AI model. For a written summary on a PC like this, the app suggests Gemma 4 E2B when about 7 GB of memory is free. Expect it to take several minutes for a long meeting. [Why this model](docs/Summary-models.md#without-a-dedicated-graphics-card)
+Yes. Setup picks Cohere Transcribe 2 Nano for its 14 languages, which runs on the processor. If that feels slow, try TinyASR, which is quicker but misses more words. Meeting notes start as source excerpts, which need no AI model. For a written summary on a PC like this, the app suggests Gemma 4 E2B when about 7 GB of memory is free. Expect it to take several minutes for a long meeting. [Why this model](docs/Summary-models.md#without-a-dedicated-graphics-card)
 
 ### Where are settings and help?
 Open **Settings**, press **Ctrl + F** and type a keyword like “speaker” or “GPU”. Press **Enter** to open the first group and **Alt + Left** to go back. Select the information icon for details. [Settings guide](docs/Guide.md#find-a-setting)
@@ -106,7 +106,7 @@ Use **Settings → App & updates** for **Check for Updates** and **Uninstall…*
 
 ## Documentation and support
 
-[User guide](docs/Guide.md) · [Meetings and recovery](docs/Meetings.md) · [Summary models](docs/Summary-models.md) · [Installation and deployment](docs/INSTALLATION.md) · [What changed in 0.70.0](docs/releases/v0.70.0.md) · [Older 46-second walkthrough, 0.65.0](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.65.0/Whisper-Windows-Intro.mp4)
+[User guide](docs/Guide.md) · [Meetings and recovery](docs/Meetings.md) · [Summary models](docs/Summary-models.md) · [Installation and deployment](docs/INSTALLATION.md) · [What changed in 0.70.0](docs/releases/v0.70.0.md)
 
 [Report a bug](https://github.com/ramamoo3/Whisper-Windows/issues/new) · [Report a security issue](SECURITY.md) · [Build and contribute](CONTRIBUTING.md) · [Apache 2.0 license](LICENSE) · [Third-party notices](src/WhisperWindows/THIRD-PARTY-NOTICES.md)
 

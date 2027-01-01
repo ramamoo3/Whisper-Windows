@@ -17,6 +17,7 @@ if(args is ["--standby-model",var standbyFolder]) { SleepChecks.Live(Path.GetFul
 if(args is ["--cohere"]) { await CohereChecks.Live(Check); return; }
 if(args is ["--compare-asr"]) { await CohereChecks.Live(Check,true); return; }
 if(args is ["--cohere-workflow"]) { CohereWorkflow.Run(); return; }
+if(args is ["--tiny"]) { await TinyChecks.Live(Check); return; }
 if(args is ["--tour-setup"]) { TourSetup.Run(); return; }
 if(args is ["--reliability"])
 {
@@ -655,6 +656,7 @@ SleepChecks.Run(Check);
 DefaultsChecks.Run(Check);
 StandbyChecks.Run(Check);
 CohereChecks.Run(Check);
+TinyChecks.Run(Check);
 ModelStorageChecks.Run(Check);
 FollowUpChecks.Run(Check);
 WorkflowChecks.Run(Check);

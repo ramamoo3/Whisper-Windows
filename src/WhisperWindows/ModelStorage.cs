@@ -13,7 +13,7 @@ internal sealed record StoredModel(string Title, ModelFile[] Files, string? Bund
 {
     internal static readonly StoredModel[] Catalog=[
         ..ModelFile.Whispers.Select(f=>new StoredModel(new SpeechChoice(f).Label.Split(" · ")[0],[f])),
-        ..MeetingBundle.All.Select(b=>new StoredModel(b.Label.Split(" · ")[0],b.Files,b.Name)),
+        ..MeetingBundle.Downloads.Select(b=>new StoredModel(b.Label.Split(" · ")[0],b.Files,b.Name)),
         new("Fast speaker detection",[ModelFile.FastVoices]),
         new("Detailed speaker detection",[ModelFile.Voices])];
 

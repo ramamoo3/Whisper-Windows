@@ -312,6 +312,8 @@ public partial class MainWindow
         public bool? QwenAsr {get;init;}
         public bool? CohereAsr {get;init;}
         public string? CohereLanguage {get;init;}
+        [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+        public string? TinyLanguage {get;init;}
         public bool? Parakeet {get;init;}
         public string? Language {get;init;}
         public int? IdleMinutes {get;init;}
@@ -333,7 +335,7 @@ public partial class MainWindow
             s.Shortcut,s.MeetingShortcut,s.CleanupLevel,s.SpokenLists,s.SmartFormat,s.SmartEdit,
             s.Persist,s.CountUsage,new(s.Spellings))
         {
-            MeetingSpeech=s.MeetingSpeech,QwenAsr=s.QwenAsr,Parakeet=s.Parakeet,CohereAsr=s.CohereAsr,CohereLanguage=s.CohereLanguage,
+            MeetingSpeech=s.MeetingSpeech,QwenAsr=s.QwenAsr,Parakeet=s.Parakeet,CohereAsr=s.CohereAsr,CohereLanguage=s.CohereLanguage,TinyLanguage=s.TinyLanguage,
             Language=s.Language,IdleMinutes=s.IdleMinutes,FollowCursor=s.FollowCursor,CompactIndicator=s.CompactIndicator,
             AutoCutoffMinutes=s.AutoCutoffMinutes,
             OverlayStyle=ParseOverlayStyle(s.OverlayStyle).ToString(),
@@ -359,6 +361,7 @@ public partial class MainWindow
                 p.Language!=null && !Regex.IsMatch(p.Language,@"\A(?:auto|[a-z]{2,3})\z") ||
                 p.MeetingSpeech!=null && !MeetingBundle.All.Any(b=>b.Name==p.MeetingSpeech) ||
                 p.CohereLanguage!=null && !CohereOptions.Any(x=>x.Code==p.CohereLanguage) ||
+                p.TinyLanguage!=null && !TinySpeech.Supports(p.TinyLanguage) ||
                 ParseAnimation(p.Animation).ToString()!=p.Animation ||
                 (p.OverlayStyle!=null && ParseOverlayStyle(p.OverlayStyle).ToString()!=p.OverlayStyle) ||
                 (p.OverlayPosition!=null && ParseOverlayPosition(p.OverlayPosition).ToString()!=p.OverlayPosition) ||
@@ -376,6 +379,7 @@ public partial class MainWindow
         {
             s.Appearance=Appearance; s.Animation=Animation;
             if(CohereLanguage!=null && CohereOptions.Any(x=>x.Code==CohereLanguage)) s.CohereLanguage=CohereLanguage;
+            if(TinyLanguage!=null) s.TinyLanguage=TinyLanguage;
             if(HasMeetingModel) s.MeetingSpeech=MeetingModel?.Name;
             if(Language!=null) s.Language=Language;
             if(OverlayStyle!=null) s.OverlayStyle=OverlayStyle;

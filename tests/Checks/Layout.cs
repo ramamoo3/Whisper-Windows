@@ -839,7 +839,7 @@ static class Layout
             void Meeting(MeetingBundle bundle)=>window.MeetingAsr.SelectedItem=MeetingChoice.Find(bundle.Name);
             Meeting(MeetingBundle.Parakeet);
             Render("parakeet");
-            if(!window.AsrHint.Text.Contains("25 European") || window.SpeechPicker.Items.Count!=5 || window.MeetingAsr.Items.Count!=4)
+            if(!window.AsrHint.Text.Contains("25 European") || window.SpeechPicker.Items.Count!=6 || window.MeetingAsr.Items.Count!=4)
                 throw new Exception("Meeting override or primary models missing");
             Meeting(MeetingBundle.CohereLarge);
             Render("cohere-large");
@@ -861,6 +861,25 @@ static class Layout
             if(!window.PrimaryHint.Text.Contains("25 European") || !window.AsrHint.Text.Contains("One speech model"))
                 throw new Exception("Shared Parakeet choice missing");
             Render("shared-parakeet");
+            var tiny=SpeechChoice.Find(MeetingBundle.Tiny.Name);
+            window.SpeechPicker.SelectedItem=tiny;
+            if(!window.PrimaryHint.Text.Contains("8 languages")) throw new Exception("TinyASR choice missing");
+            Render("tiny");
+            var live=(MainWindow.UserSettings)typeof(MainWindow).GetField("_settings",
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(window)!;
+            void Languages()=>typeof(MainWindow).GetMethod("UpdateLanguage",
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(window,null);
+            var earlier=(live.Speech,live.CohereLanguage);
+            (live.Speech,live.CohereLanguage,live.TinyLanguage)=(tiny.Name,"de",null);
+            Languages();
+            if(window.LanguagePicker.Items.Count!=8 || window.LanguagePicker.SelectedValue as string!="de")
+                throw new Exception("TinyASR didn't start from the Nano language");
+            live.TinyLanguage="uk";
+            Languages();
+            if(window.LanguagePicker.SelectedValue as string!="uk") throw new Exception("TinyASR language wasn't shown");
+            (live.Speech,live.CohereLanguage)=earlier;
+            live.TinyLanguage=null;
+            Languages();
             window.SpeechPicker.SelectedIndex=0;
             window.OpenSettingsGroup(window.GoDictationPanel);
             foreach(System.Windows.Controls.RadioButton option in window.Cleanup.Children)
@@ -944,6 +963,16 @@ static class Layout
             window.TourModel.SelectedItem=nano;
             if(window.TourCohereRow.Visibility!=Visibility.Visible) throw new Exception("Missing dictation language for Nano");
             Render("tour-nano");
+            window.TourModel.SelectedItem=tiny;
+            if(window.TourTinyRow.Visibility!=Visibility.Visible || window.TourCohereRow.Visibility!=Visibility.Collapsed)
+                throw new Exception("Missing dictation language for TinyASR");
+            window.TourTinyLanguage.SelectedValue="ru";
+            Render("tour-tiny");
+            window.ShowStep(MainWindow.ReadyStep);
+            if(!window.TourNotice.Text.Contains("TinyASR") || !window.TourNotice.Text.Contains("Russian") || window.TourTinyRow.Visibility!=Visibility.Collapsed)
+                throw new Exception("Missing TinyASR language from the review "+window.TourNotice.Text);
+            window.ShowStep(MainWindow.LanguageStep);
+            window.TourModel.SelectedItem=nano;
             window.TourAdvanced.IsExpanded=true;
             Render("tour-advanced");
             foreach(var choice in new System.Windows.Controls.ComboBox[]{window.TourModel,window.TourAsr,window.TourSummary,window.TourVoice,window.TourNotes})

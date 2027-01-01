@@ -182,7 +182,7 @@ internal sealed record SpeechChoice(ModelFile? Whisper,MeetingBundle? Bundle=nul
 {
     internal static readonly SpeechChoice[] All=[
         new(ModelFile.TheWhisper), new(null,MeetingBundle.Cohere), new(null,MeetingBundle.Parakeet),
-        new(ModelFile.Speech[0]), new(ModelFile.Speech[4])];
+        new(null,MeetingBundle.Tiny), new(ModelFile.Speech[0]), new(ModelFile.Speech[4])];
     // No longer offered. Anyone already using one keeps it until they switch.
     internal static readonly SpeechChoice[] Retired=
         [..ModelFile.Speech.Select(m=>new SpeechChoice(m)).Where(c=>!All.Contains(c))];
@@ -191,10 +191,11 @@ internal sealed record SpeechChoice(ModelFile? Whisper,MeetingBundle? Bundle=nul
     public string Label=>Whisper==null ? Bundle!.Label : Whisper==ModelFile.TheWhisper ? Whisper.Label : "Whisper "+Whisper.Label;
     internal string Name=>Whisper?.Name??Bundle!.Name;
     internal long Bytes=>Whisper?.Size??Bundle!.Files.Sum(f=>f.Size);
-    internal string Hint=>Detail+(Bundle==MeetingBundle.Cohere ? " Set Spoken language after switching." : "");
+    internal string Hint=>Detail+(Bundle==MeetingBundle.Cohere || Bundle==MeetingBundle.Tiny ? " Set Spoken language after switching." : "");
     internal string Detail=>this switch
     {
         {Bundle:{} b} when b==MeetingBundle.Cohere=>"14 languages · CPU · 520 MB including voice detection.",
+        {Bundle:{} b} when b==MeetingBundle.Tiny=>"8 languages · CPU · 100 MB including voice detection. Fastest, but misses more words.",
         {Bundle:not null}=>"25 European languages · CPU · 700 MB including voice detection.",
         {Whisper:{} w} when w==ModelFile.TheWhisper=>"39 languages. Whisper Large v3 Turbo covers more. Switching Whisper models replaces the previous download.",
         _=>"Switching Whisper models replaces the previous download."
@@ -243,7 +244,9 @@ internal sealed record SpeechChoice(ModelFile? Whisper,MeetingBundle? Bundle=nul
             return (result.Model,result.Active,result.Warning);
         }
         // The selected accelerator still applies to meeting models and summaries.
-        return (Bundle==MeetingBundle.Cohere ? new CohereSpeech(path,language) : new ParakeetSpeech(path),
+        return (Bundle==MeetingBundle.Cohere ? new CohereSpeech(path,language) :
+            Bundle==MeetingBundle.Tiny ? new TinySpeech(path,language,Path.Combine(Path.GetDirectoryName(path)!,MeetingBundle.Vad.Name)) :
+            new ParakeetSpeech(path),
             SpeechDevice.Candidates(devices,preference).First(),"");
     }
 }
@@ -348,7 +351,7 @@ public partial class MainWindow
         var selected=SpeechChoice.Find(_settings.Speech);
         var devices=DevicePicker.Items.OfType<SpeechDevice>().ToList();
         var root=Models;
-        var language=_settings.CohereLanguage;
+        var language=ExactLanguage(selected);
         DeviceStatus.Text="Reloading speech model…";
         var result=await Task.Run(async ()=>{
             var path=await selected.VerifyInstalled(root,token);
@@ -453,7 +456,8 @@ public partial class MainWindow
                 return;
             }
             var existingModel = _model;
-            var language=_settings.CohereLanguage;
+            var language=ExactLanguage(selected);
+            var previousLanguage=ExactLanguage(previous);
             _model = null;
             bool canFallback = !_sleeping && (previous != selected || preference != original.Device) &&
                 Path.Exists(Path.Combine(Models, previous.Name));
@@ -464,7 +468,7 @@ public partial class MainWindow
                 catch (Exception ex) when (!token.IsCancellationRequested && canFallback)
                 {
                     IDisposable? restored = null;
-                    try { restored = previous.Load(Path.Combine(Models,previous.Name),devices,original.Device,token,language).Model; }
+                    try { restored = previous.Load(Path.Combine(Models,previous.Name),devices,original.Device,token,previousLanguage).Model; }
                     catch (Exception) { }
                     return (Loaded: ((IDisposable Model, SpeechDevice Active, string Warning)?)null, Fallback: restored, Error: ex);
                 }
@@ -491,7 +495,7 @@ public partial class MainWindow
                 _model=null;
                 await Task.Run(() => failed.Dispose());
                 if(canFallback && !token.IsCancellationRequested)
-                    _model=await Task.Run(()=>previous.Load(Path.Combine(Models,previous.Name),devices,original.Device,token,language).Model,token);
+                    _model=await Task.Run(()=>previous.Load(Path.Combine(Models,previous.Name),devices,original.Device,token,previousLanguage).Model,token);
                 throw new IOException("Could not save the new speech model. Check folder permissions.");
             }
             _sleeping=false;

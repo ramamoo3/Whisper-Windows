@@ -72,6 +72,37 @@
       </Content>
     </ItemGroup>
   </Target>
+  <PropertyGroup>
+    <!-- TinyASR publishes source only. Build its engine from a pinned commit. -->
+    <TinyCommit>388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454</TinyCommit>
+    <TinySource>$(LlamaDir)\tinyasr-$(TinyCommit.Substring(0,8))-src</TinySource>
+    <TinyLibrary>$(LlamaDir)\tinyasr-$(TinyCommit.Substring(0,8))\tinyasr.dll</TinyLibrary>
+  </PropertyGroup>
+  <Target Name="BuildTinyAsr" Condition="!Exists('$(TinyLibrary)')">
+    <Exec Command="cargo --version" StandardOutputImportance="low" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_CargoExit" />
+    </Exec>
+    <Error Condition="'$(_CargoExit)' != '0'" Text="Install Rust from https://rustup.rs to build the TinyASR engine, then build again." />
+    <RemoveDir Directories="$(TinySource)" />
+    <MakeDir Directories="$(TinySource)" />
+    <!-- Fetch the engine without the repository's 1.3 GB of models. -->
+    <Exec WorkingDirectory="$(TinySource)" Command="git init --quiet" />
+    <Exec WorkingDirectory="$(TinySource)" Command="git remote add origin https://github.com/dkaraush/tinyasr.git" />
+    <Exec WorkingDirectory="$(TinySource)" Command="git sparse-checkout set --cone src include" />
+    <Exec WorkingDirectory="$(TinySource)" Command="git fetch --quiet --depth 1 --filter=blob:none origin $(TinyCommit)" />
+    <Exec WorkingDirectory="$(TinySource)" Command="git -c advice.detachedHead=false checkout --quiet $(TinyCommit)" />
+    <!-- Link the C runtime in, and keep build paths out of the library. -->
+    <Exec WorkingDirectory="$(TinySource)" Command="cargo rustc --quiet --release --features c-api --crate-type cdylib --target x86_64-pc-windows-msvc"
+          EnvironmentVariables="RUSTFLAGS=-C target-feature=+crt-static;CARGO_TARGET_DIR=target;CARGO_TERM_COLOR=never" />
+    <Copy SourceFiles="$(TinySource)\target\x86_64-pc-windows-msvc\release\tinyasr.dll" DestinationFiles="$(TinyLibrary)" />
+    <RemoveDir Directories="$(TinySource)" ContinueOnError="true" />
+  </Target>
+  <Target Name="BundleTinyAsr" BeforeTargets="AssignTargetPaths;PrepareForBuild" DependsOnTargets="BuildTinyAsr">
+    <ItemGroup>
+      <Content Remove="$(TinyLibrary)" />
+      <Content Include="$(TinyLibrary)" Link="tinyasr.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+    </ItemGroup>
+  </Target>
   <!-- Strip non-win-x64 native runtimes (notably Whisper.net.Runtime.Vulkan's 58 MB linux-x64 .so files) from all local builds and publishes. -->
   <Target Name="StripUnusedNativeRuntimes" BeforeTargets="GetCopyToOutputDirectoryItems;ComputeFilesToPublish" AfterTargets="ResolveAssemblyReferences;AssignTargetPaths">
     <ItemGroup>

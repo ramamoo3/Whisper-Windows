@@ -942,7 +942,7 @@
         <ComboBox x:Name="LanguagePicker" DockPanel.Dock="Right" Width="250" MaxDropDownHeight="300" VerticalAlignment="Top" Margin="8,0,0,0"
                   DisplayMemberPath="Name" SelectedValuePath="Code" TextSearch.TextPath="Name"
                   SelectionChanged="Language_Changed" AutomationProperties.Name="Spoken language"/>
-        <ContentControl Style="{StaticResource SettingInfo}" Content="Spoken language" Tag="Choose a language if detection is wrong. Cohere Nano needs the exact language. Parakeet always detects it. Cohere Transcribe 2 for meetings also uses this choice."/>
+        <ContentControl Style="{StaticResource SettingInfo}" Content="Spoken language" Tag="Choose a language if detection is wrong. Cohere Nano and TinyASR need the exact language. Parakeet always detects it. Cohere Transcribe 2 for meetings also uses this choice."/>
        </DockPanel>
       </StackPanel>
      </Border>
@@ -1013,7 +1013,7 @@
         <ComboBox x:Name="DevicePicker" DockPanel.Dock="Right" Width="250" VerticalAlignment="Top" Margin="8,0,0,0" IsEnabled="False"
                   SelectionChanged="Device_Changed" AutomationProperties.Name="Transcription device"/>
         <StackPanel>
-         <ContentControl Style="{StaticResource SettingInfo}" Content="Processing device" Tag="Automatic prefers a dedicated GPU. CPU saves graphics memory. Parakeet and Cohere Nano always run on CPU."/>
+         <ContentControl Style="{StaticResource SettingInfo}" Content="Processing device" Tag="Automatic prefers a dedicated GPU. CPU saves graphics memory. Parakeet, Cohere Nano and TinyASR always run on CPU."/>
          <TextBlock x:Name="DeviceStatus" Text="Checking graphics devices…" Style="{StaticResource Status}" AutomationProperties.LiveSetting="Polite"/>
         </StackPanel>
        </DockPanel>
@@ -1416,6 +1416,10 @@
         <DockPanel x:Name="TourCohereRow" Visibility="Collapsed" Margin="0,10,0,0">
          <ComboBox x:Name="TourCohereLanguage" DockPanel.Dock="Right" MinWidth="165" DisplayMemberPath="Name" SelectedValuePath="Code" AutomationProperties.Name="Cohere audio language"/>
          <TextBlock Text="Language for Cohere Nano" VerticalAlignment="Center" TextWrapping="Wrap"/>
+        </DockPanel>
+        <DockPanel x:Name="TourTinyRow" Visibility="Collapsed" Margin="0,10,0,0">
+         <ComboBox x:Name="TourTinyLanguage" DockPanel.Dock="Right" MinWidth="165" DisplayMemberPath="Name" SelectedValuePath="Code" AutomationProperties.Name="TinyASR audio language"/>
+         <TextBlock Text="Language for TinyASR" VerticalAlignment="Center" TextWrapping="Wrap"/>
         </DockPanel>
         <StackPanel x:Name="TourCleanupPanel" Visibility="Collapsed" Margin="0,8,0,0">
          <Border HorizontalAlignment="Left" MaxWidth="388" CornerRadius="8" Background="{DynamicResource ControlFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">

@@ -84,7 +84,7 @@ foreach ($relative in @('win-arm64', 'win-x86', 'vulkan\linux-x64')) {
     }
 }
 
-Add-Signature @((Join-Path $publish 'WhisperWindows.exe'), (Join-Path $publish 'WhisperWindows.dll'))
+Add-Signature @((Join-Path $publish 'WhisperWindows.exe'), (Join-Path $publish 'WhisperWindows.dll'), (Join-Path $publish 'tinyasr.dll'))
 
 # Embed only the published payload paths. The uninstaller never recursively
 # deletes an installation or a user-selected notes folder.
@@ -99,7 +99,7 @@ $fileList = $files -join [Environment]::NewLine
 $script = [regex]::Replace($template, '(?m)^__WHISPER_PACKAGE_FILES__\r?$', { param($m) $fileList })
 # The first packages with a loose llama.cpp runtime could be removed with a
 # pre-runtime file list. Identify those files independently, by path and content.
-foreach ($required in 'WhisperWindows.exe','LICENSE','llama\llama-server.exe','llama\llama-server-impl.dll','llama\mtmd.dll') {
+foreach ($required in 'WhisperWindows.exe','tinyasr.dll','LICENSE','llama\llama-server.exe','llama\llama-server-impl.dll','llama\mtmd.dll') {
     if ($files -notcontains $required) { throw "Missing required package file: $required" }
 }
 $runtimeList = foreach ($relative in $files) {

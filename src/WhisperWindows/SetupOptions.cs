@@ -37,8 +37,12 @@ public partial class MainWindow
     private bool PrimaryParakeet=>Primary.Bundle==MeetingBundle.Parakeet;
     private bool PrimaryNano=>Primary.Bundle==MeetingBundle.Cohere;
     private MeetingBundle? MeetingModel=>MeetingChoice.Find(_settings.MeetingSpeech).Bundle;
-    // Nano needs an exact language, so it has its own saved choice.
-    private string RecognitionLanguage=>PrimaryNano ? _settings.CohereLanguage : SpeechLanguage.Resolve(_settings.Speech,_settings.Language);
+    private bool PrimaryTiny=>Primary.Bundle==MeetingBundle.Tiny;
+    // Nano and TinyASR need an exact language, so each has its own saved choice.
+    private string TinyLanguage=>TinySpeech.Supports(_settings.TinyLanguage) ? _settings.TinyLanguage! :
+        TinySpeech.Supports(_settings.CohereLanguage) ? _settings.CohereLanguage : "en";
+    private string ExactLanguage(SpeechChoice speech)=>speech.Bundle==MeetingBundle.Tiny ? TinyLanguage : _settings.CohereLanguage;
+    private string RecognitionLanguage=>PrimaryNano || PrimaryTiny ? ExactLanguage(Primary) : SpeechLanguage.Resolve(_settings.Speech,_settings.Language);
     private bool _settingLanguage;
     private static readonly Lazy<SpeechLocale[]> WhisperOptions=new(()=>
         WhisperFactory.GetSupportedLanguages().Select(code=>new SpeechLocale(code,SpeechLanguage.Label(code)))
@@ -49,8 +53,8 @@ public partial class MainWindow
         _settingLanguage=true;
         try
         {
-            var options=PrimaryNano ? CohereOptions : WhisperOptions.Value;
-            if(!PrimaryNano && !options.Any(x=>x.Code==PickerLanguage)) _settings.Language="auto";
+            var options=PrimaryNano ? CohereOptions : PrimaryTiny ? TinyOptions : WhisperOptions.Value;
+            if(!PrimaryNano && !PrimaryTiny && !options.Any(x=>x.Code==PickerLanguage)) _settings.Language="auto";
             LanguagePicker.ItemsSource=options;
             LanguagePicker.SelectedValue=PickerLanguage;
         }
@@ -62,6 +66,7 @@ public partial class MainWindow
         if(_settingLanguage || _layoutOnly || LanguagePicker.SelectedValue is not string code ||
             !MeetingUsesLanguage && SpeechLanguage.EnglishOnly(_settings.Speech)) return;
         if(PrimaryNano) SetCohereLanguage(code);
+        else if(PrimaryTiny) SetTinyLanguage(code);
         else _settings.Language=code;
         _sampleCost=null;
         _speechCosts.Clear();
@@ -75,6 +80,9 @@ public partial class MainWindow
         new("en","English"),new("ar","Arabic"),new("zh","Chinese (Mandarin)"),new("nl","Dutch"),
         new("fr","French"),new("de","German"),new("el","Greek"),new("it","Italian"),new("ja","Japanese"),
         new("ko","Korean"),new("pl","Polish"),new("pt","Portuguese"),new("es","Spanish"),new("vi","Vietnamese")];
+    private static readonly SpeechLocale[] TinyOptions=[
+        new("en","English"),new("fr","French"),new("de","German"),new("it","Italian"),
+        new("pt","Portuguese"),new("ru","Russian"),new("es","Spanish"),new("uk","Ukrainian")];
     internal static bool NanoSpeaks(string? code)=>CohereOptions.Any(x=>x.Code==code);
 
     private void CohereLanguage_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
@@ -88,15 +96,25 @@ public partial class MainWindow
         if(_settings.CohereLanguage==code) return;
         _settings.CohereLanguage=code;
         RefreshMeetingAsr();
-        // The language is fixed when Nano loads. Load it again with the new one.
-        if(!PrimaryNano || _model==null) return;
+        if(PrimaryNano) ReloadLanguage();
+    }
+    private void SetTinyLanguage(string code)
+    {
+        if(TinyLanguage==code) return;
+        _settings.TinyLanguage=code;
+        ReloadLanguage();
+    }
+    // The language is fixed when these models load. Load again with the new one.
+    private void ReloadLanguage()
+    {
+        if(_model==null) return;
         _=ReleaseSpeech();
         DeviceStatus.Text=StandbyMessage;
         ApplyIdlePreference();
     }
     private bool _settingMeeting;
     private bool MeetingUsesLanguage=>MeetingModel is {} model && (model==MeetingBundle.Qwen || model==MeetingBundle.CohereLarge);
-    private string PickerLanguage=>PrimaryNano ? _settings.CohereLanguage :
+    private string PickerLanguage=>PrimaryNano || PrimaryTiny ? ExactLanguage(Primary) :
         MeetingUsesLanguage ? SpeechLanguage.Resolve(null,_settings.Language) :
         PrimaryParakeet ? "auto" : RecognitionLanguage;
 
@@ -134,9 +152,15 @@ public partial class MainWindow
 
     private bool TourUsesNano=>TourModel.SelectedItem is SpeechChoice {Bundle:{} speech} && speech==MeetingBundle.Cohere ||
         TourAsr.SelectedItem is MeetingChoice {Bundle:{} meeting} && meeting==MeetingBundle.Cohere;
+    private bool TourUsesTiny=>(TourModel.SelectedItem as SpeechChoice)?.Bundle==MeetingBundle.Tiny;
     // Ask only when the language chosen above doesn't already answer it.
-    private void ShowTourLanguage()=>TourCohereRow.Visibility=_step==LanguageStep && TourUsesNano &&
-        TourCohereLanguage.SelectedValue as string!=TourCode ? Visibility.Visible : Visibility.Collapsed;
+    private void ShowTourLanguage()
+    {
+        TourCohereRow.Visibility=_step==LanguageStep && TourUsesNano &&
+            TourCohereLanguage.SelectedValue as string!=TourCode ? Visibility.Visible : Visibility.Collapsed;
+        TourTinyRow.Visibility=_step==LanguageStep && TourUsesTiny &&
+            TourTinyLanguage.SelectedValue as string!=TourCode ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     internal static string SummaryFolder(string models) => Path.Combine(models,"LocalSummaries");
     private string PrivateRoot => SummaryFolder(Models);
@@ -244,7 +268,7 @@ public partial class MainWindow
         // A legacy summary can move under the current model folder without
         // moving any speech files. Never try to install a bundle over itself.
         bool moveSpeech=!SameFolder(source,target);
-        MeetingBundle[] bundles=!moveSpeech ? [] : bundle==null ? MeetingBundle.All : [bundle];
+        MeetingBundle[] bundles=!moveSpeech ? [] : bundle==null ? MeetingBundle.Downloads : [bundle];
         var installed=new List<(MeetingBundle Bundle,string Original,string Copy)>();
         try
         {

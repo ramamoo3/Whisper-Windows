@@ -11,12 +11,15 @@ The same 33:48 American Express call from [Earnings-21](https://github.com/revdo
 | Cohere Transcribe 2 Nano | CPU | **5.09%** | 152 s | **4.61%** | 0.52 s |
 | Cohere Transcribe 2 | GPU | 5.24% | **71 s** | Not tested | |
 | Parakeet v3 Q4, measured in 0.65.0 | CPU | 7.83% | Not comparable | Not tested | |
-| Parakeet Ultra INT8 | CPU | 8.64% | 122 s | 5.52% | **0.36 s** |
+| Parakeet Ultra INT8 | CPU | 8.64% | 122 s | 5.52% | 0.36 s |
 | Qwen3-ASR 1.7B | GPU | 9.46% | 86 s | Not tested | |
 | TheWhisper Large v3 Turbo | GPU | 10.11% | 89 s | 7.77% | 0.44 s |
+| TinyASR INT4 | CPU | 14.18% | 81 s | 12.54% | **0.19 s** |
 | Whisper Large v3 Turbo | GPU | 14.89% | 88 s | 10.92% | 0.41 s |
 
 This is one English call on one PC with an RTX 5070 Ti. Whole-call times include speech detection, and a GPU and a CPU model ran side by side, so treat them as approximate. Clip times were measured with nothing else running. Some of the difference comes from filler words, which some models leave out. Other languages were not measured.
+
+TinyASR used its English, Russian and Ukrainian file, the more accurate of its two that cover English. It peaked at 386 MiB of memory on the whole call. Other checks were running during that pass, so its 81 seconds may be slower than usual.
 
 ## Two-person false splits in 0.65.1
 

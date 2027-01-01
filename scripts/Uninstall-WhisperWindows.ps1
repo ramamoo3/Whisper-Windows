@@ -287,6 +287,12 @@ function Add-WhisperModels($Plan,[string]$Data) {
         'NOTICE.md'='032d6b7202b96d6f708662346551715ecb09d52557b560efaf6a09ece9ff9701'
         'tokens.txt'='21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899'
     }
+    $tinyFiles=@{
+        'en-ru-uk.tzf.gz'='5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53'
+        'en-es-it-pt.tzf.gz'='7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20'
+        'fr-de.tzf.gz'='bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226'
+        'LICENSE'='58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd'
+    }
     $parakeetFiles=@{
         'encoder.onnx'='7ba528101e57769816216e35cbb3fb4fdeaac18b01eed54cc4e97d8fc01e43b5'
         'decoder.int8.onnx'='0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5'
@@ -314,6 +320,7 @@ function Add-WhisperModels($Plan,[string]$Data) {
                 if ($modelName -match '^Parakeet-v3-q4(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$parakeetFiles }
                 elseif ($modelName -match '^Qwen3-ASR-1\.7B-Q8_0(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$qwenFiles }
                 elseif ($modelName -match '^Cohere-2-Nano-int8(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$cohereFiles }
+                elseif ($modelName -match '^TinyASR-int4(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$tinyFiles }
                 elseif ($modelName -match '^Cohere-Transcribe-2-Q8_0(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$cohereLargeFiles }
                 else { continue }
                 Assert-WhisperPath $dir

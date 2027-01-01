@@ -53,6 +53,7 @@ public partial class MainWindow
             TourAsr.ItemsSource=MeetingAsr.ItemsSource;
             TourAsr.SelectedItem=MeetingAsr.SelectedItem;
             TourCohereLanguage.SelectedValue=_settings.CohereLanguage;
+            TourTinyLanguage.SelectedValue=TinyLanguage;
             TourModel.SelectionChanged -= TourModelChanged;
             TourModel.ItemsSource = SpeechPicker.ItemsSource;
             TourModel.SelectedItem = SpeechPicker.SelectedItem;
@@ -102,6 +103,7 @@ public partial class MainWindow
         var code=TourCode;
         bool exact=NanoSpeaks(code);
         if(exact) TourCohereLanguage.SelectedValue=code;
+        if(TinySpeech.Supports(code)) TourTinyLanguage.SelectedValue=code;
         _tourLanguage=exact ? code : "auto";
         _toldLanguage=true;
         var plan=Suggest(TourGroup,Priority.Balanced,Snapshot(),Notes.FreeGB(),code);
@@ -118,6 +120,7 @@ public partial class MainWindow
         {
             bool exact=NanoSpeaks(TourCode);
             if(exact) TourCohereLanguage.SelectedValue=TourCode;
+            if(TinySpeech.Supports(TourCode)) TourTinyLanguage.SelectedValue=TourCode;
             _tourLanguage=exact ? TourCode : "auto";
             _toldLanguage=true;
         }
@@ -162,7 +165,8 @@ public partial class MainWindow
         var model=TourModel.SelectedItem as SpeechChoice;
         string preferred=_tourLanguage??_settings.Language??"auto";
         string nano=TourCohereLanguage.SelectedValue as string ?? "en";
-        string primary=model?.Bundle==MeetingBundle.Cohere ? nano : model?.Bundle!=null ? "auto" :
+        string primary=model?.Bundle==MeetingBundle.Cohere ? nano :
+            model?.Bundle==MeetingBundle.Tiny ? TourTinyLanguage.SelectedValue as string ?? "en" : model?.Bundle!=null ? "auto" :
             SpeechLanguage.Resolve(model?.Name,preferred);
         var meeting=(TourAsr.SelectedItem as MeetingChoice)?.Bundle;
         string language=meeting==MeetingBundle.Parakeet ? "" : " · "+SpeechLanguage.Label(meeting==MeetingBundle.Cohere ? nano : preferred);
@@ -367,7 +371,8 @@ public partial class MainWindow
     private void SaveTourLanguage(SpeechChoice? speech)
     {
         if(TourUsesNano && TourCohereLanguage.SelectedValue is string nano) _settings.CohereLanguage=nano;
-        // Parakeet and Nano don't use the other setting. A reviewed plan keeps
+        if(TourUsesTiny && TourTinyLanguage.SelectedValue is string tiny) _settings.TinyLanguage=tiny;
+        // Parakeet, Nano and TinyASR don't use the other setting. A reviewed plan keeps
         // the saved choice for when the user switches back to another model.
         if(_tourLanguage!=null && (_toldLanguage || speech?.Bundle==null)) _settings.Language=_tourLanguage;
         if(_toldLanguage) PlanLanguage.SelectedIndex=(int)TourGroup;

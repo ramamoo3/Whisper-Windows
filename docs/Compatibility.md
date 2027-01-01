@@ -29,13 +29,13 @@ These tests use the active dictation model. They do not measure a separate meeti
 
 | Situation | First choice to try |
 | --- | --- |
-| Limited available RAM or disk | Cohere Transcribe 2 Nano with at least 2 GB of free RAM and four logical processors. It peaked at 0.7 GB in our test. Otherwise Whisper Base. Use Fast or Off for speakers, and Source excerpts. |
+| Limited available RAM or disk | Cohere Transcribe 2 Nano with at least 2 GB of free RAM and four logical processors. It peaked at 0.7 GB in our test. Otherwise Whisper Base. TinyASR is a 100 MB download and peaked at 0.4 GB, but it misses more words. Use Fast or Off for speakers, and Source excerpts. |
 | CPU or shared graphics | Cohere Transcribe 2 Nano for its 14 languages, Parakeet v3 Q4 for other supported European languages, or Whisper Base. Compare the same sample on each. For AI summaries, try Gemma 4 E2B. |
 | Dedicated GPU with memory available | Cohere Transcribe 2 Nano for its 14 languages, or TheWhisper Large v3 Turbo for other languages. Try Cohere Transcribe 2 for meetings. Check the active device after switching power modes, docking or waking the PC. |
 | Difficult two-person conversation | Compare Fast and Detailed speaker labels on the same imported file. Review interruptions by hand. |
 | Managed PC | Ask IT about the unsigned installer, PowerShell uninstaller, local model process and access to model downloads. Follow your organization's recording and storage rules. |
 
-**Settings → Speech → Processing device** offers automatic selection, CPU and detected adapters. Automatic prefers a dedicated Vulkan GPU. Some initialization failures allow a CPU fallback. A driver crash can still close the app. If graphics are unstable, try **CPU only** and follow any restart prompt. Parakeet and Cohere Nano use the CPU.
+**Settings → Speech → Processing device** offers automatic selection, CPU and detected adapters. Automatic prefers a dedicated Vulkan GPU. Some initialization failures allow a CPU fallback. A driver crash can still close the app. If graphics are unstable, try **CPU only** and follow any restart prompt. Parakeet, Cohere Nano and TinyASR use the CPU.
 
 **Unload speech model when idle** defaults to five minutes on new profiles. Older profiles without this preference retain **Always ready**. A timeout can release memory between sessions and add a delay on the next use. The installer option **Don't use my graphics card** selects CPU processing, Fast speaker analysis and quotes instead of generated prose.
 
@@ -46,6 +46,7 @@ These tests use the active dictation model. They do not measure a separate meeti
 | One Whisper model | 141–547 MiB |
 | Parakeet v3 Q4 | 698 MB |
 | Cohere Transcribe 2 Nano | 518 MB |
+| TinyASR | 98 MB |
 | Cohere Transcribe 2 | 2.27 GB |
 | Silero voice activity detection | 2.2 MB |
 | First speaker analysis model and shared segmentation | 31–34 MiB |

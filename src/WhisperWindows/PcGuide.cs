@@ -30,6 +30,7 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
     // so it needs the exact one.
     internal static bool Supports(SpeechChoice model,LanguageGroup language,string? code=null)=>
         language==LanguageGroup.English || (model.Bundle==MeetingBundle.Cohere ? MainWindow.NanoSpeaks(code) :
+            model.Bundle==MeetingBundle.Tiny ? TinySpeech.Supports(code) :
             model.Whisper==null ? language==LanguageGroup.European && model.Bundle==MeetingBundle.Parakeet :
             !SpeechLanguage.EnglishOnly(model.Name));
 
@@ -53,7 +54,8 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
         bool nano=avx2 && threads>=4 && double.IsFinite(free) && free>=2 && (english || MainWindow.NanoSpeaks(code));
         bool parakeet=roomy && languages!=LanguageGroup.Mixed;
         // Keep a fast listed model. Suggest a listed one in place of a retired one.
-        var active=SpeechChoice.All.FirstOrDefault(m=>m.Name==current);
+        // TinyASR is always fast, but it misses more words, so speed alone doesn't keep it.
+        var active=SpeechChoice.All.FirstOrDefault(m=>m.Name==current && m.Bundle!=MeetingBundle.Tiny);
         var measured=current==null ? null : SpeechChoice.Find(current);
         SpeechChoice speech;
         string reason;
@@ -271,6 +273,8 @@ public partial class MainWindow
         _tourLanguage=plan.Language(language,_settings.Language);
         _toldLanguage=false;
         if(plan.Speech.Bundle==MeetingBundle.Cohere) TourCohereLanguage.SelectedValue=_tourLanguage;
+        if(plan.Speech.Bundle==MeetingBundle.Tiny)
+            TourTinyLanguage.SelectedValue=TinySpeech.Supports(_tourLanguage) ? _tourLanguage : TinyLanguage;
     }
 
     private void RecommendTour_Click(object sender,RoutedEventArgs e)

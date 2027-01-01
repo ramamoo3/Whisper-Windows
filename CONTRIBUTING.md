@@ -4,7 +4,7 @@ For bugs, [open an issue](https://github.com/ramamoo3/Whisper-Windows/issues/new
 
 ## Run the app from source
 
-On Windows 11 x64, install [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows), the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and Git. Packaging also requires the [Desktop development with C++ workload](https://learn.microsoft.com/en-us/cpp/build/vscpp-step-0-installation?view=msvc-170) with MSVC x64 and the Windows SDK. Quit the installed app from its tray menu before launching a development build.
+On Windows 11 x64, install [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows), the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), Git and [Rust](https://rustup.rs). You also need the [Desktop development with C++ workload](https://learn.microsoft.com/en-us/cpp/build/vscpp-step-0-installation?view=msvc-170) with MSVC x64 and the Windows SDK. Quit the installed app from its tray menu before launching a development build.
 
 ```powershell
 git clone https://github.com/ramamoo3/Whisper-Windows.git
@@ -12,7 +12,7 @@ Set-Location Whisper-Windows
 dotnet run --project src/WhisperWindows
 ```
 
-The default Debug build uses `local-data/` inside the checkout. The first build restores NuGet packages and checks the pinned llama.cpp runtime archive against its SHA-256 before extraction. Speech and summary models download on demand.
+The default Debug build uses `local-data/` inside the checkout. The first build restores NuGet packages and checks the pinned llama.cpp runtime archive against its SHA-256 before extraction. It also fetches the TinyASR engine source at a pinned commit and builds it with Rust. Speech and summary models download on demand.
 
 ## Test and package
 

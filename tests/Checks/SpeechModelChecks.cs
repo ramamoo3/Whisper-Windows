@@ -6,8 +6,8 @@ internal static class SpeechModelChecks
 {
     internal static void Run(string sandbox,Action<bool,string> check)
     {
-        check(SpeechChoice.All.Length==5 && SpeechChoice.All[0].Whisper==ModelFile.TheWhisper &&
-            SpeechChoice.All.Concat(SpeechChoice.Retired).Select(c=>c.Name).Distinct().Count()==9 &&
+        check(SpeechChoice.All.Length==6 && SpeechChoice.All[0].Whisper==ModelFile.TheWhisper &&
+            SpeechChoice.All.Concat(SpeechChoice.Retired).Select(c=>c.Name).Distinct().Count()==10 &&
             SpeechChoice.Retired.All(c=>SpeechChoice.Find(c.Name)==c && SpeechChoice.Offered(c).Contains(c) &&
                 !SpeechChoice.Offered(SpeechChoice.All[1]).Contains(c)),
             "a retired dictation model is listed only for someone already using it");
@@ -46,9 +46,9 @@ internal static class SpeechModelChecks
         check(rejected,"reject an unknown meeting model in a backup");
 
         var uninstaller=File.ReadAllText("scripts/Uninstall-WhisperWindows.ps1");
-        check(ModelFile.Whispers.Concat(MeetingBundle.All.SelectMany(b=>b.Files)).Append(MeetingBundle.Vad)
+        check(ModelFile.Whispers.Concat(MeetingBundle.Downloads.SelectMany(b=>b.Files)).Append(MeetingBundle.Vad)
                 .All(f=>uninstaller.Contains($"'{f.Name}'='{f.Hash}'",StringComparison.OrdinalIgnoreCase)) &&
-            MeetingBundle.All.All(b=>uninstaller.Contains("'^"+System.Text.RegularExpressions.Regex.Escape(b.Name)+"(")),
+            MeetingBundle.Downloads.All(b=>uninstaller.Contains("'^"+System.Text.RegularExpressions.Regex.Escape(b.Name)+"(")),
             "the uninstaller recognizes every speech model the app can download");
 
         // A full check runs once, then again as soon as a file looks different.

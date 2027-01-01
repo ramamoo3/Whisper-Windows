@@ -86,7 +86,8 @@ internal static class PcGuideChecks
         foreach(var device in new[]{cpu,gpu})
         {
             var model=PcPlan.Choose(device,16,8,true,language,priority,installed.Name,speed).Speech;
-            if(model.Bundle==MeetingBundle.Cohere ? language!=LanguageGroup.English : model.Whisper==null ? language==LanguageGroup.Mixed :
+            if(model.Bundle==MeetingBundle.Cohere ? language!=LanguageGroup.English : model.Bundle==MeetingBundle.Tiny ? language!=LanguageGroup.English :
+                model.Whisper==null ? language==LanguageGroup.Mixed :
                 SpeechLanguage.EnglishOnly(model.Name) && language!=LanguageGroup.English) covered=false;
         }
         check(covered,"all priorities preserve requested language coverage across active models and timing results");

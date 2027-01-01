@@ -34,9 +34,10 @@ internal static class LongCallChecks
         IDisposable model=engine switch
         {
             "nano"=>new CohereSpeech(Path.Combine(root,MeetingBundle.Cohere.Name),"en"),
+            "tiny"=>new TinySpeech(Path.Combine(root,MeetingBundle.Tiny.Name),"en",vad),
             "thewhisper" or "turbo"=>SpeechDevice.Load(Path.Combine(root,(engine=="turbo"?ModelFile.Speech[0]:ModelFile.TheWhisper).Name),
                 SpeechDevice.Discover(),"auto",default).Model,
-            _=>throw new ArgumentException("Expected nano/thewhisper/turbo.")
+            _=>throw new ArgumentException("Expected nano/tiny/thewhisper/turbo.")
         };
         var text=new List<string>();
         var cost=new List<double>();
@@ -73,8 +74,8 @@ internal static class LongCallChecks
 
     internal static async Task Run(string input,string mode,string engine)
     {
-        if(mode is not ("fast" or "detailed" or "off") || engine is not ("parakeet" or "nano" or "turbo" or "thewhisper" or "cohere" or "qwen" or "labels"))
-            throw new ArgumentException("Expected fast/detailed/off and parakeet/nano/turbo/thewhisper/cohere/qwen/labels.");
+        if(mode is not ("fast" or "detailed" or "off") || engine is not ("parakeet" or "nano" or "tiny" or "turbo" or "thewhisper" or "cohere" or "qwen" or "labels"))
+            throw new ArgumentException("Expected fast/detailed/off and parakeet/nano/tiny/turbo/thewhisper/cohere/qwen/labels.");
         var dir=Path.GetFullPath(".local-build/long-call");
         Directory.CreateDirectory(dir);
         string stem=Path.Combine(dir,$"{mode}-{engine}-{Guid.NewGuid():N}");
@@ -114,7 +115,7 @@ internal static class LongCallChecks
         var vad=Path.Combine(speech,MeetingBundle.Vad.Name);
         if(!await MeetingBundle.Vad.Valid(vad,default)) throw new IOException("Missing verified Silero VAD");
         var bundle=engine switch {
-            "nano"=>MeetingBundle.Cohere,"cohere"=>MeetingBundle.CohereLarge,
+            "nano"=>MeetingBundle.Cohere,"tiny"=>MeetingBundle.Tiny,"cohere"=>MeetingBundle.CohereLarge,
             "qwen"=>MeetingBundle.Qwen,_=>MeetingBundle.Parakeet };
         var path=Path.Combine(speech,bundle.Name);
         bool whisper=engine is "turbo" or "thewhisper";
@@ -136,6 +137,7 @@ internal static class LongCallChecks
         {
             if(await meeting.RunRecognition(()=>engine switch {
                 "nano"=>new CohereSpeech(path,"en"),
+                "tiny"=>new TinySpeech(path,"en",vad),
                 "turbo" or "thewhisper"=>new WhisperSpeech(factory!,"en",mode!="off"),
                 _=>new ParakeetSpeech(path)
             },vad,labels,note,meter,default,null,0)) throw new Exception("Speaker labels unexpectedly unavailable");

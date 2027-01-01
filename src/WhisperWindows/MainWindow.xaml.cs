@@ -124,6 +124,7 @@ public partial class MainWindow : Window
         NoteStyle.SelectedIndex=Math.Clamp(_settings.Template,0,Notes.Templates.Length-1);
         LibraryTemplate.SelectedIndex=NoteStyle.SelectedIndex;
         CohereLanguage.ItemsSource=TourCohereLanguage.ItemsSource=CohereOptions;
+        TourTinyLanguage.ItemsSource=TinyOptions;
         RefreshMeetingAsr();
         VoiceMode.ItemsSource=new[]{"Auto","Fast","Detailed","Off"};
         VoiceMode.SelectedIndex=_settings.DetectSpeakers ? Math.Clamp(_settings.VoiceMode,0,3) : 3;
@@ -1539,6 +1540,7 @@ public partial class MainWindow : Window
             else if(Uses(model)) MeetingSpeech=null;
         }
         public string CohereLanguage {get;set;}="en";
+        public string? TinyLanguage {get;set;}
         public string Device { get; set; } = "auto";
         public string? Summary { get; set; }
         public string Animation { get; set; } = "Default";

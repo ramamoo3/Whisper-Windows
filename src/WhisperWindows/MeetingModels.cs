@@ -52,7 +52,20 @@ internal sealed record MeetingBundle(string Name, params ModelFile[] Files)
             "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",DecoderRoot+"joiner.int8.onnx"),
         new("Parakeet tokens","tokens.txt",93939,
             "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",DecoderRoot+"tokens.txt")) { Label="Parakeet v3 Q4 · CPU" };
+
+    private const string TinyRoot="https://huggingface.co/TelegramMessenger/TinyASR/resolve/a0af25f631486ab93cc7dcc692123e968d31830d/";
+    internal static readonly MeetingBundle Tiny=new("TinyASR-int4",
+        new("TinyASR · English, Russian and Ukrainian","en-ru-uk.tzf.gz",33400935,
+            "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",TinyRoot+"models/en-ru-uk.tzf.gz"),
+        new("TinyASR · Spanish, Italian and Portuguese","en-es-it-pt.tzf.gz",32201841,
+            "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",TinyRoot+"models/en-es-it-pt.tzf.gz"),
+        new("TinyASR · French and German","fr-de.tzf.gz",32274593,
+            "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",TinyRoot+"models/fr-de.tzf.gz"),
+        new("TinyASR · LICENSE","LICENSE",11357,
+            "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",TinyRoot+"LICENSE")) { Label="TinyASR · CPU" };
     internal static readonly MeetingBundle[] All=[Parakeet,Cohere,CohereLarge,Qwen];
+    // TinyASR is offered for dictation. Meetings can share it, but not pick it alone.
+    internal static readonly MeetingBundle[] Downloads=[..All,Tiny];
 
     internal async Task<bool> Valid(string path,CancellationToken token)
     {

@@ -59,6 +59,6 @@ Once signing is on, a release stops if any file can't be signed. It never falls 
 
 ## What gets signed
 
-[Build-Setup.ps1](../scripts/Build-Setup.ps1) signs `WhisperWindows.exe`, `WhisperWindows.dll`, the inner `WhisperWindowsSetup.exe` and the final `Whisper-Windows-Setup.exe`, each before it is packed into the next, and then writes `SHA256SUMS.txt`. [Sign-Files.ps1](../scripts/Sign-Files.ps1) does the signing and adds a timestamp, because each certificate lasts only three days.
+[Build-Setup.ps1](../scripts/Build-Setup.ps1) signs `WhisperWindows.exe`, `WhisperWindows.dll`, `tinyasr.dll`, the inner `WhisperWindowsSetup.exe` and the final `Whisper-Windows-Setup.exe`, each before it is packed into the next, and then writes `SHA256SUMS.txt`. [Sign-Files.ps1](../scripts/Sign-Files.ps1) does the signing and adds a timestamp, because each certificate lasts only three days.
 
 Third-party files keep whatever signature their authors gave them.
