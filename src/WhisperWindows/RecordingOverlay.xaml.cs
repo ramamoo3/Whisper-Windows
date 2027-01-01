@@ -39,6 +39,7 @@ public partial class RecordingOverlay : Window
     private bool _livePreview;
     private bool _silent;
     private OverlayStyle _style = OverlayStyle.Studio;
+    private double _barScale = 1;
     private OverlayPosition _position = OverlayPosition.Caret;
     private FeedbackTheme _indicatorTheme = FeedbackTheme.Default;
     private FeedbackTheme? _processingOverride = FeedbackTheme.TheOG;
@@ -67,14 +68,36 @@ public partial class RecordingOverlay : Window
             _style = value;
             ApplyStyleLayout();
             if (_hwnd != IntPtr.Zero) ApplyBackdrop();
-            if (IsVisible)
-            {
-                AnchorNow(snap: true);
-                _lastFrame = default;
-                PresentFrame(_reveal);
-            }
+            Reposition();
         }
     }
+
+    // 1 is the normal size. The content is drawn once and stretched to fit.
+    internal double BarScale
+    {
+        get => _barScale;
+        set
+        {
+            if (_barScale == value) return;
+            _barScale = value;
+            ApplyStyleLayout();
+            Reposition();
+        }
+    }
+
+    // Playing the sample, and not yet finishing it.
+    internal bool Sampling => _livePreview && IsVisible && _phase == RibbonPhase.Listening;
+
+    private void Reposition()
+    {
+        if (!IsVisible) return;
+        AnchorNow(snap: true);
+        _lastFrame = default;
+        PresentFrame(_reveal);
+    }
+
+    private (int Width, int Height) PixelSize(double dpi) =>
+        ((int)Math.Round(Scene.Width * _barScale * dpi), (int)Math.Round(Scene.Height * _barScale * dpi));
 
     internal OverlayPosition PositionMode
     {
@@ -83,12 +106,7 @@ public partial class RecordingOverlay : Window
         {
             if (_position == value) return;
             _position = value;
-            if (IsVisible)
-            {
-                AnchorNow(snap: true);
-                _lastFrame = default;
-                PresentFrame(_reveal);
-            }
+            Reposition();
         }
     }
 
@@ -213,14 +231,16 @@ public partial class RecordingOverlay : Window
     private void ApplyStyleLayout()
     {
         var (w, h, r) = DimensionsFor(_style);
-        Width = w;
-        Height = h;
+        bool custom = OverlayVisual.IsCustom(_style);
+        // Windows rounds the glass behind these styles by a fixed amount, so their corners don't grow.
+        if (!custom) r /= _barScale;
+        Width = w * _barScale;
+        Height = h * _barScale;
         Scene.Width = w;
         Scene.Height = h;
         SceneClip.Rect = new Rect(0, 0, w, h);
         SceneClip.RadiusX = SceneClip.RadiusY = r;
 
-        bool custom = OverlayVisual.IsCustom(_style);
         bool frosted = _style == OverlayStyle.Frosted;
 
         Edge.Visibility = custom ? Visibility.Collapsed : Visibility.Visible;
@@ -616,8 +636,7 @@ public partial class RecordingOverlay : Window
     private void AnchorNow(bool snap)
     {
         var (mode, point, work, scale) = ResolveTarget();
-        int width = (int)Math.Round(Scene.Width * scale);
-        int height = (int)Math.Round(Scene.Height * scale);
+        var (width, height) = PixelSize(scale);
         var pos = ComputeAnchor(mode, work, width, height, scale, point);
         _currentWork = work;
         _currentScale = scale;
@@ -637,12 +656,10 @@ public partial class RecordingOverlay : Window
             monitorChanged = work != _currentWork || Math.Abs(scale - _currentScale) > 0.001;
             _currentWork = work;
             _currentScale = scale;
-            int w = (int)Math.Round(Scene.Width * scale);
-            int h = (int)Math.Round(Scene.Height * scale);
+            var (w, h) = PixelSize(scale);
             _followGoal = ComputeAnchor(mode, work, w, h, scale, point);
         }
-        int width = (int)Math.Round(Scene.Width * _currentScale);
-        int height = (int)Math.Round(Scene.Height * _currentScale);
+        var (width, height) = PixelSize(_currentScale);
         double dx = _followGoal.X - _anchor.Left;
         double dy = _followGoal.Y - _anchor.Top;
         double dist = Math.Sqrt(dx * dx + dy * dy);

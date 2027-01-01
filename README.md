@@ -4,9 +4,9 @@
 
 **[Download for Windows 11 x64](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/Whisper-Windows-Setup.exe)** · [Release notes](https://github.com/ramamoo3/Whisper-Windows/releases/latest) · [Verify the download](docs/INSTALLATION.md#verify-the-download) · [Get started](#get-started) · [FAQ](#faq)
 
-[![Whisper Windows with the Aurora theme, Record page, meeting controls and dictation shortcuts](docs/images/intro-065.png)](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.65.0/Whisper-Windows-Intro.mp4)
+[![Whisper Windows with the Aurora theme, Record page, meeting controls and dictation shortcuts](docs/images/intro.png)](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.65.0/Whisper-Windows-Intro.mp4)
 
-[Watch the 46-second walkthrough](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.65.0/Whisper-Windows-Intro.mp4) · MP4 with narration and captions · [Caption file](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.65.0/Whisper-Windows-Intro.srt)
+[Watch the 46-second walkthrough](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.65.0/Whisper-Windows-Intro.mp4) · MP4 with narration and captions, recorded in 0.65.0 · [Caption file](https://github.com/ramamoo3/Whisper-Windows/releases/download/v0.65.0/Whisper-Windows-Intro.srt)
 
 > [!IMPORTANT]
 > The installer is **unsigned**. Windows may show an unknown publisher or SmartScreen warning. Download only from this repository, compare the SHA-256 with the same release’s [checksum](https://github.com/ramamoo3/Whisper-Windows/releases/latest/download/SHA256SUMS.txt) and follow your organization’s software policy. If the checksum differs or you’re unsure of the source, stop. A checksum verifies the file against the release. It cannot establish publisher identity. [Installation and removal guide](docs/INSTALLATION.md)
@@ -38,7 +38,7 @@ Click a timestamp in the summary to check what was said. A draft can misstate a 
 ![A meeting note in the light theme with a linked source, action item, transcript and Read summary aloud button](docs/images/v065-library.png)
 
 <details>
-<summary>See follow-up tasks, read-aloud controls and live dictation</summary>
+<summary>See follow-up tasks, read-aloud controls, live dictation and the floating bars</summary>
 
 **Follow-up tasks** stay with the Markdown note. Add only the suggestions you want to track.
 
@@ -51,6 +51,10 @@ Click a timestamp in the summary to check what was said. A draft can misstate a 
 **Live preview** shows a rolling draft as you speak. Only the final pass can paste or type.
 
 ![Live dictation draft on the Record page with Skip history selected](docs/images/v065-draft.png)
+
+**Floating bars** come in seven styles and any size from 80% to 200%. Point at a style to preview it.
+
+![Appearance settings with the dictation bar style preview and the bar size slider](docs/images/appearance.png)
 
 </details>
 

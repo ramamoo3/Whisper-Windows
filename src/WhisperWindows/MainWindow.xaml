@@ -917,7 +917,7 @@
        <Button x:Name="GoMeetingPanel" Style="{StaticResource SettingsLink}" Click="SettingsLink_Click" Tag="&#xE716;" Content="Meetings &amp; memos"
                AutomationProperties.HelpText="Speaker labels, summaries and auto-stop" CommandParameter="diarization speakers summary summarize notes recording cutoff timer ai model llama"/>
        <Button x:Name="GoAppearancePanel" Style="{StaticResource SettingsLink}" Click="SettingsLink_Click" Tag="&#xE790;" Content="Appearance"
-               AutomationProperties.HelpText="Colors, themes and the dictation bar" CommandParameter="dark light color theme style visuals animation recording indicator cursor overlay display position compact"/>
+               AutomationProperties.HelpText="Colors, themes and the dictation bar" CommandParameter="dark light color theme style visuals animation recording indicator cursor overlay display position compact size scale bigger larger smaller recorder"/>
        <Button x:Name="GoPrivacyPanel" Style="{StaticResource SettingsLink}" Click="SettingsLink_Click" Tag="&#xE72E;" Content="Privacy &amp; files"
                AutomationProperties.HelpText="Screen sharing, folders and downloads" CommandParameter="analytics security screen protection hide manage remove delete disk cleanup model paths storage notes data recordings"/>
        <Button x:Name="GoGeneralPanel" Style="{StaticResource SettingsLink}" Click="SettingsLink_Click" Tag="&#xE713;" Content="App &amp; updates"
@@ -1201,6 +1201,18 @@
           </Border>
         </Grid>
         <TextBlock Text="Bar style" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+       </DockPanel>
+       <Border Style="{StaticResource Divider}"/>
+       <DockPanel>
+        <DockPanel Width="190" DockPanel.Dock="Right" VerticalAlignment="Center">
+         <TextBlock x:Name="BarSizeLabel" DockPanel.Dock="Right" Width="42" TextAlignment="Right" VerticalAlignment="Center"/>
+         <Slider x:Name="BarSizeChoice" SmallChange="10" LargeChange="20" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                 VerticalAlignment="Center" AutomationProperties.Name="Bar size, percent"/>
+        </DockPanel>
+        <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+         <TextBlock Text="Bar size" FontWeight="SemiBold"/>
+         <TextBlock Text="Also sizes the bar shown while recording a meeting or memo." Style="{StaticResource Secondary}"/>
+        </StackPanel>
        </DockPanel>
        <Border Style="{StaticResource Divider}"/>
        <DockPanel>

@@ -695,6 +695,7 @@ static class Layout
                 window.OverlayPositionChoice.Items.Count!=3 || window.OverlayPositionChoice.SelectedIndex!=(int)OverlayPosition.Caret ||
                 !window.OverlayPreviewHint.Text.Contains("text box"))
                 throw new Exception("Overlay position/style picker mismatch");
+            if(window.BarSizeChoice.ActualWidth<130 || window.BarSizeLabel.Text!="100%") throw new Exception("Bar size slider missing");
             // Verify Indicator theme is completely independent from App theme:
             window.AnimationChoice.SelectedIndex=(int)FeedbackTheme.Default;
             window.IndicatorThemeChoice.SelectedIndex=MainWindow.IndicatorThemeIndex("TheOG");

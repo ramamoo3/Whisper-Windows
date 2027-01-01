@@ -43,7 +43,7 @@ Use **Ctrl+F** in Settings and type a term such as “GPU”, “speaker”, “
 | Shortcuts | Change the keys for dictation and meetings. |
 | Dictation | Set typing, auto-save, spoken lists, formatting, editing and cleanup. |
 | Meetings & memos | Turn speaker labels on or off, set an automatic stop time and choose the summary mode. |
-| Appearance | Choose color mode, app theme and the style, colors and position of the dictation bar. Open a list and point at an entry to preview it. |
+| Appearance | Choose color mode, app theme and the style, size, colors and position of the dictation bar. Open a list and point at an entry to preview it. **Bar size** also applies to the bar shown while recording. |
 | Privacy & files | Choose screen sharing behavior, activity counts and folders. To remove a download, expand **Manage speech models**, select an inactive speech or speaker model and choose **Remove…**. The app verifies the files before deleting them. It protects active models. Auto speaker mode can use either speaker model. Select one to release the other. |
 | App & updates | Manage launch at sign-in, which can defer model loading until needed, the tour, settings backups, update checks, diagnostics and uninstall. |
 

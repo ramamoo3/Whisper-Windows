@@ -135,6 +135,40 @@ internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? Ele
         return inputs;
     }
 
+    // Some apps, such as WhatsApp, draw a web page inside their own window. The page's
+    // elements stay in a separate top-level window that names the window it draws into,
+    // and Windows reports only the outer app as focused.
+    private static AutomationElement? FocusedElement(IntPtr focus)
+    {
+        var page = PageDrawnIn(focus);
+        var root = page == IntPtr.Zero ? null : AutomationElement.FromHandle(page);
+        // A web page describes its elements only once something asks. Until then it reports
+        // nothing, or one blank pane.
+        for (int attempt = 0; ; attempt++)
+        {
+            var found = root is null ? AutomationElement.FocusedElement : root.FindFirst(TreeScope.Descendants, HasFocus);
+            bool blank = found is null ? root is not null
+                : found.Current.ControlType == ControlType.Pane && found.Current.FrameworkId == "Chrome";
+            if (!blank || attempt == 5) return found;
+            Thread.Sleep(40);
+        }
+    }
+
+    private static readonly PropertyCondition HasFocus = new(AutomationElement.HasKeyboardFocusProperty, true);
+
+    internal static IntPtr PageDrawnIn(IntPtr focus)
+    {
+        if (focus == IntPtr.Zero) return IntPtr.Zero;
+        var page = IntPtr.Zero;
+        // The window order can change during the search, so limit it.
+        for (int i = 0; i < 256; i++)
+        {
+            page = FindWindowExW(IntPtr.Zero, page, "Chrome_WidgetWin_1", null);
+            if (page == IntPtr.Zero || GetPropW(page, "CrossProcessParentHWND") == focus) return page;
+        }
+        return IntPtr.Zero;
+    }
+
     private static PasteTarget? Read(IntPtr window, IntPtr expectedFocus, bool includeCaretHint = false)
     {
         if (window == IntPtr.Zero || window != ForegroundWindow) return null;
@@ -142,7 +176,7 @@ internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? Ele
         if (!valid || focus != expectedFocus) return null;
         try
         {
-            var focused = AutomationElement.FocusedElement;
+            var focused = FocusedElement(focus);
             System.Drawing.Point? hint = null;
             System.Drawing.Rectangle? winBounds = null;
             if (includeCaretHint && focused is not null && window == ForegroundWindow)
@@ -357,6 +391,10 @@ internal sealed record PasteTarget(IntPtr Window, IntPtr FocusWindow, int[]? Ele
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("user32.dll", ExactSpelling = true)] private static extern IntPtr GetForegroundWindow();
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string className, string? title);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)] private static extern IntPtr GetPropW(IntPtr window, string name);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("user32.dll", ExactSpelling = true)] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

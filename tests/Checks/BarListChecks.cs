@@ -141,6 +141,20 @@ static class BarListChecks
             check(overlay.StylePreset==OverlayStyle.Halo && window.OverlayPreviewFrame.Width==RecordingOverlay.DimensionsFor(OverlayStyle.Halo).Item1,
                 "selecting a style applies it to the real bar");
             window.OverlayPositionChoice.SelectedIndex=(int)OverlayPosition.BottomCenter;
+            var slider=window.BarSizeChoice;
+            check(slider.Value==100 && overlay.BarScale==1 && window.BarSizeLabel.Text=="100%","the size slider starts at the normal size");
+            slider.Focus();
+            void Press(Key key) => slider.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(slider)!,Environment.TickCount,key)
+                {RoutedEvent=Keyboard.KeyDownEvent});
+            Press(Key.Right);
+            check(slider.Value==110 && overlay.BarScale==1.1 && window.BarSizeLabel.Text=="110%",$"one arrow key press makes the real bar 10% larger ({slider.Value})");
+            Press(Key.End);
+            double largest=overlay.BarScale;
+            Press(Key.Home);
+            check(largest==2 && overlay.BarScale==.8,"the slider stops at 80% and 200%");
+            slider.Value=137;
+            check(slider.Value==137 && overlay.BarScale==1.4,"sizes between steps are rounded");
+            slider.Value=100;
             check(overlay.PositionMode==OverlayPosition.BottomCenter && window.OverlayPreviewHint.Text.Contains("bottom center"),"selecting a position applies it to the real bar");
         }
         finally { window.Hide(); }

@@ -318,6 +318,7 @@ public partial class MainWindow
         public int AutoCutoffMinutes {get;init;}
         public string? OverlayStyle {get;init;}
         public string? OverlayPosition {get;init;}
+        public int? BarSize {get;init;}
         public string? IndicatorTheme {get;init;}
         public string? ProcessingTheme {get;init;}
         public bool? DirectType {get;init;}
@@ -335,6 +336,7 @@ public partial class MainWindow
             AutoCutoffMinutes=s.AutoCutoffMinutes,
             OverlayStyle=ParseOverlayStyle(s.OverlayStyle).ToString(),
             OverlayPosition=ParseOverlayPosition(s.OverlayPosition).ToString(),
+            BarSize=ParseBarSize(s.BarSize),
             IndicatorTheme=NormalizeIndicatorTheme(s.IndicatorTheme),
             ProcessingTheme=NormalizeIndicatorTheme(s.ProcessingTheme),
             DirectType=s.DirectType
@@ -358,6 +360,7 @@ public partial class MainWindow
                 ParseAnimation(p.Animation).ToString()!=p.Animation ||
                 (p.OverlayStyle!=null && ParseOverlayStyle(p.OverlayStyle).ToString()!=p.OverlayStyle) ||
                 (p.OverlayPosition!=null && ParseOverlayPosition(p.OverlayPosition).ToString()!=p.OverlayPosition) ||
+                (p.BarSize is int size && ParseBarSize(size)!=size) ||
                 (p.IndicatorTheme!=null && !IsValidIndicatorTheme(p.IndicatorTheme)) ||
                 (p.ProcessingTheme!=null && !IsValidIndicatorTheme(p.ProcessingTheme)) ||
                 !p.Dictation.IsValid || !p.Meeting.IsValid ||
@@ -375,6 +378,7 @@ public partial class MainWindow
             if(Language!=null) s.Language=Language;
             if(OverlayStyle!=null) s.OverlayStyle=OverlayStyle;
             if(OverlayPosition!=null) s.OverlayPosition=OverlayPosition;
+            if(BarSize is int size) s.BarSize=size;
             if(IndicatorTheme!=null) s.IndicatorTheme=IndicatorTheme;
             if(ProcessingTheme!=null) s.ProcessingTheme=ProcessingTheme;
             if(DirectType is bool dt) s.DirectType=dt;
@@ -466,6 +470,7 @@ public partial class MainWindow
             AnimationChoice.SelectedIndex=(int)ParseAnimation(p.Animation);
             SetOverlayStyleSelection(ParseOverlayStyle(_settings.OverlayStyle));
             SetOverlayPositionSelection(ParseOverlayPosition(_settings.OverlayPosition));
+            BarSizeChoice.Value=ParseBarSize(_settings.BarSize);
             IndicatorThemeChoice.SelectedIndex=IndicatorThemeIndex(_settings.IndicatorTheme);
             if(p.ProcessingTheme!=null) ProcessingThemeChoice.SelectedIndex=IndicatorThemeIndex(p.ProcessingTheme);
             if(p.DirectType is bool dt) DirectTypeCheckbox.IsChecked=dt;

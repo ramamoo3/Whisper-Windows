@@ -29,7 +29,7 @@ public partial class MainWindow
         if(_closing) return;
         if(_floating==null)
         {
-            _floating=new MeetingIndicator(()=>{}) { Icon=Icon, Moved=SaveBarPosition };
+            _floating=new MeetingIndicator(()=>{}) { Icon=Icon, Moved=SaveBarPosition, BarScale=BarScale };
             _floating.Place(_settings.MeetingPosition);
             _floating.Processing(stage,detail);
             _floating.Show();
@@ -423,7 +423,7 @@ public partial class MainWindow
             _cutoffMinutes=_settings.AutoCutoffMinutes;
             SetStatus(State.Meeting,quickMemo?"Recording memo":"Recording meeting",device == null ? "PC audio only · Microphone off" : plan.PC ? "Microphone and PC audio · Dictation paused" : "Microphone only · Dictation paused");
             _floating = new MeetingIndicator(StopMeeting,()=>_meeting?.Elapsed??TimeSpan.Zero,quickMemo)
-                { Icon=Icon, Moved=SaveBarPosition, ToggleCaptions=ToggleLive,
+                { Icon=Icon, Moved=SaveBarPosition, BarScale=BarScale, ToggleCaptions=ToggleLive,
                     AnnotationsChanged=items=>{ _=_meeting?.SaveAnnotations(items); } };
             _floating.SizeChanged+=(_,_)=>{ if(_captions!=null) _floating?.PlaceCaptions(_captions); };
             _floating.Place(_settings.MeetingPosition);

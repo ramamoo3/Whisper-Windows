@@ -1545,6 +1545,8 @@ public partial class MainWindow : Window
         public string Appearance { get; set; } = "System";
         public string OverlayStyle { get; set; } = "Studio";
         public string OverlayPosition { get; set; } = "Caret";
+        // Percent of the normal size, for the dictation and recording bars.
+        public int BarSize { get; set; } = 100;
         public string IndicatorTheme { get; set; } = "Default";
         public string ProcessingTheme { get; set; } = "TheOG";
         public BarPlacement? MeetingPosition { get; set; }

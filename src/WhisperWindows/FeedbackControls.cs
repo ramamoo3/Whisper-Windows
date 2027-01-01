@@ -144,6 +144,18 @@ public partial class MainWindow
     internal static OverlayPosition ParseOverlayPosition(string? name) =>
         Enum.TryParse<OverlayPosition>(name, out var choice) && Enum.IsDefined(choice) ? choice : OverlayPosition.Caret;
 
+    internal const int SmallestBar = 80, LargestBar = 200, BarStep = 10;
+    internal static int ParseBarSize(int percent) =>
+        (int)Math.Round(Math.Clamp(percent, SmallestBar, LargestBar) / (double)BarStep) * BarStep;
+    private double BarScale => ParseBarSize((int)BarSizeChoice.Value) / 100d;
+
+    private void ApplyBarSize()
+    {
+        BarSizeLabel.Text = $"{BarSizeChoice.Value:0}%";
+        _overlay.BarScale = BarScale;
+        if (_floating != null) _floating.BarScale = BarScale;
+    }
+
     private void InitAnimations(bool layoutOnly)
     {
         _initializingVisuals = true;
@@ -162,6 +174,9 @@ public partial class MainWindow
         SetOverlayStyleSelection(_overlayStyle);
         OverlayPositionChoice.ItemsSource = OverlayPositionNames;
         SetOverlayPositionSelection(_overlayPosition);
+        (BarSizeChoice.Minimum, BarSizeChoice.Maximum, BarSizeChoice.TickFrequency) = (SmallestBar, LargestBar, BarStep);
+        BarSizeChoice.Value = ParseBarSize(_settings.BarSize);
+        ApplyBarSize();
         _initializingVisuals = false;
         WatchHover(AnimationChoice, HoverTheme);
         WatchHover(OverlayStyleChoice, HoverStyle);
@@ -205,6 +220,15 @@ public partial class MainWindow
             if (_loadingPreferences || layoutOnly) return;
             _settings.OverlayPosition = _overlayPosition.ToString();
             SaveSettings();
+        };
+        BarSizeChoice.ValueChanged += (_, _) =>
+        {
+            ApplyBarSize();
+            if (_initializingVisuals || _loadingPreferences || layoutOnly) return;
+            // Show the result at its real size. A recording bar that is open already does.
+            if (_floating == null && !_overlay.Sampling) ShowBarSample();
+            _settings.BarSize = (int)BarSizeChoice.Value;
+            SaveSettingsBackground();
         };
         IndicatorThemeChoice.SelectionChanged += (_, _) =>
         {
@@ -354,7 +378,9 @@ public partial class MainWindow
         SeedRibbon(OverlayPreviewRibbon, 9, 0.07, 0.2, 0.58, 0.72);
     }
 
-    private void TestOverlayLive_Click(object sender, RoutedEventArgs e)
+    private void TestOverlayLive_Click(object sender, RoutedEventArgs e) => ShowBarSample();
+
+    private void ShowBarSample()
     {
         if (_layoutOnly || _closing || _state is State.Recording or State.Processing || _answer != null || Tour.Visibility == Visibility.Visible) return;
         _overlay.IndicatorTheme = EffectiveIndicatorTheme;

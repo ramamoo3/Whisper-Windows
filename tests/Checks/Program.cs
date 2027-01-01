@@ -963,6 +963,21 @@ var prefBase=new MainWindow.UserSettings{OverlayStyle="Stream",OverlayPosition="
 var prefJson=MainWindow.Portable.From(prefBase).Export();
 var prefRead=MainWindow.Portable.Read(prefJson);
 Check(prefRead.OverlayStyle=="Stream" && prefRead.OverlayPosition=="Cursor" && prefRead.IndicatorTheme=="TheOG" && prefRead.ProcessingTheme=="Psychedelic","portable preferences roundtrip overlay style, position, indicator theme, and processing theme");
+var sizeJson=MainWindow.Portable.From(new MainWindow.UserSettings{BarSize=150}).Export();
+var sized=new MainWindow.UserSettings();
+MainWindow.Portable.Read(sizeJson).Apply(sized);
+var noSize=System.Text.Json.Nodes.JsonNode.Parse(sizeJson)!.AsObject();
+noSize.Remove("BarSize");
+MainWindow.Portable.Read(noSize.ToJsonString()).Apply(sized);
+Check(sized.BarSize==150 && new MainWindow.UserSettings().BarSize==100,"bar size is restored, and older backups without one keep it");
+foreach(var badSize in new[]{0,85,500})
+{
+    noSize["BarSize"]=badSize;
+    try { MainWindow.Portable.Read(noSize.ToJsonString()); throw new Exception($"Accepted bar size {badSize}"); }
+    catch(InvalidDataException) { }
+}
+Check(MainWindow.ParseBarSize(0)==80 && MainWindow.ParseBarSize(114)==110 && MainWindow.ParseBarSize(int.MaxValue)==200,"unusable bar sizes are corrected");
+PagePasteChecks.Run(Check);
 var helixJson=MainWindow.Portable.From(new MainWindow.UserSettings{OverlayStyle="Helix"}).Export();
 Check(MainWindow.Portable.Read(helixJson).OverlayStyle=="Helix","portable preferences roundtrip Helix overlay style");
 var matchJson=MainWindow.Portable.From(new MainWindow.UserSettings{IndicatorTheme="Match",ProcessingTheme="Match"}).Export();

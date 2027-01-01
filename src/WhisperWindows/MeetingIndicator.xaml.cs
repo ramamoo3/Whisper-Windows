@@ -148,7 +148,7 @@ public partial class MeetingIndicator : Window
         var handle=new WindowInteropHelper(this).Handle;
         if(open && handle!=IntPtr.Zero && GetWindowRect(handle,out var rect))
             DockPanel.SetDock(Editor,rect.Top-System.Windows.Forms.Screen.FromHandle(handle).WorkingArea.Top>=
-                Editor.Height*GetDpiForWindow(handle)/96d ? Dock.Top : Dock.Bottom);
+                Editor.Height*_barScale*GetDpiForWindow(handle)/96d ? Dock.Top : Dock.Bottom);
         Editor.Visibility=open ? Visibility.Visible : Visibility.Collapsed;
         Fit();
         NoteButton.ToolTip=open ? "Hide notes (Esc)" : "Write a timestamped note";
@@ -250,7 +250,22 @@ public partial class MeetingIndicator : Window
     private BarPlacement? _anchor;
     private bool _dragging;
     private double _stageWidth;
-    private double OpenHeight=>Editor.Visibility==Visibility.Visible ? Editor.Height : 0;
+    private double OpenHeight=>Editor.Visibility==Visibility.Visible ? Editor.Height*_barScale : 0;
+    private double _barScale=1;
+
+    // 1 is the normal size. Everything in the bar grows together, including an open note editor.
+    internal double BarScale
+    {
+        get=>_barScale;
+        set
+        {
+            if(_barScale==value || Content is not FrameworkElement content) return;
+            _barScale=value;
+            content.LayoutTransform=new System.Windows.Media.ScaleTransform(value,value);
+            _stageWidth=0;
+            Fit();
+        }
+    }
 
     // Wrap the bar around what it shows. It grows from wherever it was put:
     // centered bars stay centered and bars against an edge stay there.
@@ -263,7 +278,7 @@ public partial class MeetingIndicator : Window
         content.InvalidateMeasure();
         // A percentage or turn count changes every second. Ignore small
         // differences within a stage so the edges don't twitch.
-        if(_processing && width<_stageWidth && _stageWidth-width<=24) width=_stageWidth;
+        if(_processing && width<_stageWidth && _stageWidth-width<=24*_barScale) width=_stageWidth;
         if(_processing) _stageWidth=width;
         var handle=new WindowInteropHelper(this).Handle;
         if(handle==IntPtr.Zero) { Width=width; Height=height; return; }
