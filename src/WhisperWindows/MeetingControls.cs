@@ -61,7 +61,8 @@ public partial class MainWindow
         });
     }
     private string? _voice;
-    private string? _parakeet,_qwenWeights,_cohere;
+    private MeetingBundle? _meetingModel; // null when the dictation model is shared
+    private string _meetingPath="";
     private string _vadPath="";
     private string? _path;
     private DateTime _started;
@@ -89,6 +90,9 @@ public partial class MainWindow
         _settings.DetectSpeakers=VoiceMode.SelectedIndex!=3;
         VoiceLimit.IsEnabled=_settings.DetectSpeakers && NoteStyle.SelectedIndex>=0;
         VoiceLimit.SelectedIndex=_settings.SpeakerLimitFor(NoteStyle.SelectedIndex);
+        VoiceLimit.ToolTip=_settings.DetectSpeakers
+            ? "The most voices to label in recordings and imports. Two hosts? Choose Up to 2. Saved for this preset only."
+            : "Speaker labels are off. Turn them on under Settings → Meetings & memos.";
         Sources.Text=SourceLabel(NoteStyle.SelectedIndex);
     }
 
@@ -195,9 +199,7 @@ public partial class MainWindow
 
     private void SpeechChoice_Changed(object sender, SelectionChangedEventArgs e)
     {
-        PrimaryHint.Text=SpeechPicker.SelectedItem is SpeechChoice {Whisper:null}
-            ? "25 European languages · CPU · 700 MB including voice detection."
-            : "Switching Whisper models replaces the previous download.";
+        PrimaryHint.Text=(SpeechPicker.SelectedItem as SpeechChoice)?.Hint;
         UpdateControls();
     }
 
@@ -215,7 +217,6 @@ public partial class MainWindow
         DiscardDictation.Visibility=_state==State.Recording ? Visibility.Visible : Visibility.Collapsed;
         LibraryAudio.IsEnabled=idle || !_closing && _writingNotes;
         if(_reader!=null) _reader.ReaderAudio.IsEnabled=LibraryAudio.IsEnabled;
-        OpenAdvisor.Visibility=idle ? Visibility.Visible : Visibility.Collapsed;
         ReviewPlan.IsEnabled=idle && NoteStyle.SelectedIndex>=0;
         TestSpeed.IsEnabled=_testing!=null ? !_quickTest : idle && _state==State.Ready;
         QuickTest.IsEnabled=_testing!=null ? _quickTest : idle && _state==State.Ready;
@@ -224,7 +225,7 @@ public partial class MainWindow
         bool current = _state != State.SetupError && SpeechPicker.SelectedItem is SpeechChoice choice && choice.Name == _settings.Speech;
         SwitchModel.Content = _speechDownload!=null ? "Cancel" : current ? "In use" : "Download & use";
         SwitchModel.IsEnabled = _speechDownload!=null || idle && !current && SpeechPicker.SelectedItem != null;
-        LanguagePicker.IsEnabled=idle && (_settings.QwenAsr || !PrimaryParakeet && !SpeechLanguage.EnglishOnly(_settings.Speech));
+        LanguagePicker.IsEnabled=idle && (MeetingUsesLanguage || !PrimaryParakeet && !SpeechLanguage.EnglishOnly(_settings.Speech));
         DevicePicker.IsEnabled = idle && DevicePicker.Items.Count > 0;
         BrowseButton.IsEnabled = !_closing && !_deleting;
         MeetingToggle.IsEnabled = !_closing && (_state == State.Meeting || idle && _state == State.Ready && NoteStyle.SelectedIndex>=0);
@@ -260,7 +261,7 @@ public partial class MainWindow
         // Library keeps one-note deletion under More. History and multiple selections need the button.
         DeleteNotes.Visibility=HistoryNav.IsChecked==true || Files.SelectedItems.Count>1 ? Visibility.Visible : Visibility.Collapsed;
         DeleteNote.Visibility=Files.SelectedItems.Count==1 ? Visibility.Visible : Visibility.Collapsed;
-        ReviewSpeakers.IsEnabled=ApplyLabel.IsEnabled=idle && !_savingLabel;
+        ReviewSpeakers.IsEnabled=ApplyLabel.IsEnabled=idle && !_savingLabel && !_showingEdit;
         UndoSpeaker.IsEnabled=ApplyLabel.IsEnabled && _reviewSnapshot!=null &&
             Files.SelectedItem is Entry undo && CanRestoreEdit(undo,_reviewSnapshot,false);
         RedoSpeaker.IsEnabled=ApplyLabel.IsEnabled && _reviewSnapshot!=null &&
@@ -312,7 +313,7 @@ public partial class MainWindow
         _tray.Text = "Whisper Windows · " + title;
         bool silent=_meeting.SilentMic,noPlayback=!silent && _meeting.SilentPC;
         string? lost=_meeting.LostSource;
-        _floating?.Warn(lost!=null ? lost+" lost · REC" : silent ? "Check mic · REC" : noPlayback ? "Check PC audio · REC" : null,
+        _floating?.Warn(lost!=null ? lost+" lost" : silent ? "Check mic" : noPlayback ? "Check PC audio" : null,
             _cutoffMinutes*60-(int)_meeting.Elapsed.TotalSeconds);
         MeetingStatus.Text = title + (lost!=null ? $" · {(lost=="Mic"?"Microphone":"PC audio")} disconnected. Still recording {(lost=="Mic"?"PC audio":"your microphone")}." :
             silent ? " · No mic signal. Check the mute switch or input device." :
@@ -360,9 +361,9 @@ public partial class MainWindow
     private async Task PrepareRecognition(IProgress<string> setupProgress,CancellationToken token,bool primaryOnly=false)
     {
         _vadPath=await MeetingBundle.Vad.Ensure(Models,setupProgress,token);
-        _cohere=!primaryOnly && _settings.CohereAsr ? await MeetingBundle.Cohere.Install(Models,setupProgress,token) : null;
-        _qwenWeights=!primaryOnly && _cohere==null && _settings.QwenAsr ? await MeetingBundle.Qwen.Install(Models,setupProgress,token) : null;
-        _parakeet=!primaryOnly && _cohere==null && _qwenWeights==null && _settings.Parakeet && !PrimaryParakeet ? await MeetingBundle.Parakeet.Install(Models,setupProgress,token) : null;
+        // Never load a second copy of the model dictation already uses.
+        _meetingModel=primaryOnly || MeetingModel==Primary.Bundle ? null : MeetingModel;
+        _meetingPath=_meetingModel==null ? "" : await _meetingModel.Install(Models,setupProgress,token);
     }
 
     internal record CapturePlan(Notes.Template Template,bool Mic,bool PC,int VoiceMode,string? Summary,int SpeakerLimit=0)
@@ -457,7 +458,7 @@ public partial class MainWindow
             _quickMemo=false;
             MeetingStatus.Text = ex is OperationCanceledException ? "Setup cancelled." : ex.Message +
                 (keep ? " Recording interrupted. Check Temp for recovery audio." :
-                 import==null ? " Check your audio devices or set Labels to Off." : " Check the file and its Windows audio codec.");
+                 import==null ? " Check your audio devices, or turn off speaker labels in Settings → Meetings & memos." : " Check the file and its Windows audio codec.");
             if(SpeechReady) SetStatus(State.Ready,"Ready to dictate",MeetingStatus.Text);
             else SetStatus(State.SetupError,"Retry speech setup",MeetingStatus.Text);
             if (!_closing && ex is not OperationCanceledException) ShowPage(false);
@@ -581,20 +582,24 @@ public partial class MainWindow
                     int cleanup=_settings.CleanupLevel;
                     // Segmentation runs on CPU. Avoid hashing and reloading the same
                     // recognizer on every recording if there is ample host RAM.
-                    bool separate=_parakeet!=null || _qwenWeights!=null || _cohere!=null;
+                    var engine=_meetingModel;
+                    bool separate=engine!=null;
                     if(separate || _voice!=null && Notes.FreeGB()<8) await ReleaseSpeech();
                     var speakers=await Task.Run(()=>session.AnalyzeSpeakers(_voice,progress,pending.Token,skip.Token,_detailed),pending.Token);
                     if(!separate) await EnsureSpeech(pending.Token);
                     string cohereLanguage=_settings.CohereLanguage;
                     var language=_quickMemo ? RecognitionLanguage : PickerLanguage;
                     var backend=SummaryBackend;
-                    if(await Task.Run(()=>_qwenWeights!=null ?
-                        session.RunQwen(_qwenWeights,language,new(backend),_vadPath,speakers,path,progress,pending.Token,rules,cleanup) :
-                        !separate && _model is ParakeetSpeech shared ?
+                    if(await Task.Run(()=>engine==MeetingBundle.Qwen ?
+                        session.RunQwen(_meetingPath,language,new(backend),_vadPath,speakers,path,progress,pending.Token,rules,cleanup) :
+                        engine==MeetingBundle.CohereLarge ?
+                        session.RunCohere(_meetingPath,CohereSpeech.Supports(language) ? language : "auto",new(backend),
+                            _vadPath,speakers,path,progress,pending.Token,rules,cleanup) :
+                        !separate && _model is ISpeechRecognizer shared ?
                         session.Recognize(shared,_vadPath,speakers,path,progress,pending.Token,rules,cleanup) :
                         session.RunRecognition(
-                        ()=>_cohere!=null ? new CohereSpeech(_cohere,cohereLanguage) :
-                            _parakeet!=null ? new ParakeetSpeech(_parakeet) :
+                        ()=>engine==MeetingBundle.Cohere ? new CohereSpeech(_meetingPath,cohereLanguage) :
+                            engine==MeetingBundle.Parakeet ? new ParakeetSpeech(_meetingPath) :
                             new WhisperSpeech((Whisper.net.WhisperFactory)_model!,language,speakers.Turns[0]!=null,prompt),
                         _vadPath,speakers,path,progress,pending.Token,rules,cleanup),pending.Token))
                         message += skip.IsCancellationRequested ? "Speaker detection skipped. " : "Speaker detection failed. Using audio source labels. ";

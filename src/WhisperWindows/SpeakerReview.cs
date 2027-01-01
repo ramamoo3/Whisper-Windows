@@ -10,6 +10,9 @@ public partial class MainWindow
 {
     private string? _reviewSnapshot;
     private bool _savingLabel;
+    // True until the editor shows the text it just saved. A second edit made from
+    // the older text would be refused as if the note had changed elsewhere.
+    private bool _showingEdit;
 
     private void CloseReview()
     {
@@ -89,9 +92,10 @@ public partial class MainWindow
 
     private async void History_Click(object sender,RoutedEventArgs e)
     {
-        if(_savingLabel || _reviewSnapshot is not string snapshot ||
+        if(_savingLabel || _showingEdit || _reviewSnapshot is not string snapshot ||
            Files.SelectedItems.Count!=1 || Files.SelectedItem is not Entry {Meeting:true} entry) return;
         int index=ReviewTurns.SelectedIndex;
+        _showingEdit=true;
         try
         {
             var result=await RestoreEdit(entry,snapshot,sender==RedoSpeaker);
@@ -101,6 +105,7 @@ public partial class MainWindow
             LibraryStatus.Text=result.Status;
         }
         catch(Exception ex) { if(!_closing) LibraryStatus.Text=ex.Message; }
+        finally { _showingEdit=false; UpdateControls(); }
     }
 
     // A correction is not consent to change future meetings. Only offer the
@@ -133,7 +138,7 @@ public partial class MainWindow
                 if(NoteStyle.SelectedIndex==index) VoiceLimit.SelectedIndex=count;
                 bool saved=SaveSettings();
                 button.Visibility=Visibility.Collapsed;
-                report(saved ? $"{title} · Up to {count} speakers. Choose Auto on Record to reset." :
+                report(saved ? $"{title} · Up to {count} speakers. Set Speakers to Auto on Record to reset." :
                     "Speaker limit changed for this session. Settings could not be saved.");
             };
             menu.Items.Add(item);
@@ -144,11 +149,12 @@ public partial class MainWindow
 
     private async void ApplyLabel_Click(object sender,RoutedEventArgs e)
     {
-        if (_closing || _deleting || _work!=null || _savingLabel || _reviewSnapshot is not string snapshot ||
+        if (_closing || _deleting || _work!=null || _savingLabel || _showingEdit || _reviewSnapshot is not string snapshot ||
             Files.SelectedItems.Count!=1 || Files.SelectedItem is not Entry {Meeting:true} entry ||
             ReviewTurns.SelectedItem is not Notes.ReviewLine row) return;
         if (!CanRemove(Folder, entry)) { LibraryStatus.Text="Cannot edit this file in its current folder."; return; }
         int index=ReviewTurns.SelectedIndex;
+        _showingEdit=true;
         try
         {
             string name=SpeakerName.Text.Trim();
@@ -175,5 +181,6 @@ public partial class MainWindow
         }
         catch (OperationCanceledException) when (_closing) { }
         catch (Exception ex) { if (!_closing) LibraryStatus.Text=ex.Message; }
+        finally { _showingEdit=false; UpdateControls(); }
     }
 }

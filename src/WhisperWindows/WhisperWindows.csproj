@@ -11,7 +11,7 @@
     <RootNamespace>WhisperWindows</RootNamespace>
     <AssemblyTitle>Whisper Windows</AssemblyTitle>
     <Product>Whisper Windows</Product>
-    <Version>0.67.0</Version>
+    <Version>0.68.0</Version>
     <ApplicationIcon>Assets\whisper-windows-neon.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <DebugType Condition="'$(Configuration)' == 'Release'">None</DebugType>
@@ -34,19 +34,19 @@
   </ItemGroup>
   <PropertyGroup>
     <LlamaDir>$(MSBuildThisFileDirectory)..\..\.local-build</LlamaDir>
-    <LlamaArchive>$(LlamaDir)\llama-b13146.zip</LlamaArchive>
-    <LlamaStageDir>$(LlamaDir)\llama-b13146-stage</LlamaStageDir>
-    <LlamaRuntimeDir>$(LlamaDir)\llama-b13146-runtime</LlamaRuntimeDir>
-    <LlamaStamp>$(LlamaDir)\llama-b13146-runtime.stamp</LlamaStamp>
+    <LlamaArchive>$(LlamaDir)\llama-b13876.zip</LlamaArchive>
+    <LlamaStageDir>$(LlamaDir)\llama-b13876-stage</LlamaStageDir>
+    <LlamaRuntimeDir>$(LlamaDir)\llama-b13876-runtime</LlamaRuntimeDir>
+    <LlamaStamp>$(LlamaDir)\llama-b13876-runtime.stamp</LlamaStamp>
   </PropertyGroup>
   <Target Name="BundleLlama" BeforeTargets="AssignTargetPaths;PrepareForBuild">
     <MakeDir Directories="$(LlamaDir)" />
-    <DownloadFile Condition="!Exists('$(LlamaArchive)')" DestinationFolder="$(LlamaDir)" DestinationFileName="llama-b13146.zip"
-                  SourceUrl="https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-win-vulkan-x64.zip"/>
+    <DownloadFile Condition="!Exists('$(LlamaArchive)')" DestinationFolder="$(LlamaDir)" DestinationFileName="llama-b13876.zip"
+                  SourceUrl="https://github.com/ggml-org/llama.cpp/releases/download/b13876/llama-b13876-bin-win-vulkan-x64.zip"/>
     <GetFileHash Files="$(LlamaArchive)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="RuntimeHash"/>
     </GetFileHash>
-    <Error Condition="'$(RuntimeHash)' != '58B409381586C749E74FCA92E13223056A1723180E15600C27FC421A69B32257'" Text="Unexpected llama.cpp archive hash. Remove the cached archive and rebuild."/>
+    <Error Condition="'$(RuntimeHash)' != '227F3851200B9DD7A9E9E1BE385020FFBCB04A3307A6787C0F1FF24924FA4A86'" Text="Unexpected llama.cpp archive hash. Remove the cached archive and rebuild."/>
     <PropertyGroup>
       <_ExtractLlama Condition="!Exists('$(LlamaStamp)') Or !Exists('$(LlamaRuntimeDir)\llama-server.exe')">true</_ExtractLlama>
     </PropertyGroup>

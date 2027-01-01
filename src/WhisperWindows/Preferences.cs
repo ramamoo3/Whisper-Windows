@@ -167,11 +167,9 @@ public partial class MainWindow
         CancelShortcutChange();
         _search?.Cancel();
         HomePage.Visibility=SettingsPage.Visibility=LibraryPage.Visibility=AnalyticsPage.Visibility=Visibility.Collapsed;
-        bool keys=sender==KeysNav;
-        KeysPage.Visibility=keys?Visibility.Visible:Visibility.Collapsed;
         DocsPage.Visibility=sender==DocsNav?Visibility.Visible:Visibility.Collapsed;
         DictionaryPage.Visibility=sender==DictionaryNav?Visibility.Visible:Visibility.Collapsed;
-        PageTitle.Text=keys?"Shortcuts":sender==DictionaryNav?"Dictionary":"Help & docs";
+        PageTitle.Text=sender==DictionaryNav?"Dictionary":"Help & docs";
     }
 
     private bool _loadingPreferences;
@@ -222,13 +220,13 @@ public partial class MainWindow
     {
         int level=Cleanup.Children.IndexOf((RadioButton)sender);
         if(level<0) return;
-        CleanupHint.Text="Dictation and meetings · "+(level switch
+        CleanupHint.Text=level switch
         {
             1=>"Remove fillers such as “um” and “uh”.",
             2=>"Remove fillers and short corrections like “Tuesday, sorry, no, Friday”.",
             3=>"Also collapse repeated starts like “I, I”. Review wording before sharing.",
             _=>"Keep fillers, corrections and repeated words."
-        });
+        };
         if(_loadingPreferences) return;
         _settings.CleanupLevel=level;
         if(!SaveSettings()) CleanupHint.Text+=" Could not save this setting.";
@@ -308,6 +306,7 @@ public partial class MainWindow
         DictationShortcut Meeting,int Cleanup,bool Lists,bool Format,bool Edit,bool Persist,bool CountUsage,
         Dictionary<string,string> Spellings)
     {
+        public string? MeetingSpeech {get;init;}
         public bool? QwenAsr {get;init;}
         public bool? CohereAsr {get;init;}
         public string? CohereLanguage {get;init;}
@@ -331,7 +330,7 @@ public partial class MainWindow
             s.Shortcut,s.MeetingShortcut,s.CleanupLevel,s.SpokenLists,s.SmartFormat,s.SmartEdit,
             s.Persist,s.CountUsage,new(s.Spellings))
         {
-            QwenAsr=s.QwenAsr,Parakeet=s.Parakeet,CohereAsr=s.CohereAsr,CohereLanguage=s.CohereLanguage,
+            MeetingSpeech=s.MeetingSpeech,QwenAsr=s.QwenAsr,Parakeet=s.Parakeet,CohereAsr=s.CohereAsr,CohereLanguage=s.CohereLanguage,
             Language=s.Language,IdleMinutes=s.IdleMinutes,FollowCursor=s.FollowCursor,CompactIndicator=s.CompactIndicator,
             AutoCutoffMinutes=s.AutoCutoffMinutes,
             OverlayStyle=ParseOverlayStyle(s.OverlayStyle).ToString(),
@@ -341,12 +340,20 @@ public partial class MainWindow
             DirectType=s.DirectType
         };
 
+        // Backups made before 0.68 only have the three switches.
+        private MeetingBundle? MeetingModel=>MeetingSpeech!=null ? MeetingChoice.Find(MeetingSpeech).Bundle :
+            CohereAsr==true ? MeetingBundle.Cohere : QwenAsr==true ? MeetingBundle.Qwen :
+            Parakeet==true ? MeetingBundle.Parakeet : null;
+        private bool HasMeetingModel=>MeetingSpeech!=null || QwenAsr.HasValue || Parakeet.HasValue || CohereAsr.HasValue;
+        internal string MeetingLabel=>HasMeetingModel ? MeetingChoice.Find(MeetingModel?.Name).Label : "Keep current";
+
         internal string Export()=>JsonSerializer.Serialize(this,Options);
         internal static Portable Read(string json)
         {
             var p=JsonSerializer.Deserialize<Portable>(json,Options);
             if(p==null || p.Version!=1 || p.Appearance is not ("System" or "Dark" or "Light") ||
                 p.Language!=null && !Regex.IsMatch(p.Language,@"\A(?:auto|[a-z]{2,3})\z") ||
+                p.MeetingSpeech!=null && !MeetingBundle.All.Any(b=>b.Name==p.MeetingSpeech) ||
                 p.CohereLanguage!=null && !CohereOptions.Any(x=>x.Code==p.CohereLanguage) ||
                 ParseAnimation(p.Animation).ToString()!=p.Animation ||
                 (p.OverlayStyle!=null && ParseOverlayStyle(p.OverlayStyle).ToString()!=p.OverlayStyle) ||
@@ -364,12 +371,7 @@ public partial class MainWindow
         {
             s.Appearance=Appearance; s.Animation=Animation;
             if(CohereLanguage!=null && CohereOptions.Any(x=>x.Code==CohereLanguage)) s.CohereLanguage=CohereLanguage;
-            if(QwenAsr.HasValue || Parakeet.HasValue || CohereAsr.HasValue)
-            {
-                s.CohereAsr=CohereAsr==true;
-                s.QwenAsr=!s.CohereAsr && QwenAsr==true;
-                s.Parakeet=!s.CohereAsr && !s.QwenAsr && Parakeet==true;
-            }
+            if(HasMeetingModel) s.MeetingSpeech=MeetingModel?.Name;
             if(Language!=null) s.Language=Language;
             if(OverlayStyle!=null) s.OverlayStyle=OverlayStyle;
             if(OverlayPosition!=null) s.OverlayPosition=OverlayPosition;
@@ -432,9 +434,7 @@ public partial class MainWindow
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or NotSupportedException or ArgumentException)
         { BackupStatus.Text="Cannot read this backup. Choose a valid Whisper Windows settings file."; return; }
         var transcribingLabel=p.ProcessingTheme switch { null=>"Keep current", "Match"=>"Match style", _=>p.ProcessingTheme };
-        string backupModel=p.QwenAsr==null && p.Parakeet==null && p.CohereAsr==null ? "Keep current" :
-            MeetingChoices[p.CohereAsr==true ? 3 : p.QwenAsr==true ? 2 : p.Parakeet==true ? 1 : 0];
-        if(!await ConfirmAsync("Restore settings?",$"Replace your portable preferences and learned spellings?\n\nIndicator   {p.OverlayStyle ?? "Keep current"} · {p.OverlayPosition ?? "Keep current"}\nTranscribing   {transcribingLabel}\nDictation   {p.Dictation.Display()}\nMeeting   {p.Meeting.Display()}\nTranscript model   {backupModel}\nAuto-stop   {(p.AutoCutoffMinutes==0?"Off":CutoffLabel(p.AutoCutoffMinutes))}\nLearned spellings   {p.Spellings.Count}\nSave new dictations   {(p.Persist?"On":"Off")}\nCount activity   {(p.CountUsage?"On":"Off")}",
+        if(!await ConfirmAsync("Restore settings?",$"Replace your portable preferences and learned spellings?\n\nIndicator   {p.OverlayStyle ?? "Keep current"} · {p.OverlayPosition ?? "Keep current"}\nTranscribing   {transcribingLabel}\nDictation   {p.Dictation.Display()}\nMeeting   {p.Meeting.Display()}\nTranscript model   {p.MeetingLabel}\nAuto-stop   {(p.AutoCutoffMinutes==0?"Off":CutoffLabel(p.AutoCutoffMinutes))}\nLearned spellings   {p.Spellings.Count}\nSave new dictations   {(p.Persist?"On":"Off")}\nCount activity   {(p.CountUsage?"On":"Off")}",
             "Restore")) return;
         if(!Restore.IsEnabled || _closing) return;
         var old=Portable.From(_settings);
@@ -444,7 +444,7 @@ public partial class MainWindow
         {
             RestoreHotkeys(old,prevDict,prevMeet);
             UpdateShortcutLabel();
-            BackupStatus.Text="Shortcut conflict. Check Shortcuts and retry. Preferences were kept.";
+            BackupStatus.Text="Shortcut conflict. Check Settings → Shortcuts and retry. Preferences were kept.";
             return;
         }
         p.Apply(_settings);

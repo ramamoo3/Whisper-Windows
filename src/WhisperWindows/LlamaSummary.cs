@@ -421,6 +421,6 @@ internal static partial class LocalSummary
         }
         token.ThrowIfCancellationRequested();
         throw new IOException(projector==null ? "llama.cpp could not load the model. Try a smaller model or source excerpts." :
-            "Qwen3-ASR could not load. Check the model and audio projector, or select Whisper in Settings.");
+            "The meeting speech model could not load. Choose another under Meetings and imports in Settings.");
     }
 }

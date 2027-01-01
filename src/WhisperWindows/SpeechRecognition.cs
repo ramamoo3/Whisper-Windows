@@ -139,7 +139,17 @@ internal sealed class ParakeetSpeech : ISpeechRecognizer
         return result;
     }
 
-    internal async Task<string> Dictate(Stream wave,string vadPath,CancellationToken token)
+    internal bool Disposed {get;private set;}
+    public void Dispose()
+    {
+        recognizer.Dispose();
+        Disposed=true;
+    }
+}
+
+internal static class DictationSpeech
+{
+    internal static async Task<string> Dictate(this ISpeechRecognizer recognizer,Stream wave,string vadPath,CancellationToken token)
     {
         using var reader=new WaveFileReader(wave);
         var source=reader.ToSampleProvider();
@@ -159,7 +169,7 @@ internal sealed class ParakeetSpeech : ISpeechRecognizer
                 var (trimmed,_)=Meeting.TrimSilence(audio,count,.0005f,SpeechChunk.Rate/2);
                 if(trimmed.Length!=0) audio=trimmed;
             }
-            return string.Join(" ",(await Decode(audio,token)).Select(s=>s.Text));
+            return string.Join(" ",(await recognizer.Decode(audio,token)).Select(s=>s.Text));
         }
         using var vad=new SpeechChunks(vadPath);
         var parts=new List<string>();
@@ -167,19 +177,12 @@ internal sealed class ParakeetSpeech : ISpeechRecognizer
         foreach(var chunk in vad.Read(source,token))
         {
             if(chunk.Audio.Length==0) { tail=""; continue; }
-            var segments=await DecodeChunk(chunk,token);
+            var segments=await recognizer.DecodeChunk(chunk,token);
             int skip=chunk.Overlap ? Meeting.SharedWords(tail,Meeting.OverlapText(segments,0,1)) : 0;
             double cut=(chunk.Next-chunk.Start)/(double)SpeechChunk.Rate;
             tail=Meeting.OverlapText(segments,cut,cut+1);
             parts.AddRange(segments.SelectMany(s=>s.Text.Split(' ',StringSplitOptions.RemoveEmptyEntries)).Skip(skip));
         }
         return string.Join(" ",parts);
-    }
-
-    internal bool Disposed {get;private set;}
-    public void Dispose()
-    {
-        recognizer.Dispose();
-        Disposed=true;
     }
 }

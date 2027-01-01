@@ -19,7 +19,7 @@ public partial class MainWindow
     {
         CancelShortcutChange();
         _search?.Cancel();
-        DictionaryPage.Visibility=KeysPage.Visibility=DocsPage.Visibility=HomePage.Visibility=SettingsPage.Visibility=LibraryPage.Visibility=Visibility.Collapsed;
+        DictionaryPage.Visibility=DocsPage.Visibility=HomePage.Visibility=SettingsPage.Visibility=LibraryPage.Visibility=Visibility.Collapsed;
         AnalyticsPage.Visibility=Visibility.Visible;
         PageTitle.Text="Analytics";
         RenderUsage();

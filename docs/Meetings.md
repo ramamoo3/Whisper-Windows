@@ -1,6 +1,6 @@
 # Recording and meeting notes
 
-Whisper Windows 0.67.0 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
+Whisper Windows 0.68.0 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
 
 | I want to… | Start here | Where the text goes |
 | --- | --- | --- |
@@ -9,12 +9,12 @@ Whisper Windows 0.67.0 · [Installation](INSTALLATION.md) · [Recommend for my P
 | Record a conversation | **Record → Record meeting** or **Win + Ctrl + ,** (comma) | **Library → Meetings** |
 | Transcribe an existing file | **Record → Import audio** | **Library** |
 
-These are the default shortcuts. Change them in **Shortcuts**. To revisit setup, choose **Settings → General & updates → Take the tour**. In Settings, press **Ctrl+F** to search, select a help icon for details or use **Alt+Left** to return to the sections.
+These are the default shortcuts. Change them in **Settings → Shortcuts**. To revisit setup, choose **Settings → App & updates → Take the tour**. In Settings, press **Ctrl+F** to search, select a help icon for details or use **Alt+Left** to return to the sections.
 
 ## Start a meeting
 
 1. Get everyone's permission. In **Record**, choose a **Preset** and check the audio sources shown underneath. PC audio can include calls, notifications and other apps. Headphones help prevent echo.
-2. Leave **Speakers** on **Auto** or choose a maximum if you know how many people will speak. Set **Labels** to **Off** for audio source names only. Pick the microphone under **Settings → Speech & language**.
+2. Leave **Speakers** on **Auto** or choose a maximum if you know how many people will speak. For audio source names only, set **Settings → Meetings & memos → Speaker labels** to **Off**. Pick the microphone under **Settings → Speech**.
 3. Select **Record meeting**. Wait for the timer before speaking. New models may need to download first. Drag the floating timer to move it. Closing the main window hides it and leaves the recorder running.
 4. Use **CC** for live captions. They show up to three minutes of recent speech from the time you turn them on. The first words may be delayed or missed. Closing captions leaves the recording running. The final transcript is processed separately.
 5. Select **Stop** on the recorder, use the tray menu or press the meeting shortcut again. Keep the app open while it transcribes. The transcript is saved before the summary. When offered, **Open note** lets you read it early and **Skip summary** keeps the saved text.
@@ -41,26 +41,29 @@ On the floating recorder, select the bookmark icon to mark a moment. Open **Note
 
 ## Recording preferences
 
-**Settings → Speech & language → Dictation and live captions** selects the primary recognizer. Choose **Download & use** to switch. Voice memos and the [PC guide's speed tests](Compatibility.md#measure-the-active-speech-model) also use this model.
+**Settings → Speech → Dictation and live captions** selects the primary recognizer. Choose **Download & use** to switch. Voice memos and the [PC guide's speed tests](Compatibility.md#measure-the-active-speech-model) also use this model.
 
-**Settings → Meetings & memos → Meetings and imports** controls final transcripts. The same choice appears under **Advanced · Meetings and imports** during setup. Leave **Same as dictation** selected to share one recognizer. A separate option replaces the primary recognizer for completed meetings and imported files. Missing files download before first use.
+**Settings → Speech → Meetings and imports** controls final transcripts. The same choice appears under **Advanced · Meetings and imports** during setup. Leave **Same as dictation** selected to share one recognizer. A separate option replaces the primary recognizer for completed meetings and imported files. Missing files download before first use.
 
 | Recognizer | Where to select it | Language and timing |
 | --- | --- | --- |
-| Whisper | Primary, then **Same as dictation** for meetings | Tiny and Base have English and multilingual versions. Small English is English only. Large v3 Turbo is multilingual. Use **Spoken language** to help with short or noisy clips. |
+| TheWhisper Large v3 Turbo | Primary, then **Same as dictation** for meetings | 39 languages. Set **Spoken language** for short or noisy clips. |
+| Whisper Large v3 Turbo and Base | Primary, then **Same as dictation** for meetings | Many more languages than the others. Base is the smallest download. Set **Spoken language** for short or noisy clips. |
 | Parakeet v3 Q4 · CPU | Primary or separate meeting model | Automatic recognition across 25 European languages. Uses word timings. It ignores the Whisper language override. |
-| Cohere Transcribe 2 Nano · CPU | Separate meeting model | Set **Audio language** explicitly. The app offers 14 languages. Times cover chunks of speech. |
-| Qwen3-ASR 1.7B Q8_0 | Separate meeting model | Uses **Spoken language** or automatic detection. Its download includes the audio projector. Times cover chunks of speech. |
+| Cohere Transcribe 2 Nano · CPU | Primary or separate meeting model | 14 languages. Set the language explicitly. Times cover chunks of speech. |
+| Cohere Transcribe 2 | Separate meeting model | The same 14 languages. Uses **Spoken language** or automatic detection. Best with a graphics card. Times cover chunks of speech. |
 
-For **Cohere**, choose Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish or Vietnamese. Select the language spoken in the recording before importing or starting the meeting. A wrong setting can affect the whole transcript. For mixed-language audio, try multilingual Whisper or Qwen with automatic detection.
+Releases before 0.68 also offered Qwen3-ASR and the Small and Tiny Whisper models. If you use one, it stays selected and keeps working until you switch to another model.
 
-The [PC guide](Compatibility.md) recommends one recognizer for all speech. After applying a plan, check **Meetings and imports** again if you use a separate model. For lower idle memory use, set **Settings → Performance → Unload speech model when idle**. The next job may take longer to start.
+For **Cohere**, choose Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish or Vietnamese. Select the language spoken in the recording before importing or starting the meeting. A wrong setting can affect the whole transcript. For mixed-language audio, try TheWhisper with automatic detection.
+
+The [PC guide](Compatibility.md) recommends one recognizer for all speech. After applying a plan, check **Meetings and imports** again if you use a separate model. For lower idle memory use, set **Settings → Speech → Free memory when idle**. The next job may take longer to start.
 
 ## Check speaker labels
 
-For a two-person podcast, choose **Record → Preset → Podcast**, then **Speakers → Up to 2** before starting or importing the file. Leave **Labels** on **Auto** or select **Fast** or **Detailed**. A maximum limits numbered voices. It never forces a silent person to appear. In a long call, it also lets people who speak only briefly get their own label. Choose the number of people you expect. If a guest joins another episode, raise the limit or choose **Auto** again.
+For a two-person podcast, choose **Record → Preset → Podcast**, then **Speakers → Up to 2** before starting or importing the file. Leave **Settings → Meetings & memos → Speaker labels** on **Auto** or select **Fast** or **Detailed**. A maximum limits numbered voices. It never forces a silent person to appear. In a long call, it also lets people who speak only briefly get their own label. Choose the number of people you expect. If a guest joins another episode, raise the limit or choose **Auto** again.
 
-![Podcast preset with a maximum of two speakers and Detailed labels](images/v0651-podcast.png)
+![Podcast preset with a maximum of two speakers](images/v0651-podcast.png)
 
 The limit is saved separately for each preset on your PC. Imports use the selected preset. For a live meeting with two active tracks, the limit covers both tracks together. The app gives each speaking track one label when possible, then allocates the remaining labels by speech duration. Voices on different tracks are analyzed independently. A low limit can leave speech unidentified or group distinct people together. A voice memo skips speaker analysis.
 
@@ -115,9 +118,9 @@ A transcript-only note needs excerpts or a summary before playback. Saved checkl
 
 Release builds use `%LOCALAPPDATA%\Whisper Windows` for settings, temporary audio and the default model and notes folders. Notes, saved dictations and tasks are **unencrypted Markdown**. Choose a private folder and check any cloud sync or backup rules before recording confidential material.
 
-- **Settings → Privacy → Hide app windows during screen sharing** requests capture exclusion for this session. Check your share preview. Menus, dialogs, notifications and some capture tools can still expose content.
+- **Settings → Privacy & files → Hide app windows during screen sharing** requests capture exclusion for this session. Check your share preview. Menus, dialogs, notifications and some capture tools can still expose content.
 - **Record → Skip history** pauses history, auto-saving and counts for new dictations. Meetings and voice memos are still saved. **History** includes saved dictations and up to 50 recent session entries. Save any session-only text you need before quitting.
-- **Settings → Storage & downloads** shows the current folders. **Browse…** changes the notes folder for future saves and Library searches. Existing notes stay where they are. **Change** under **Speech, speakers and summaries** moves managed models. Allow room for a copy.
+- **Settings → Privacy & files** shows the current folders. **Change…** next to **Notes and saved dictations** sets the folder for future saves and Library searches. Existing notes stay where they are. **Change…** next to **Downloaded models** moves managed models. Allow room for a copy.
 - **Downloaded speech models → Remove…** removes verified inactive downloads. Switch away from an active model first. Choose Fast or Detailed if Auto is keeping the other speaker model available.
 
 If the chosen notes folder becomes unavailable, the app tries to save the transcript in `%LOCALAPPDATA%\Whisper Windows\Notes`. Check the status message and that folder if a meeting is missing from Library.
@@ -130,9 +133,9 @@ Search Library by title or text. To delete one note, select it and choose **⋯ 
 
 ## Storage and uninstall
 
-Finish recording and processing first. Under **Settings → General & updates**, use **Back up…** for portable preferences. Copy important notes separately. **Check for Updates** checks stable releases on request. Choose **Uninstall…** to open the removal dialog, or quit from the tray and use **Windows Settings → Apps → Installed apps → Whisper Windows → Uninstall**.
+Finish recording and processing first. Under **Settings → App & updates**, use **Back up…** for portable preferences. Copy important notes separately. **Check for Updates** checks stable releases on request. Choose **Uninstall…** to open the removal dialog, or quit from the tray and use **Windows Settings → Apps → Installed apps → Whisper Windows → Uninstall**.
 
-Leave personal file options unchecked to keep meeting notes, voice memos, saved dictations and leftover recordings. Review every selected folder before approving deletion. Uninstalling removes settings. After reinstalling, use **Storage & downloads** to point Library back to a custom notes folder. See [Installation and removal](INSTALLATION.md).
+Leave personal file options unchecked to keep meeting notes, voice memos, saved dictations and leftover recordings. Review every selected folder before approving deletion. Uninstalling removes settings. After reinstalling, use **Settings → Privacy & files** to point Library back to a custom notes folder. See [Installation and removal](INSTALLATION.md).
 
 ## Build and checks
 

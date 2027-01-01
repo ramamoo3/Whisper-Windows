@@ -31,25 +31,44 @@ public partial class MeetingIndicator : Window
     internal void Processing(string stage,string detail)
     {
         SetEditor(false);
+        if(!_processing || Stage.Text!=stage) _stageWidth=0;
         _processing=true;
         MarkButton.Visibility=NoteButton.Visibility=Visibility.Collapsed;
-        CaptionButton.Visibility=Stop.Visibility=Halo.Visibility=RedDot.Visibility=Visibility.Collapsed;
-        StageIcon.Visibility=MeetingArt.Visibility==Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        CaptionButton.Visibility=Stop.Visibility=Halo.Visibility=RedDot.Visibility=Clock.Visibility=Visibility.Collapsed;
+        Stage.Visibility=Detail.Visibility=Visibility.Visible;
+        Stage.ClearValue(System.Windows.Controls.TextBlock.ForegroundProperty);
         Stage.Text=stage;
-        Clock.Text=detail;
-        Clock.FontSize=12;
+        Detail.Text=detail;
+        _progress=detail.EndsWith('%') && double.TryParse(detail[..^1],System.Globalization.NumberStyles.Number,
+            System.Globalization.CultureInfo.InvariantCulture,out double percent) ? Math.Clamp(percent/100,0,1) : null;
+        ShowStageIcon();
         Title=stage+" · "+detail;
+        Fit();
+    }
+
+    private double? _progress;
+    private void ShowStageIcon()
+    {
+        bool art=MeetingArt.Visibility==Visibility.Visible,ring=_processing && !art && _progress!=null;
+        StageIcon.Visibility=_processing && !art && !ring ? Visibility.Visible : Visibility.Collapsed;
+        Ring.Visibility=ring ? Visibility.Visible : Visibility.Collapsed;
+        // Dash lengths are multiples of the stroke thickness.
+        double around=Math.PI*(Ring.Width-RingFill.StrokeThickness)/RingFill.StrokeThickness;
+        if(ring) RingFill.StrokeDashArray=new([around*_progress!.Value,around*2]);
     }
 
     internal void Saved(string path,string result)
     {
         Processing(result,_memo?"Memo · Library":"Meeting · Library");
-        MeetingArt.Visibility=Visibility.Collapsed;
-        LightHost.Width=28;
+        Detail.Visibility=MeetingArt.Visibility=Visibility.Collapsed;
+        LightHost.Width=24;
         StageIcon.Text="\uE73E";
-        StageIcon.Visibility=OpenSaved.Visibility=Visibility.Visible;
+        ShowStageIcon();
+        OpenSaved.Visibility=Visibility.Visible;
         _savedFolder=System.IO.Path.GetDirectoryName(path);
-        OpenSaved.ToolTip=_savedFolder;
+        OpenSaved.ToolTip="Open folder · "+_savedFolder;
+        _stageWidth=0;
+        Fit();
     }
 
     private Action? _readNote;
@@ -57,6 +76,13 @@ public partial class MeetingIndicator : Window
     {
         _readNote=readNote;
         OpenNote.Visibility=Visibility.Visible;
+        Fit();
+    }
+    private void FolderProblem()
+    {
+        Detail.Text="Folder unavailable";
+        Detail.Visibility=Visibility.Visible;
+        Fit();
     }
     private void OpenNote_Click(object sender,RoutedEventArgs e)=>_readNote?.Invoke();
 
@@ -64,15 +90,15 @@ public partial class MeetingIndicator : Window
     {
         try
         {
-            if(string.IsNullOrEmpty(_savedFolder)) { Clock.Text="Folder unavailable"; return; }
+            if(string.IsNullOrEmpty(_savedFolder)) { FolderProblem(); return; }
             LocalSummary.CheckPath(_savedFolder, allowCloud: true);
             var full = System.IO.Path.GetFullPath(_savedFolder);
-            if(!System.IO.Directory.Exists(full)) { Clock.Text="Folder unavailable"; return; }
+            if(!System.IO.Directory.Exists(full)) { FolderProblem(); return; }
             var psi = new System.Diagnostics.ProcessStartInfo("explorer.exe"){UseShellExecute=false};
             psi.ArgumentList.Add(full);
             using var process=System.Diagnostics.Process.Start(psi);
         }
-        catch(Exception ex) when(ex is System.IO.IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { Clock.Text="Folder unavailable"; }
+        catch(Exception ex) when(ex is System.IO.IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { FolderProblem(); }
     }
 
     private readonly bool _memo;
@@ -84,6 +110,7 @@ public partial class MeetingIndicator : Window
         InitializeComponent();
         _memo=memo;
         Title=Stage.Text=RecordingLabel;
+        Stage.Visibility=memo ? Visibility.Visible : Visibility.Collapsed;
         if (SystemParameters.HighContrast)
         {
             Stop.Foreground = System.Windows.SystemColors.ControlTextBrush;
@@ -94,8 +121,11 @@ public partial class MeetingIndicator : Window
             Surface.BorderBrush = System.Windows.SystemColors.WindowTextBrush;
             NoteInput.Background = System.Windows.SystemColors.WindowBrush;
             NoteInput.BorderBrush = System.Windows.SystemColors.WindowTextBrush;
+            RingFill.Stroke = System.Windows.SystemColors.HighlightBrush;
             Foreground = System.Windows.SystemColors.WindowTextBrush;
         }
+        StateChanged+=(_,_)=>Fit();
+        Fit();
     }
 
     private void Mark_Click(object sender,RoutedEventArgs e)
@@ -116,16 +146,11 @@ public partial class MeetingIndicator : Window
         // Open toward available space and keep the recording controls under
         // the pointer. The monitor work area and Win32 bounds are in pixels.
         var handle=new WindowInteropHelper(this).Handle;
-        if(handle!=IntPtr.Zero && GetWindowRect(handle,out var rect))
-        {
-            var work=System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
-            int delta=(int)Math.Round(Editor.Height*GetDpiForWindow(handle)/96d);
-            if(open) DockPanel.SetDock(Editor,rect.Top-work.Top>=delta ? Dock.Top : Dock.Bottom);
-            if(DockPanel.GetDock(Editor)==Dock.Top)
-                SetWindowPos(handle,IntPtr.Zero,rect.Left,rect.Top+(open ? -delta : delta),0,0,0x0015);
-        }
+        if(open && handle!=IntPtr.Zero && GetWindowRect(handle,out var rect))
+            DockPanel.SetDock(Editor,rect.Top-System.Windows.Forms.Screen.FromHandle(handle).WorkingArea.Top>=
+                Editor.Height*GetDpiForWindow(handle)/96d ? Dock.Top : Dock.Bottom);
         Editor.Visibility=open ? Visibility.Visible : Visibility.Collapsed;
-        Height+=open ? Editor.Height : -Editor.Height;
+        Fit();
         NoteButton.ToolTip=open ? "Hide notes (Esc)" : "Write a timestamped note";
         if(open) NoteInput.Focus();
         else if(NoteInput.IsKeyboardFocused) NoteButton.Focus();
@@ -176,6 +201,7 @@ public partial class MeetingIndicator : Window
         System.Windows.Automation.AutomationProperties.SetName(NoteButton,$"Toggle personal notes, {_notes.Count} saved on stop");
         LastNote.Text=_notes.Count==0 ? "Enter to add · Esc to hide" : _notes.Last;
         UndoNote.Visibility=_notes.Count==0 ? Visibility.Collapsed : Visibility.Visible;
+        Fit();
     }
 
     internal string PersonalNotes()
@@ -187,12 +213,21 @@ public partial class MeetingIndicator : Window
 
     internal void Warn(string? problem,int secondsLeft=0)
     {
-        if(!_processing) Stage.Text=secondsLeft is >0 and <=60 ? $"Stopping in {secondsLeft}s" : problem ?? RecordingLabel;
+        if(_processing) return;
+        string? notice=secondsLeft is >0 and <=60 ? $"Stopping in {secondsLeft}s" : problem;
+        if(Stage.Text==(notice ?? RecordingLabel)) return;
+        Stage.Text=notice ?? RecordingLabel;
+        Stage.Visibility=notice!=null || _memo ? Visibility.Visible : Visibility.Collapsed;
+        if(notice==null || SystemParameters.HighContrast) Stage.ClearValue(System.Windows.Controls.TextBlock.ForegroundProperty);
+        else Stage.Foreground=FeedbackPalette.Paint(0xffcf86);
+        Fit();
     }
 
     internal void SetTime(string time)
     {
+        bool resize=Clock.Text.Length!=time.Length;
         Clock.Text = time;
+        if(resize) Fit();
         Title = RecordingLabel+" · " + time;
     }
 
@@ -203,29 +238,64 @@ public partial class MeetingIndicator : Window
         var screens=System.Windows.Forms.Screen.AllScreens;
         var screen=screens.FirstOrDefault(s=>s.DeviceName==saved?.Monitor);
         if(screen==null) saved=null;
+        _anchor=saved;
         screen??=System.Windows.Forms.Screen.PrimaryScreen ?? (screens.Length>0 ? screens[0] : null);
         if(screen==null) return;
         var work=screen.WorkingArea;
         var handle=new WindowInteropHelper(this).EnsureHandle();
-        const uint flags=0x0015;
-        SetWindowPos(handle,IntPtr.Zero,work.Left,work.Top,0,0,flags);
-        var scale=GetDpiForWindow(handle)/96d;
-        var point=BarPlacement.Position(work,(int)Math.Round(Width*scale),(int)Math.Round(Height*scale),scale,saved);
-        SetWindowPos(handle,IntPtr.Zero,point.X,point.Y,0,0,flags);
+        SetWindowPos(handle,IntPtr.Zero,work.Left,work.Top,0,0,0x0015);
+        Fit();
+    }
+
+    private BarPlacement? _anchor;
+    private bool _dragging;
+    private double _stageWidth;
+    private double OpenHeight=>Editor.Visibility==Visibility.Visible ? Editor.Height : 0;
+
+    // Wrap the bar around what it shows. It grows from wherever it was put:
+    // centered bars stay centered and bars against an edge stay there.
+    private void Fit()
+    {
+        if(_finished || WindowState==WindowState.Minimized || Content is not FrameworkElement content) return;
+        content.UpdateLayout(); // Pass changes inside the bar up to its root first.
+        content.Measure(new(double.PositiveInfinity,double.PositiveInfinity));
+        double width=Math.Ceiling(content.DesiredSize.Width),height=Math.Ceiling(content.DesiredSize.Height);
+        content.InvalidateMeasure();
+        // A percentage or turn count changes every second. Ignore small
+        // differences within a stage so the edges don't twitch.
+        if(_processing && width<_stageWidth && _stageWidth-width<=24) width=_stageWidth;
+        if(_processing) _stageWidth=width;
+        var handle=new WindowInteropHelper(this).Handle;
+        if(handle==IntPtr.Zero) { Width=width; Height=height; return; }
+        double scale=GetDpiForWindow(handle)/96d;
+        int w=(int)Math.Ceiling(width*scale),h=(int)Math.Ceiling(height*scale),open=(int)Math.Round(OpenHeight*scale);
+        var area=System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+        var point=BarPlacement.Position(area,w,h-open,scale,_anchor);
+        if(open>0 && DockPanel.GetDock(Editor)==Dock.Top) point.Y-=open;
+        if(GetWindowRect(handle,out var now) && now.Right-now.Left==w && now.Bottom-now.Top==h &&
+            (_dragging || now.Left==point.X && now.Top==point.Y)) return;
+        SetWindowPos(handle,IntPtr.Zero,point.X,point.Y,w,h,_dragging ? 0x0016u : 0x0014u);
     }
 
     private void Drag(object sender,MouseButtonEventArgs e)
     {
         if(e.LeftButton!=MouseButtonState.Pressed) return;
-        DragMove();
+        _dragging=true;
+        try { DragMove(); }
+        finally { _dragging=false; }
         if(_finished || !IsVisible) return;
         var handle=new WindowInteropHelper(this).Handle;
         if(!GetWindowRect(handle,out var rect)) return;
         var screen=System.Windows.Forms.Screen.FromHandle(handle);
         var area=screen.WorkingArea;
+        // Remember where the bar itself is, without an open note editor.
+        int open=(int)Math.Round(OpenHeight*GetDpiForWindow(handle)/96d);
+        int top=rect.Top+(DockPanel.GetDock(Editor)==Dock.Top ? open : 0);
         double x=(rect.Left-area.Left)/(double)Math.Max(1,area.Width-(rect.Right-rect.Left));
-        double y=(rect.Top-area.Top)/(double)Math.Max(1,area.Height-(rect.Bottom-rect.Top));
-        Moved?.Invoke(new(screen.DeviceName,Math.Clamp(x,0,1),Math.Clamp(y,0,1)));
+        double y=(top-area.Top)/(double)Math.Max(1,area.Height-(rect.Bottom-rect.Top-open));
+        _anchor=new(screen.DeviceName,Math.Clamp(x,0,1),Math.Clamp(y,0,1));
+        Fit();
+        Moved?.Invoke(_anchor);
     }
 
     [StructLayout(LayoutKind.Sequential)]

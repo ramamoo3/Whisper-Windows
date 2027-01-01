@@ -13,20 +13,22 @@ internal static class ModelStorageChecks
         var catalog=StoredModel.Catalog;
         StoredModel Find(string id)=>catalog.Single(x=>x.Id==id);
         var settings=new MainWindow.UserSettings();
-        check(ModelFile.Speech.All(x=>Find(x.Name).Bytes==x.Size) &&
+        check(ModelFile.Whispers.All(x=>Find(x.Name).Bytes==x.Size) &&
             catalog.All(x=>!x.Files.Contains(ModelFile.Segmentation) && !x.Files.Contains(MeetingBundle.Vad)),
             "storage lists Whisper downloads and excludes shared VAD and segmentation");
-        foreach(var choice in SpeechChoice.All)
+        foreach(var choice in SpeechChoice.All.Concat(SpeechChoice.Retired))
         {
             settings.Speech=choice.Name;
             check(Find(choice.Name).InUse(settings),"protect active "+choice.Label);
         }
         settings.Speech=null;
-        settings.Parakeet=settings.QwenAsr=settings.CohereAsr=true;
-        check(new[]{MeetingBundle.Parakeet,MeetingBundle.Qwen,MeetingBundle.Cohere}.All(x=>
-            Find(x.Name).InUse(settings) && Find(x.Name).Bytes==x.Files.Sum(f=>f.Size)),
-            "protect all configured meeting models and count entire bundles");
-        settings.Parakeet=settings.QwenAsr=settings.CohereAsr=false;
+        foreach(var bundle in MeetingBundle.All)
+        {
+            settings.MeetingSpeech=bundle.Name;
+            check(MeetingBundle.All.All(x=>Find(x.Name).InUse(settings)==(x==bundle) && Find(x.Name).Bytes==x.Files.Sum(f=>f.Size)),
+                "protect the configured meeting model and count its entire bundle "+bundle.Label);
+        }
+        settings.MeetingSpeech=null;
         var fast=Find(ModelFile.FastVoices.Name);
         var detailed=Find(ModelFile.Voices.Name);
         for(int mode=0;mode<=3;mode++)

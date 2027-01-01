@@ -23,6 +23,28 @@ internal static class CohereChecks
         check(CohereSpeech.RetryLength(10*rate,59)==10*rate && CohereSpeech.RetryLength(10*rate,60)==15*rate &&
             CohereSpeech.RetryLength(20*rate,120)==30*rate && CohereSpeech.RetryLength(29*rate,175)==30*rate,
             "Cohere retries only at the native token limit and stays inside the graph context");
+
+        var large=MeetingBundle.CohereLarge.Files;
+        check(large.Length==2 && large[0].Name.StartsWith("cohere") && large[1].Name.StartsWith("mmproj") &&
+            large.Sum(f=>f.Size)==2266061120 && large.All(f=>f.Hash.Length==64 &&
+                f.DownloadUrl.EndsWith("/b26fe47af11efd31155c56ae45299a56840fcfb8/"+f.Name,StringComparison.Ordinal)),
+            "Cohere Transcribe 2 weights and encoder are pinned together");
+        static string Form(string language)
+        {
+            using var form=CohereLargeSpeech.Request([.1f,.2f],"private",language);
+            return form.ReadAsStringAsync().Result;
+        }
+        static string Field(string form,string name)=>System.Text.RegularExpressions.Regex.Match(form,
+            "name=\"?"+name+"\"?\r\n\r\n(.*?)\r\n--").Groups[1].Value;
+        check(Field(Form("fr"),"language")=="fr" && Field(Form("auto"),"language")=="" && Field(Form("fr"),"model")=="private" &&
+            Field(Form("fr"),"temperature")=="0" && Field(Form("fr"),"max_tokens")=="96","Cohere Transcribe 2 request fields");
+        static string Parse(string text,int used)=>CohereLargeSpeech.Parse(System.Text.Json.JsonSerializer.SerializeToElement(
+            new { text,usage=new { output_tokens=used } }),96);
+        bool full=false;
+        try { Parse("cut off",96); } catch(InvalidDataException) { full=true; }
+        check(Parse(" two \n lines ",5)=="two lines" && Parse("",1)=="" && full &&
+            CohereLargeSpeech.Budget(20*rate)==328 && CohereLargeSpeech.Budget(600*rate)==448,
+            "Cohere Transcribe 2 reports a cut-off result instead of saving part of it");
     }
 
     internal static async Task Live(Action<bool,string> check,bool compareWhisper=false)

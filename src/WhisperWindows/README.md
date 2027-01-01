@@ -1,12 +1,12 @@
-# Whisper Windows · v0.67.0
+# Whisper Windows · v0.68.0
 
-**Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under **Settings → Performance** and quit from the tray before reopening. To use AI summaries again, select a local model in Meeting summaries.
+**Setup option** — Choose **Use CPU transcription and source excerpts** to avoid GPU inference and AI generation. This saves CPU, Fast and excerpts as your preferences. To return to GPU detection, select Automatic under **Settings → Speech** and quit from the tray before reopening. To use AI summaries again, select a local model in Meeting summaries.
 
 ## Get started
 
-Choose a speech model in the first-launch tour. Tiny English downloads about 74 MiB. Large v3 Turbo, the default, downloads about 547 MiB. Wait for **Ready to dictate**.
+Choose a speech model in the first-launch tour. Whisper Base downloads about 141 MiB. TheWhisper Large v3 Turbo, the default, downloads about 547 MiB. Wait for **Ready to dictate**.
 
-Click a text field, hold **Win + Ctrl + .** while speaking, then release. If the app cannot confirm the paste target, use **Ctrl + V**. Click a shortcut in the tour or **Shortcuts** and press the new combination. Press Esc to cancel.
+Click a text field, hold **Win + Ctrl + .** while speaking, then release. If the app cannot confirm the paste target, use **Ctrl + V**. Click a shortcut in the tour or in **Settings → Shortcuts** and press the new combination. Press Esc to cancel.
 
 **Skip history** on Record pauses automatic saving, recent entries and usage counts for new dictations until you turn it off or quit. It leaves existing history, memos and meetings alone. The destination app and clipboard may still receive the text. While recording a dictation, **Discard** stops it without saving, typing or copying. Esc does the same when the Record page has focus.
 
@@ -36,9 +36,9 @@ Open a meeting in **Library**. Double-click a spoken word or highlight a phrase 
 
 Use the book icon for reading mode. Press **F2** on a turn to assign a speaker. Right-click to split a turn between words or join adjacent turns from the same speaker and source. **Ctrl+Z** and **Ctrl+Y** undo and redo saved transcript edits in the last edited meeting during this session. Refresh the summary after corrections and check task owners separately. Choose **Done** or press **Esc** to return.
 
-During a meeting, click **CC** on the floating bar to open resizable captions. Scroll back up to three minutes while the panel is open. Captions can lag or skip speech, especially on CPU. Try Tiny English on slower PCs. Closing captions stops the preview. The full transcript is processed separately.
+During a meeting, click **CC** on the floating bar to open resizable captions. Scroll back up to three minutes while the panel is open. Captions can lag or skip speech, especially on CPU. Try Parakeet or Whisper Base on slower PCs. Closing captions stops the preview. The full transcript is processed separately.
 
-In **Settings → General & updates**, select **Check for Updates** to check for a newer stable GitHub release. Confirm the download, then save any unsaved dictations before agreeing to restart. The app checks the installer size and SHA-256 before opening setup. Your saved notes, settings and models remain in place.
+In **Settings → App & updates**, select **Check for Updates** to check for a newer stable GitHub release. Confirm the download, then save any unsaved dictations before agreeing to restart. The app checks the installer size and SHA-256 before opening setup. Your saved notes, settings and models remain in place.
 
 Choose **Uninstall…** in the same group to close the app and open the removal window. Finish recording and save any unsaved dictations first. Review what you want to keep. Windows Settings → Apps → Installed apps also offers removal.
 
@@ -52,13 +52,13 @@ Use **Dictionary → Voice snippets** to insert saved replies by speaking a dist
 
 In **Settings**, type a keyword such as “speaker”, “GPU” or “Cohere”. Press Enter to open the first match. Select the information icon beside a setting for an example or a short explanation. Alt+Left takes you back. Ctrl+F focuses search.
 
-Choose **Recommend for my PC** on Record or under **Settings → Speech & language**. Select a language and a priority, then **Review setup** before applying. The guide considers available RAM, dedicated GPU memory, CPU capabilities, local disk space and speed. When local analytics are on, it uses the median of the last five eligible dictations after three samples of at least two seconds.
+Choose **Settings → Speech → Recommend for my PC**. Select a language and a priority, then **Review setup** before applying. The guide considers available RAM, dedicated GPU memory, CPU capabilities, local disk space and speed. When local analytics are on, it uses the median of the last five eligible dictations after three samples of at least two seconds.
 
 **Quick test** silently generates an English sample with an installed Microsoft desktop voice. It times two passes and counts word edits on the second. Real voices can give different results. For other languages or to check speed on your own audio, use **Test with audio file**. This times up to 12 seconds twice without scoring words. Only repeat speed affects the recommendation. Use the same sample after switching models to compare results. Measurements stay in memory until you quit.
 
-Under **Speech & language**, choose Whisper or Parakeet v3 Q4 for **Dictation and live captions**. In **Meetings & memos**, leave **Meetings and imports** on **Same as dictation** to share one model. Parakeet uses the CPU and supports 25 European languages. Base and Tiny multilingual cover other languages on smaller PCs. Parakeet, Qwen3-ASR or Cohere Transcribe 2 Nano can handle the final transcript separately. Source excerpts work without a language model. Choose Detailed meetings to request AI notes if memory permits.
+Under **Settings → Speech**, choose TheWhisper, Cohere Transcribe 2 Nano, Parakeet v3 Q4 or Whisper for **Dictation and live captions**. Leave **Meetings and imports** on **Same as dictation** to share one model. Parakeet uses the CPU and supports 25 European languages. Whisper Base covers other languages on smaller PCs. Parakeet, Cohere Transcribe 2 Nano or the larger Cohere Transcribe 2 can handle the final transcript separately. Source excerpts work without a language model. Choose Detailed meetings to request AI notes if memory permits.
 
-**Cohere Transcribe 2 Nano** runs on CPU. Choose the spoken language before recording or importing. This optional 518 MB download supports 14 languages. It gives times for speech chunks. Review names, fast speech and speaker changes. Memos, live captions, dictation and Quick test still use the primary model.
+**Cohere Transcribe 2 Nano** runs on CPU. Choose the spoken language before recording or importing. This optional 518 MB download supports 14 languages. It gives times for speech chunks. Review names, fast speech and speaker changes. When it is only the meeting model, memos, live captions, dictation and Quick test still use the primary model.
 
 **Settings → Meetings & memos → Stop and save after** can stop and save a new meeting after 15 minutes to four hours. The floating bar counts down the final minute. The default is Off. Changes apply to the next recording. Imports are unaffected.
 
@@ -66,19 +66,19 @@ Right-click the tray icon for **Microphone**, **Cleanup** and **Open notes folde
 
 **Cleanup** applies to dictations and meetings. **None** keeps the original wording, **Light** removes fillers, **Medium** also handles short explicit corrections, and **High** also collapses repeated starts. Learned spellings apply independently. Review important wording and names.
 
-**Shortcuts** at the bottom left lets you change your keys at any time. Turn on voice commands under **Settings → Dictation & text**. Try “create a list, one milk, two bread” or “first, milk, second, bread” for a numbered list, “new paragraph” for formatting or “scratch that” to undo the last sentence in the current recording. Each command has its own switch.
+Change your keys at any time under **Settings → Shortcuts**, or select the keys shown on Record. Turn on voice commands under **Settings → Dictation**. Try “create a list, one milk, two bread” or “first, milk, second, bread” for a numbered list, “new paragraph” for formatting or “scratch that” to undo the last sentence in the current recording. Each command has its own switch.
 
 The dictation indicator appears near your text cursor by default. The meeting bar starts at the bottom center of your main screen. Drag it to remember its location. **Check mic** indicates low input, which can also happen during a pause. **Check PC audio** means that no sound has played through the Windows default device for a few minutes. If you switch playback devices, the recording follows. If one source disconnects, the other keeps recording. The PC stays awake while recording and transcribing, but closing the lid can still put it to sleep. Some laptops may also sleep on battery.
 
-**Analytics** shows 30 days of local counts and durations. Disable counting or reset totals there. **Settings → General & updates → Settings backup** exports a readable JSON file with learned spellings, shortcuts, and appearance, text, language, transcript and privacy preferences. Keep it private. Restoring replaces these preferences after confirmation. Presets, speaker settings, the summary choice, snippets, model files, device and folder choices, launch settings, activity totals and notes stay on the current machine. See **Help & docs** for storage and uninstall instructions.
+**Analytics** shows 30 days of local counts and durations. Disable counting or reset totals there. **Settings → App & updates → Settings backup** exports a readable JSON file with learned spellings, shortcuts, and appearance, text, language, transcript and privacy preferences. Keep it private. Restoring replaces these preferences after confirmation. Presets, speaker settings, the summary choice, snippets, model files, device and folder choices, launch settings, activity totals and notes stay on the current machine. See **Help & docs** for storage and uninstall instructions.
 
 ## Choose a transcription device
 
-In **Settings → Performance**, Automatic prioritizes a dedicated Vulkan GPU. Pick an available GPU or CPU to change it. Check the active device shown below the selector. If your GPU is missing, check the laptop’s graphics drivers and restart Whisper Windows. Base or Tiny can improve response time on CPU.
+In **Settings → Speech**, Automatic prioritizes a dedicated Vulkan GPU. Pick an available GPU or CPU to change it. Check the active device shown below the selector. If your GPU is missing, check the laptop’s graphics drivers and restart Whisper Windows. Cohere Nano, Parakeet or Whisper Base can improve response time on CPU.
 
 **Unload speech model when idle** releases memory after five minutes on new profiles. Existing profiles keep their previous choice. Launch at sign-in can wait for the first request to load the model. **Always ready** trades memory for a faster first dictation.
 
-To free disk space, open **Settings → Storage & downloads → Downloaded speech models**. Select an inactive download and choose **Remove…**. Active models are protected. Select another model first if needed. A successful switch between Whisper models already replaces the old verified download. Summary models are managed separately.
+To free disk space, open **Settings → Privacy & files → Manage speech models**. Select an inactive download and choose **Remove…**. Active models are protected. Select another model first if needed. A successful switch between Whisper models already replaces the old verified download. Summary models are managed separately.
 
 ## Record a meeting
 
@@ -86,7 +86,7 @@ Get everyone's permission. **PC audio** captures notifications too. Press **Win 
 
 **Preset** sets both the format and the audio inputs. Automatic, Meeting and General capture the microphone and PC. Podcast captures PC sound only. Lecture, Interview and Personal notes use only the microphone. Check the input label before starting. Use headphones on calls to reduce echo.
 
-**Speakers** sets the maximum number of voices for this preset, including imports. For two hosts, choose **Podcast → Up to 2**. Set **Speakers** back to **Auto** to let the app estimate the count. **Labels** selects the analysis method. Auto uses Fast, or Detailed if only that model is installed. Detailed uses more overlapping audio. Off skips speaker labels. The first download takes 31–34 MiB. Keep the app open until the transcript is saved.
+**Speakers** sets the maximum number of voices for this preset, including imports. For two hosts, choose **Podcast → Up to 2**. Set **Speakers** back to **Auto** to let the app estimate the count. **Settings → Meetings & memos → Speaker labels** selects the analysis method. Auto uses Fast, or Detailed if only that model is installed. Detailed uses more overlapping audio. Off skips speaker labels. The first download takes 31–34 MiB. Keep the app open until the transcript is saved.
 
 Speaker labels are estimates. Overlap and unclear turns can appear as **overlap** or **unknown**. To correct a label, open **Library → Edit speakers**, select a turn and type a name or choose a label. To merge or rename a speaker, apply the change to all matching turns on that source. Select **Save speaker**. Generated notes use anonymous speaker IDs during processing. Renaming all matching turns also updates attendee, owner and citation labels locally in an unchanged draft. Edited drafts stay intact.
 
@@ -108,7 +108,7 @@ Select a template on Record or in Library. Automatic uses transcript cues. Meeti
 
 AI drafts list attendees, a summary, key discussion points and action items before the transcript. The app asks the local model to review its draft and checks supporting phrases against the transcript. When a passage cannot be summarized reliably, it marks the fallback as **Source excerpts**. Check commitments against the timed transcript. Overlapping speech, short replies and corrections remain difficult. Speaker labels do not establish identity.
 
-**Source excerpts** in Settings works without a summary model. It also avoids AI paraphrasing. For lower memory use, try Tiny or Base English with Fast voice analysis. Automatic transcription prefers a dedicated Vulkan GPU when available and falls back to CPU. Voice analysis uses CPU.
+**Source excerpts** in Settings works without a summary model. It also avoids AI paraphrasing. For lower memory use, try Whisper Base with Fast voice analysis. Automatic transcription prefers a dedicated Vulkan GPU when available and falls back to CPU. Voice analysis uses CPU.
 
 ## Import a recording
 
@@ -120,7 +120,7 @@ For a model comparison, choose **Transcript only** before recording. Choose **Po
 
 ## Model downloads
 
-**Settings → Storage & downloads → Speech, speakers and summaries → Change** moves verified speech models, speaker files and the selected summary model into a dedicated folder. Keep both drives connected and allow space for the copy. Notes stay in their existing location unless you choose another folder for future saves.
+**Settings → Privacy & files → Downloaded models → Change…** moves verified speech models, speaker files and the selected summary model into a dedicated folder. Keep both drives connected and allow space for the copy. Notes stay in their existing location unless you choose another folder for future saves.
 
 Select a model in the tour or use **Settings → Meetings & memos → Meeting summaries → Download & use**. The installer includes llama.cpp. The selected weights download from Hugging Face. Transcript only and Source excerpts need no summary model.
 

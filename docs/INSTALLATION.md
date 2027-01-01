@@ -1,6 +1,6 @@
 # Install Whisper Windows
 
-Whisper Windows 0.67.0 runs on Windows 11 x64 (Intel or AMD). Setup includes .NET and installs for your Windows account. Allow [microphone access for desktop apps](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows) for live recording. Connect to the internet to download the models you choose.
+Whisper Windows 0.68.0 runs on Windows 11 x64 (Intel or AMD). Setup includes .NET and installs for your Windows account. Allow [microphone access for desktop apps](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows) for live recording. Connect to the internet to download the models you choose.
 
 ## Verify the download
 
@@ -13,23 +13,23 @@ Whisper Windows 0.67.0 runs on Windows 11 x64 (Intel or AMD). Setup includes .NE
 
 Compare all 64 characters with the installer entry in `SHA256SUMS.txt`. Uppercase and lowercase letters are equivalent. **If the checksum differs or the source is uncertain, stop.**
 
-> **Windows warning** · The 0.67.0 installer is unsigned. [Microsoft Defender SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may flag an unfamiliar download. A matching checksum verifies the file against the release. It cannot establish the publisher's identity. If Windows blocks installation, leave protections enabled and ask your administrator to review the [security guidance](../SECURITY.md).
+> **Windows warning** · The 0.68.0 installer is unsigned. [Microsoft Defender SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may flag an unfamiliar download. A matching checksum verifies the file against the release. It cannot establish the publisher's identity. If Windows blocks installation, leave protections enabled and ask your administrator to review the [security guidance](../SECURITY.md).
 
 ## First run
 
 1. Open the verified installer, choose whether to create a Desktop shortcut and select **Install**. Setup checks for the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170) and offers to install it if missing.
-2. In the first-run tour, choose your language and **Recommend for my PC**. Review the suggested models, finish the tour and wait for the speech model to download. To change your priorities later, open **Record → Recommend for my PC → Review setup**.
+2. In the first-run tour, choose your language and **Recommend for my PC**. Review the suggested models, finish the tour and wait for the speech model to download. To change your priorities later, open **Settings → Speech → Recommend for my PC → Review setup**.
 3. Click in a text field, hold **Win + Ctrl + .** (period), speak and release. If the app can't confirm where to paste, check the clipboard. For a microphone-only recording, choose **Voice memo**. For calls, see [Meeting notes](Meetings.md).
 
 ## Updating
 
-Finish processing and save any session dictations you need before restarting. Open **Settings → General & updates → Check for Updates**. The app checks GitHub for a newer stable release. Choose **Download**, then **Install and restart** after verification. Saved notes, settings and installed models stay in place.
+Finish processing and save any session dictations you need before restarting. Open **Settings → App & updates → Check for Updates**. The app checks GitHub for a newer stable release. Choose **Download**, then **Install and restart** after verification. Saved notes, settings and installed models stay in place.
 
 If the check fails, try again later or quit from the tray and run the verified setup manually. You can upgrade without uninstalling first.
 
 ## Storage and backups
 
-Open **Settings → Storage & downloads** to find the actual folders. Changing the notes folder affects future saves. Existing notes stay in their original location.
+Open **Settings → Privacy & files** to find the actual folders. Changing the notes folder affects future saves. Existing notes stay in their original location.
 
 | Contents | Default location |
 | --- | --- |
@@ -39,12 +39,12 @@ Open **Settings → Storage & downloads** to find the actual folders. Changing t
 | Downloaded models | `%LOCALAPPDATA%\Whisper Windows\Models` |
 | Temporary audio and recovery files | `%LOCALAPPDATA%\Whisper Windows\Temp` |
 
-Copy your notes folder separately. **Settings → General & updates → Settings backup → Back up…** saves shortcuts, spellings, and appearance, text, language and transcript preferences to a readable JSON file. Keep it private. It excludes presets, speaker settings, the summary choice, notes, snippets, models, devices and folder choices.
+Copy your notes folder separately. **Settings → App & updates → Settings backup → Back up…** saves shortcuts, spellings, and appearance, text, language and transcript preferences to a readable JSON file. Keep it private. It excludes presets, speaker settings, the summary choice, notes, snippets, models, devices and folder choices.
 
 ## Uninstall and reinstall
 
 1. Stop recording, save any unsaved dictations and back up what you need.
-2. Select **Settings → General & updates → Uninstall…** and choose **Continue**. Alternatively, quit from the tray and use **Windows Settings → Apps → Installed apps → Whisper Windows → Uninstall**.
+2. Select **Settings → App & updates → Uninstall…** and choose **Continue**. Alternatively, quit from the tray and use **Windows Settings → Apps → Installed apps → Whisper Windows → Uninstall**.
 3. **Leave all three boxes unchecked** to keep meeting notes, memos, transcripts, saved dictations and unfinished recordings with their recovery files. Review the list and choose **Uninstall**. Selecting a category and confirming deletion permanently removes its listed files.
 
 Removal clears the app, its shortcuts, startup entry, settings (including snippets), app logs and verified model downloads. If a file is locked, close the app using it and retry. If Setup finds an unfamiliar file during reinstall, inspect it and move it outside the program folder before retrying.

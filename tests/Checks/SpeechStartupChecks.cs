@@ -12,10 +12,10 @@ internal static class SpeechStartupChecks
         var gpu=new SpeechDevice("gpu","NVIDIA GeForce RTX 5070 Ti",0,true,16_000_000_000,"Vulkan0");
         var version=new Version(1,9,1,0);
         string turbo=ModelFile.Speech[0].Name;
-        check(SpeechStartup.Applies(gpu,turbo,version,true) &&
+        check(SpeechStartup.Applies(gpu,turbo,version,true) && SpeechStartup.Applies(gpu,ModelFile.TheWhisper.Name,version,true) &&
             !SpeechStartup.Applies(gpu,ModelFile.Speech[1].Name,version,true) &&
             !SpeechStartup.Applies(gpu,turbo,new(1,9,2,0),true),
-            "only the tested Turbo build can choose the faster Vulkan startup path");
+            "only the tested Turbo builds can choose the faster Vulkan startup path");
         check(!SpeechStartup.Applies(gpu with { Dedicated=false },turbo,version,true) &&
             !SpeechStartup.Applies(gpu with { Name=gpu.Name+" Laptop GPU" },turbo,version,true) &&
             !SpeechStartup.Applies(SpeechDevice.Cpu,turbo,version,true) &&

@@ -18,6 +18,10 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
         new("Base multilingual · 141 MiB","ggml-base.bin",147951465,"60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"),
         new("Tiny multilingual · 74 MiB","ggml-tiny.bin",77691713,"be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21")
     ];
+    internal static readonly ModelFile TheWhisper=new("TheWhisper Large v3 Turbo · 547 MiB","thewhisper-large-v3-turbo-q5_0.bin",574040862,
+        "fee6d43e3197c50f5561dd01fac580cf4636f22da77139cdfdc3abffa27d89d3",
+        "https://huggingface.co/akabhinav32/thewhisper-large-v3-turbo-ggml-q5_0/resolve/23edfd6d5eaa275b68b95945aac82b7671e000d2/thewhisper-turbo-q5_0.ggml");
+    internal static readonly ModelFile[] Whispers=[TheWhisper,..Speech];
     internal static readonly ModelFile Voices = new("Speaker detection · 25 MiB","wespeaker_en_voxceleb_resnet34.onnx",26534404,
         "6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx");
@@ -160,7 +164,7 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
 
     internal static async Task PruneSpeech(string folder,ModelFile selected,CancellationToken token)
     {
-        foreach(var other in Speech.Where(m=>m!=selected))
+        foreach(var other in Whispers.Where(m=>m!=selected))
         {
             var old=Path.Combine(folder,other.Name);
             LocalSummary.CheckPath(old);
@@ -173,20 +177,33 @@ internal record ModelFile(string Label, string Name, long Size, string Hash, str
     }
 }
 
-// A primary recognizer owns either one Whisper file or the entire Parakeet bundle.
-internal sealed record SpeechChoice(ModelFile? Whisper)
+// A primary recognizer owns either one Whisper file or an entire CPU bundle.
+internal sealed record SpeechChoice(ModelFile? Whisper,MeetingBundle? Bundle=null)
 {
     internal static readonly SpeechChoice[] All=[
-        new(ModelFile.Speech[0]), new(Whisper:null), ..ModelFile.Speech.Skip(1).Select(m=>new SpeechChoice(m))];
-    internal static SpeechChoice Find(string? name)=>All.FirstOrDefault(m=>m.Name==name)??All[0];
-    public string Label=>Whisper==null ? "Parakeet v3 Q4 · CPU" : "Whisper "+Whisper.Label;
-    internal string Name=>Whisper?.Name??MeetingBundle.Parakeet.Name;
+        new(ModelFile.TheWhisper), new(null,MeetingBundle.Cohere), new(null,MeetingBundle.Parakeet),
+        new(ModelFile.Speech[0]), new(ModelFile.Speech[4])];
+    // No longer offered. Anyone already using one keeps it until they switch.
+    internal static readonly SpeechChoice[] Retired=
+        [..ModelFile.Speech.Select(m=>new SpeechChoice(m)).Where(c=>!All.Contains(c))];
+    internal static SpeechChoice Find(string? name)=>All.Concat(Retired).FirstOrDefault(m=>m.Name==name)??All[0];
+    internal static SpeechChoice[] Offered(SpeechChoice current)=>All.Contains(current) ? All : [..All,current];
+    public string Label=>Whisper==null ? Bundle!.Label : Whisper==ModelFile.TheWhisper ? Whisper.Label : "Whisper "+Whisper.Label;
+    internal string Name=>Whisper?.Name??Bundle!.Name;
+    internal long Bytes=>Whisper?.Size??Bundle!.Files.Sum(f=>f.Size);
+    internal string Hint=>this switch
+    {
+        {Bundle:{} b} when b==MeetingBundle.Cohere=>"14 languages · CPU · 520 MB including voice detection. Set Spoken language after switching.",
+        {Bundle:not null}=>"25 European languages · CPU · 700 MB including voice detection.",
+        {Whisper:{} w} when w==ModelFile.TheWhisper=>"39 languages. Whisper Large v3 Turbo covers more. Switching Whisper models replaces the previous download.",
+        _=>"Switching Whisper models replaces the previous download."
+    };
 
     internal async Task<string> Ensure(string root,IProgress<string> progress,CancellationToken token)
     {
         if(Whisper!=null) return await Whisper.Ensure(root,progress,token);
         await MeetingBundle.Vad.Ensure(root,progress,token);
-        return await MeetingBundle.Parakeet.Install(root,progress,token);
+        return await Bundle!.Install(root,progress,token);
     }
 
     // Startup, idle wake, device changes and folder moves are local-only.
@@ -196,7 +213,7 @@ internal sealed record SpeechChoice(ModelFile? Whisper)
         token.ThrowIfCancellationRequested();
         var path=Path.Combine(root,Name);
         LocalSummary.CheckPath(path);
-        const string missing="Speech model missing. Choose a model and select Download & use in Speech & language.";
+        const string missing="Speech model missing. Choose a model and select Download & use in Settings → Speech.";
         if(Whisper!=null)
         {
             if(!File.Exists(path)) throw new FileNotFoundException(missing);
@@ -208,7 +225,7 @@ internal sealed record SpeechChoice(ModelFile? Whisper)
             var vad=Path.Combine(root,MeetingBundle.Vad.Name);
             LocalSummary.CheckPath(vad);
             if(!Directory.Exists(path) || !File.Exists(vad)) throw new FileNotFoundException(missing);
-            await MeetingBundle.Parakeet.Verify(path,token);
+            await Bundle!.Verify(path,token);
             if(!await MeetingBundle.Vad.Valid(vad,token))
                 throw new IOException("Could not verify silero_vad.onnx. Move it aside before downloading again.");
         }
@@ -216,7 +233,7 @@ internal sealed record SpeechChoice(ModelFile? Whisper)
     }
 
     internal (IDisposable Model,SpeechDevice Active,string Warning) Load(string path,List<SpeechDevice> devices,
-        string preference,CancellationToken token)
+        string preference,CancellationToken token,string language="en")
     {
         token.ThrowIfCancellationRequested();
         if(Whisper!=null)
@@ -224,8 +241,9 @@ internal sealed record SpeechChoice(ModelFile? Whisper)
             var result=SpeechDevice.Load(path,devices,preference,token);
             return (result.Model,result.Active,result.Warning);
         }
-        // The selected accelerator still applies to Qwen and summaries.
-        return (new ParakeetSpeech(path),SpeechDevice.Candidates(devices,preference).First(),"");
+        // The selected accelerator still applies to meeting models and summaries.
+        return (Bundle==MeetingBundle.Cohere ? new CohereSpeech(path,language) : new ParakeetSpeech(path),
+            SpeechDevice.Candidates(devices,preference).First(),"");
     }
 }
 
@@ -329,23 +347,23 @@ public partial class MainWindow
         var selected=SpeechChoice.Find(_settings.Speech);
         var devices=DevicePicker.Items.OfType<SpeechDevice>().ToList();
         var root=Models;
+        var language=_settings.CohereLanguage;
         DeviceStatus.Text="Reloading speech model…";
         var result=await Task.Run(async ()=>{
             var path=await selected.VerifyInstalled(root,token);
-            return selected.Load(path,devices,_settings.Device,token);
+            return selected.Load(path,devices,_settings.Device,token,language);
         },token);
         _model=result.Model;
         _sleeping=false;
         _activeSpeech=result.Active;
         _backendLabel=selected.Whisper==null || result.Active.Index<0 ? "CPU" : "GPU";
-        DeviceStatus.Text=selected.Whisper==null ? ParakeetStatus : result.Warning+"Active device · "+result.Active.Name;
+        DeviceStatus.Text=selected.Whisper==null ? CpuStatus : result.Warning+"Active device · "+result.Active.Name;
         ShowHardwareGuide();
     }
 
-    private const string ParakeetStatus="Parakeet runs on CPU. The device above applies to Qwen and summaries.";
+    private const string CpuStatus="This model runs on CPU. The device above is for Cohere Transcribe 2 and summaries.";
     private string _backendLabel = "Ready";
     private bool _settingDevice;
-    private bool _initialLoad = true;
     private bool _legacyMigrated;
     private CancellationTokenSource? _speechDownload;
 
@@ -354,6 +372,12 @@ public partial class MainWindow
         if (_settingDevice || _closing || _state is not (State.Ready or State.SetupError) ||
             DevicePicker.SelectedItem is not SpeechDevice choice || choice.Id == _settings.Device) return;
         _modelTask = LoadModelAsync(preference:choice.Id);
+    }
+
+    private void ShowSpeechChoice(SpeechChoice choice)
+    {
+        if(!SpeechPicker.Items.Contains(choice)) SpeechPicker.ItemsSource=SpeechChoice.Offered(choice);
+        SpeechPicker.SelectedItem=choice;
     }
 
     private Task LoadModelAsync(SpeechChoice? selected = null, string? preference = null)=>
@@ -428,17 +452,18 @@ public partial class MainWindow
                 return;
             }
             var existingModel = _model;
+            var language=_settings.CohereLanguage;
             _model = null;
             bool canFallback = !_sleeping && (previous != selected || preference != original.Device) &&
                 Path.Exists(Path.Combine(Models, previous.Name));
             var result = await Task.Run(() =>
             {
                 existingModel?.Dispose();
-                try { return (Loaded: ((IDisposable Model, SpeechDevice Active, string Warning)?)selected.Load(path,devices,preference,token), Fallback: (IDisposable?)null, Error: (Exception?)null); }
+                try { return (Loaded: ((IDisposable Model, SpeechDevice Active, string Warning)?)selected.Load(path,devices,preference,token,language), Fallback: (IDisposable?)null, Error: (Exception?)null); }
                 catch (Exception ex) when (!token.IsCancellationRequested && canFallback)
                 {
                     IDisposable? restored = null;
-                    try { restored = previous.Load(Path.Combine(Models,previous.Name),devices,original.Device,token).Model; }
+                    try { restored = previous.Load(Path.Combine(Models,previous.Name),devices,original.Device,token,language).Model; }
                     catch (Exception) { }
                     return (Loaded: ((IDisposable Model, SpeechDevice Active, string Warning)?)null, Fallback: restored, Error: ex);
                 }
@@ -465,12 +490,12 @@ public partial class MainWindow
                 _model=null;
                 await Task.Run(() => failed.Dispose());
                 if(canFallback && !token.IsCancellationRequested)
-                    _model=await Task.Run(()=>previous.Load(Path.Combine(Models,previous.Name),devices,original.Device,token).Model,token);
+                    _model=await Task.Run(()=>previous.Load(Path.Combine(Models,previous.Name),devices,original.Device,token,language).Model,token);
                 throw new IOException("Could not save the new speech model. Check folder permissions.");
             }
             _sleeping=false;
             downloaded=false;
-            SpeechPicker.SelectedItem = selected;
+            ShowSpeechChoice(selected);
             _activeSpeech=loaded.Active;
             RefreshMeetingAsr();
             _speechCosts.Clear();
@@ -485,24 +510,23 @@ public partial class MainWindow
             if(selected.Whisper==null)
             {
                 _backendLabel="CPU";
-                DeviceStatus.Text=ParakeetStatus;
+                DeviceStatus.Text=CpuStatus;
                 ModelDetail.Text=selected.Label;
             }
-            else if (selected != previous || _initialLoad)
+            else if (selected != previous)
             {
                 // Stay in Preparing until pruning completes so a second switch cannot race deletion.
                 try { await ModelFile.PruneSpeech(Models,selected.Whisper,token); }
                 catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
                 { ModelDetail.Text+=" · Previous model could not be removed. Check the model folder."; }
             }
-            _initialLoad = false;
             SetStatus(State.Ready,"Ready to dictate",loaded.Warning.Length > 0
                 ? DeviceStatus.Text : "Hold your shortcut in a text field, then release to transcribe.");
         }
         catch (OperationCanceledException) when (_closing) { }
         catch (OperationCanceledException)
         {
-            SpeechPicker.SelectedItem=previous;
+            ShowSpeechChoice(previous);
             ModelDetail.Text="Download cancelled or timed out. No speech model was replaced.";
             SetStatus(SpeechReady ? State.Ready : State.SetupError,"Speech setup stopped",ModelDetail.Text);
         }
@@ -513,7 +537,7 @@ public partial class MainWindow
             _settingDevice = true;
             try { DevicePicker.SelectedItem = DevicePicker.Items.OfType<SpeechDevice>().FirstOrDefault(d=>d.Id==_settings.Device) ?? SpeechDevice.Auto; }
             finally { _settingDevice = false; }
-            SpeechPicker.SelectedItem = previous;
+            ShowSpeechChoice(previous);
             SetStatus(SpeechReady ? State.Ready : State.SetupError,"Check speech model settings",ex.Message);
         }
         finally

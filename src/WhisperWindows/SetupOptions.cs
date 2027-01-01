@@ -33,8 +33,12 @@ internal static class SpeechLanguage
 
 public partial class MainWindow
 {
-    private bool PrimaryParakeet=>_settings.Speech==MeetingBundle.Parakeet.Name;
-    private string RecognitionLanguage=>SpeechLanguage.Resolve(_settings.Speech,_settings.Language);
+    private SpeechChoice Primary=>SpeechChoice.Find(_settings.Speech);
+    private bool PrimaryParakeet=>Primary.Bundle==MeetingBundle.Parakeet;
+    private bool PrimaryNano=>Primary.Bundle==MeetingBundle.Cohere;
+    private MeetingBundle? MeetingModel=>MeetingChoice.Find(_settings.MeetingSpeech).Bundle;
+    // Nano needs an exact language, so it has its own saved choice.
+    private string RecognitionLanguage=>PrimaryNano ? _settings.CohereLanguage : SpeechLanguage.Resolve(_settings.Speech,_settings.Language);
     private bool _settingLanguage;
     private static readonly Lazy<SpeechLocale[]> WhisperOptions=new(()=>
         WhisperFactory.GetSupportedLanguages().Select(code=>new SpeechLocale(code,SpeechLanguage.Label(code)))
@@ -45,8 +49,8 @@ public partial class MainWindow
         _settingLanguage=true;
         try
         {
-            var options=WhisperOptions.Value;
-            if(!options.Any(x=>x.Code==PickerLanguage)) _settings.Language="auto";
+            var options=PrimaryNano ? CohereOptions : WhisperOptions.Value;
+            if(!PrimaryNano && !options.Any(x=>x.Code==PickerLanguage)) _settings.Language="auto";
             LanguagePicker.ItemsSource=options;
             LanguagePicker.SelectedValue=PickerLanguage;
         }
@@ -56,8 +60,9 @@ public partial class MainWindow
     private void Language_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if(_settingLanguage || _layoutOnly || LanguagePicker.SelectedValue is not string code ||
-            !_settings.QwenAsr && SpeechLanguage.EnglishOnly(_settings.Speech)) return;
-        _settings.Language=code;
+            !MeetingUsesLanguage && SpeechLanguage.EnglishOnly(_settings.Speech)) return;
+        if(PrimaryNano) SetCohereLanguage(code);
+        else _settings.Language=code;
         _sampleCost=null;
         _speechCosts.Clear();
         PlanLanguage.SelectedIndex=(int)PcPlan.Group(code);
@@ -65,7 +70,6 @@ public partial class MainWindow
         if(!SaveSettings()) SettingsMessage.Text="Language changed for this session only.";
     }
 
-    private static readonly string[] MeetingChoices=["Same as dictation","Parakeet v3 Q4 · CPU","Qwen3-ASR 1.7B Q8_0","Cohere Transcribe 2 Nano · CPU"];
     private sealed record SpeechLocale(string Code,string Name);
     private static readonly SpeechLocale[] CohereOptions=[
         new("en","English"),new("ar","Arabic"),new("zh","Chinese (Mandarin)"),new("nl","Dutch"),
@@ -74,11 +78,24 @@ public partial class MainWindow
     private void CohereLanguage_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if(_settingMeeting || CohereLanguage.SelectedItem is not SpeechLocale language) return;
-        _settings.CohereLanguage=language.Code;
+        SetCohereLanguage(language.Code);
         if(!_layoutOnly && !SaveSettings()) SettingsMessage.Text="Language changed for this session only.";
     }
+    private void SetCohereLanguage(string code)
+    {
+        if(_settings.CohereLanguage==code) return;
+        _settings.CohereLanguage=code;
+        RefreshMeetingAsr();
+        // The language is fixed when Nano loads. Load it again with the new one.
+        if(!PrimaryNano || _model==null) return;
+        _=ReleaseSpeech();
+        DeviceStatus.Text=StandbyMessage;
+        ApplyIdlePreference();
+    }
     private bool _settingMeeting;
-    private string PickerLanguage=>_settings.QwenAsr ? SpeechLanguage.Resolve(null,_settings.Language) :
+    private bool MeetingUsesLanguage=>MeetingModel is {} model && (model==MeetingBundle.Qwen || model==MeetingBundle.CohereLarge);
+    private string PickerLanguage=>PrimaryNano ? _settings.CohereLanguage :
+        MeetingUsesLanguage ? SpeechLanguage.Resolve(null,_settings.Language) :
         PrimaryParakeet ? "auto" : RecognitionLanguage;
 
     private void RefreshMeetingAsr()
@@ -86,11 +103,13 @@ public partial class MainWindow
         _settingMeeting=true;
         try
         {
-            MeetingAsr.SelectedIndex=_settings.CohereAsr ? 3 : _settings.QwenAsr ? 2 : _settings.Parakeet ? 1 : 0;
+            var choice=MeetingChoice.Find(_settings.MeetingSpeech);
+            if(!MeetingAsr.Items.Contains(choice)) MeetingAsr.ItemsSource=MeetingChoice.Offered(choice);
+            MeetingAsr.SelectedItem=choice;
             if(!CohereOptions.Any(x=>x.Code==_settings.CohereLanguage)) _settings.CohereLanguage="en";
             CohereLanguage.SelectedValue=_settings.CohereLanguage;
-            CohereRow.Visibility=_settings.CohereAsr ? Visibility.Visible : Visibility.Collapsed;
-            AsrHint.Text=AsrAdvice(MeetingAsr.SelectedIndex);
+            CohereRow.Visibility=choice.Bundle==MeetingBundle.Cohere ? Visibility.Visible : Visibility.Collapsed;
+            AsrHint.Text=AsrAdvice(choice);
             if(_activeSpeech!=null) UpdateLanguage();
         }
         finally { _settingMeeting=false; }
@@ -98,10 +117,8 @@ public partial class MainWindow
 
     private void MeetingAsr_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if(_settingMeeting || MeetingAsr.SelectedIndex<0) return;
-        _settings.Parakeet=MeetingAsr.SelectedIndex==1;
-        _settings.QwenAsr=MeetingAsr.SelectedIndex==2;
-        _settings.CohereAsr=MeetingAsr.SelectedIndex==3;
+        if(_settingMeeting || MeetingAsr.SelectedItem is not MeetingChoice choice) return;
+        _settings.MeetingSpeech=choice.Bundle?.Name;
         RefreshMeetingAsr();
         UpdateControls();
         if(!_layoutOnly && !SaveSettings()) SettingsMessage.Text="Meeting model changed for this session only.";
@@ -109,9 +126,13 @@ public partial class MainWindow
 
     private void TourAsr_Changed(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if(TourAsr.SelectedIndex>=0) TourAsrHint.Text=AsrAdvice(TourAsr.SelectedIndex);
-        TourCohereLanguage.Visibility=TourAsr.SelectedIndex==3 ? Visibility.Visible : Visibility.Collapsed;
+        if(TourAsr.SelectedItem is MeetingChoice choice) TourAsrHint.Text=AsrAdvice(choice);
+        ShowTourLanguage();
     }
+
+    private bool TourUsesNano=>TourModel.SelectedItem is SpeechChoice {Bundle:{} speech} && speech==MeetingBundle.Cohere ||
+        TourAsr.SelectedItem is MeetingChoice {Bundle:{} meeting} && meeting==MeetingBundle.Cohere;
+    private void ShowTourLanguage()=>TourCohereRow.Visibility=_step==0 && TourUsesNano ? Visibility.Visible : Visibility.Collapsed;
 
     internal static string SummaryFolder(string models) => Path.Combine(models,"LocalSummaries");
     private string PrivateRoot => SummaryFolder(Models);
@@ -219,7 +240,7 @@ public partial class MainWindow
         // A legacy summary can move under the current model folder without
         // moving any speech files. Never try to install a bundle over itself.
         bool moveSpeech=!SameFolder(source,target);
-        MeetingBundle[] bundles=!moveSpeech ? [] : bundle==null ? [MeetingBundle.Parakeet,MeetingBundle.Qwen,MeetingBundle.Cohere] : [bundle];
+        MeetingBundle[] bundles=!moveSpeech ? [] : bundle==null ? MeetingBundle.All : [bundle];
         var installed=new List<(MeetingBundle Bundle,string Original,string Copy)>();
         try
         {
@@ -345,7 +366,7 @@ public partial class MainWindow
                 var previousId=_settings.ManagedId;
                 try
                 {
-                    await MoveConfiguredModels(_settings,Models,folder,[..ModelFile.Speech,ModelFile.FastVoices,
+                    await MoveConfiguredModels(_settings,Models,folder,[..ModelFile.Whispers,ModelFile.FastVoices,
                         ModelFile.Voices,ModelFile.Segmentation,MeetingBundle.Vad],ActiveRoot,SaveSettings,token);
                 }
                 finally
@@ -400,13 +421,11 @@ public partial class MainWindow
                 UpdateStorageHint();
                 NoteStyle.SelectedIndex=TourNotes.SelectedIndex;
                 VoiceMode.SelectedIndex=TourVoice.SelectedIndex;
-                _settings.Parakeet=TourAsr.SelectedIndex==1;
-                _settings.QwenAsr=TourAsr.SelectedIndex==2;
-                _settings.CohereAsr=TourAsr.SelectedIndex==3;
-                if(_settings.CohereAsr && TourCohereLanguage.SelectedValue is string lang) _settings.CohereLanguage=lang;
-                // Parakeet detects the language itself. Keep the saved choice
-                // for when the user switches back to another model.
-                if(_tourLanguage!=null && speech?.Name!=MeetingBundle.Parakeet.Name)
+                _settings.MeetingSpeech=(TourAsr.SelectedItem as MeetingChoice)?.Bundle?.Name;
+                if(TourUsesNano && TourCohereLanguage.SelectedValue is string lang) _settings.CohereLanguage=lang;
+                // Parakeet and Nano don't use this setting. Keep the saved
+                // choice for when the user switches back to another model.
+                if(_tourLanguage!=null && speech?.Bundle==null)
                 {
                     _settings.Language=_tourLanguage;
                     PlanLanguage.SelectedIndex=TourLanguages.SelectedIndex;

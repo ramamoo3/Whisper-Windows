@@ -413,11 +413,25 @@ internal sealed class Meeting : IDisposable
         return new(names,turns,labelsUnavailable);
     }
 
-    internal async Task<bool> RunQwen(string weights,string language,LocalSummary.ServerOptions options,
+    internal Task<bool> RunQwen(string weights,string language,LocalSummary.ServerOptions options,
         string vadPath,Speakers speakers,string path,IProgress<string> progress,CancellationToken token,
-        TextRules? rules,int cleanup,Action<string>? detected=null)
+        TextRules? rules,int cleanup,Action<string>? detected=null)=>
+        RunServer(MeetingBundle.Qwen,weights,(client,alias,cpu)=>new Qwen3AsrRecognizer(client,alias,language,cpu,detected),
+            options,vadPath,speakers,path,progress,token,rules,cleanup);
+
+    internal Task<bool> RunCohere(string weights,string language,LocalSummary.ServerOptions options,
+        string vadPath,Speakers speakers,string path,IProgress<string> progress,CancellationToken token,
+        TextRules? rules,int cleanup)=>
+        RunServer(MeetingBundle.CohereLarge,weights,(client,alias,cpu)=>new CohereLargeSpeech(client,alias,language,cpu),
+            options,vadPath,speakers,path,progress,token,rules,cleanup);
+
+    // Server bundles list the text model first and its audio encoder second.
+    private async Task<bool> RunServer(MeetingBundle bundle,string weights,
+        Func<System.Net.Http.HttpClient,string,bool,ISpeechRecognizer> recognizer,LocalSummary.ServerOptions options,
+        string vadPath,Speakers speakers,string path,IProgress<string> progress,CancellationToken token,
+        TextRules? rules,int cleanup)
     {
-        await MeetingBundle.Qwen.Verify(weights,token);
+        await bundle.Verify(weights,token);
         using(var vad=new SpeechChunks(vadPath))
         {
             bool speech=Enumerable.Range(0,speakers.Names.Length)
@@ -431,10 +445,10 @@ internal sealed class Meeting : IDisposable
         try
         {
             await LocalSummary.Host(
-                Path.Combine(weights,MeetingBundle.AsrModel.Name),Path.Combine(weights,MeetingBundle.Projector.Name),false,
+                Path.Combine(weights,bundle.Files[0].Name),Path.Combine(weights,bundle.Files[1].Name),false,
                 async (client,alias,cpu)=>{
                     await File.WriteAllBytesAsync(temp,header,token);
-                    await RunRecognition(()=>new Qwen3AsrRecognizer(client,alias,language,cpu,detected),
+                    await RunRecognition(()=>recognizer(client,alias,cpu),
                         vadPath,speakers,temp,progress,token,rules,cleanup);
                 },token,options);
             var current=await File.ReadAllBytesAsync(path,token);

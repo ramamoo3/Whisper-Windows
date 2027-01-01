@@ -23,11 +23,12 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
         _=>LanguageGroup.Mixed
     };
 
+    // Nano covers only part of the European group and can't detect a language.
     internal static bool Supports(SpeechChoice model,LanguageGroup language)=>
-        model.Whisper==null ? language!=LanguageGroup.Mixed :
-        language==LanguageGroup.English || !SpeechLanguage.EnglishOnly(model.Name);
+        language==LanguageGroup.English || (model.Whisper==null ?
+            language==LanguageGroup.European && model.Bundle==MeetingBundle.Parakeet : !SpeechLanguage.EnglishOnly(model.Name));
 
-    internal string Language(LanguageGroup language,string? current)=>Speech.Whisper==null ? "auto" :
+    internal string Language(LanguageGroup language,string? current)=>Speech.Bundle==MeetingBundle.Parakeet ? "auto" :
         language==LanguageGroup.English ? "en" :
         Group(current)==language ? SpeechLanguage.Resolve(Speech.Name,current) : "auto";
 
@@ -39,45 +40,52 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
         bool compact=goal==Priority.Compact;
         bool slow=cost is >=.8 and <double.PositiveInfinity;
         bool gpu=device.Budget>=3_000_000_000 && free>=5;
-        var tiny=ModelFile.Speech[english?3:5];
-        var baseModel=ModelFile.Speech[english?2:4];
-        var turbo=ModelFile.Speech[0];
-        bool parakeet=avx2 && !light && languages!=LanguageGroup.Mixed && threads>=6 && free>=6;
+        var small=ModelFile.Speech[4];
+        var large=ModelFile.TheWhisper;
+        bool roomy=avx2 && !light && threads>=6 && free>=6;
+        bool nano=roomy && english;
+        bool parakeet=roomy && languages!=LanguageGroup.Mixed;
+        // Keep a fast listed model. Suggest a listed one in place of a retired one.
         var active=SpeechChoice.All.FirstOrDefault(m=>m.Name==current);
+        var measured=current==null ? null : SpeechChoice.Find(current);
         SpeechChoice speech;
         string reason;
         if(light || compact)
         {
-            speech=new(tiny);
-            reason=compact?"Smallest download. Expect more missed words.":"Tiny leaves more room for other apps.";
+            speech=new(small);
+            reason=compact?"Smallest download. Expect more missed words.":"Base leaves more room for other apps.";
         }
         else if(goal==Priority.Balanced && cost is >0 and <=.25 && active!=null &&
-            Supports(active,languages) && (active.Whisper!=null || parakeet))
+            Supports(active,languages) && (active.Whisper!=null || roomy))
         {
             speech=active;
             reason="Keep your current model. It’s fast on this PC.";
         }
-        else if(slow && active?.Whisper is {} measured && measured.Size<=baseModel.Size &&
-            Supports(active,languages) && goal!=Priority.Meetings)
+        else if(slow && measured!=null && measured.Bytes<150_000_000 &&
+            Supports(measured,languages) && goal!=Priority.Meetings)
         {
-            // Do not suggest a larger Whisper model when even Tiny is struggling.
-            speech=new(tiny);
-            reason=measured==tiny ? "Already on Tiny. Close busy apps and test again." :
-                "Your current model is near real time or slower. Try Tiny.";
+            // Do not suggest a larger model when even the smallest is struggling.
+            speech=measured;
+            reason="Already on a small model. Close busy apps and test again.";
         }
-        else if(gpu && !(slow && current==turbo.Name) && goal!=Priority.Dictation)
+        else if(nano && !(slow && current==MeetingBundle.Cohere.Name))
         {
-            speech=new(turbo);
-            reason="Dedicated GPU memory can support Turbo.";
+            speech=new(null,MeetingBundle.Cohere);
+            reason="Fewest mistakes in our English test. Runs on CPU.";
+        }
+        else if(gpu && !(slow && current==large.Name) && (goal!=Priority.Dictation || !parakeet))
+        {
+            speech=new(large);
+            reason="Your graphics card has room for this larger model.";
         }
         else if(parakeet && !(slow && current==MeetingBundle.Parakeet.Name))
         {
-            speech=new(Whisper:null);
+            speech=new(null,MeetingBundle.Parakeet);
             reason="Word timings help separate speakers. Language is automatic.";
         }
         else
         {
-            speech=new(goal==Priority.Dictation && !gpu ? tiny : baseModel);
+            speech=new(small);
             reason=slow && speech.Name!=current ? "Try a lighter model and retest the same clip." :
                 "Smaller models need less processing time.";
         }
@@ -101,7 +109,7 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
         return new(speech,voice,notes,reason,blocker);
     }
 
-    private long SpeechBytes=>Speech.Whisper?.Size ?? MeetingBundle.Parakeet.Files.Sum(x=>x.Size);
+    private long SpeechBytes=>Speech.Bytes;
     internal long ModelBytes =>
         SpeechBytes + MeetingBundle.Vad.Size +
         ModelFile.Segmentation.Size + (Voice==2?ModelFile.Voices:ModelFile.FastVoices).Size + (Summary?.Size??0);
@@ -115,17 +123,16 @@ internal sealed record PcPlan(SpeechChoice Speech, int Voice, Notes.Choice? Summ
         500_000_000+ModelBytes-(Speech.Name==installedSpeech ? SpeechBytes : 0)-
         (Summary==installedSummary ? Summary?.Size??0 : 0);
 
-    internal PcPlan FitStorage(long disk,LanguageGroup languages,string? installedSpeech=null,Notes.Choice? installedSummary=null)
+    internal PcPlan FitStorage(long disk,string? installedSpeech=null,Notes.Choice? installedSummary=null)
     {
         long Required(PcPlan p)=>p.RequiredBytes(installedSpeech,installedSummary);
         if(Blocker!=null || disk>=Required(this)) return this;
         var smaller=this with { Summary=null, Reason="Low disk space. Excerpts need no AI download." };
         if(disk>=Required(smaller)) return smaller;
         var best=smaller;
-        foreach(var file in new[]{ModelFile.Speech[languages==LanguageGroup.English?2:4],ModelFile.Speech[languages==LanguageGroup.English?3:5]})
+        if(ModelFile.Speech[4].Size<SpeechBytes)
         {
-            if(file.Size>=SpeechBytes) continue;
-            var next=smaller with {Speech=new(file),Reason="Low disk space. This smaller model leaves room for recordings."};
+            var next=smaller with {Speech=new(ModelFile.Speech[4]),Reason="Low disk space. This smaller model leaves room for recordings."};
             if(Required(next)<Required(best)) best=next;
             if(disk>=Required(next)) return next;
         }
@@ -171,16 +178,6 @@ public partial class MainWindow
     private bool _reviewingPlan;
     private string? _tourLanguage;
 
-    private void OpenAdvisor_Click(object sender,RoutedEventArgs e)
-    {
-        SetActivePage(true);
-        OpenSettingsGroup(GoSpeechPanel);
-        HardwareGuide.IsExpanded=true;
-        SettingsPage.UpdateLayout();
-        SettingsPage.ScrollToVerticalOffset(HardwareGuide.TranslatePoint(new System.Windows.Point(),SettingsPage).Y+SettingsPage.VerticalOffset-6);
-        PlanLanguage.Focus();
-    }
-
     private void HardwareGuide_Expanded(object sender,RoutedEventArgs e)=>ShowHardwareGuide();
     private void PlanChanged(object sender,System.Windows.Controls.SelectionChangedEventArgs e)=>ShowHardwareGuide();
     private void RefreshPlan_Click(object sender,RoutedEventArgs e)=>ShowHardwareGuide();
@@ -199,7 +196,7 @@ public partial class MainWindow
             if(root==null || !Path.IsPathFullyQualified(root) || root.StartsWith(@"\\")) return plan;
             var drive=new DriveInfo(root);
             if(drive.DriveType!=DriveType.Fixed) return plan;
-            return plan.FitStorage(drive.AvailableFreeSpace,language,_model!=null || _sleeping ? _settings.Speech : null,_installed);
+            return plan.FitStorage(drive.AvailableFreeSpace,_model!=null || _sleeping ? _settings.Speech : null,_installed);
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException) { return plan; }
     }
@@ -233,7 +230,7 @@ public partial class MainWindow
         MeetingAdvice.Visibility=plan.Blocker==null ? Visibility.Visible : Visibility.Collapsed;
         ReviewHost.IsEnabled=plan.Blocker==null;
         PlanReason.Text=plan.Blocker??plan.Reason;
-        if(plan.Blocker==null && (_settings.Parakeet || _settings.QwenAsr || _settings.CohereAsr))
+        if(plan.Blocker==null && MeetingModel!=null)
             PlanReason.Text+=" Replaces the separate meeting recognizer.";
         if(NoteStyle.SelectedIndex<0) PlanReason.Text+=" Select a recording preset before reviewing setup.";
         if(_testing!=null) return;
@@ -244,7 +241,7 @@ public partial class MainWindow
     }
 
     private string TimingLabel=>SpeechChoice.Find(_settings.Speech).Label.Split(" · ")[0]+
-        (PrimaryParakeet || _activeSpeech is not {Index:>=0} ? " (CPU)" : " (GPU)");
+        (Primary.Bundle!=null || _activeSpeech is not {Index:>=0} ? " (CPU)" : " (GPU)");
 
     private void StagePlan(PcPlan plan,LanguageGroup language)
     {
@@ -254,6 +251,7 @@ public partial class MainWindow
         TourSummary.SelectedItem=TourSummary.Items.Cast<SummaryOption>().First(o=>o.Choice==plan.Summary &&
             o.Excerpts==(plan.Summary==null));
         _tourLanguage=plan.Language(language,_settings.Language);
+        if(plan.Speech.Bundle==MeetingBundle.Cohere) TourCohereLanguage.SelectedValue=_tourLanguage;
     }
 
     private void RecommendTour_Click(object sender,RoutedEventArgs e)
@@ -313,7 +311,7 @@ public partial class MainWindow
         if(input.Length<32000) throw new InvalidDataException(missing);
         string key=Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(input.AsSpan())));
         var samples=input;
-        if(model is ParakeetSpeech)
+        if(model is ISpeechRecognizer)
         {
             samples=(float[])input.Clone();
             SpeechChunks.Normalize(samples);
@@ -330,9 +328,9 @@ public partial class MainWindow
                 words|=TranscriptClipboard.HasWords(text);
                 parts?.Add(text);
             }
-            if(model is ParakeetSpeech parakeet)
+            if(model is ISpeechRecognizer recognizer)
             {
-                foreach(var segment in await parakeet.Decode(samples,token)) Observe(segment.Text);
+                foreach(var segment in await recognizer.Decode(samples,token)) Observe(segment.Text);
             }
             else
             {
@@ -422,7 +420,7 @@ public partial class MainWindow
             _testing=null;
             button.Content=original;
             if(!_closing) SetStatus(SpeechReady?State.Ready:State.SetupError,SpeechReady?"Ready to dictate":"Check speech setup",
-                SpeedAdvice.Text==_sampleDescription ? "Speed test complete. See Recommend for my PC in Settings." : SpeedAdvice.Text);
+                SpeedAdvice.Text==_sampleDescription ? "Speed test complete. See Settings → Speech." : SpeedAdvice.Text);
         }
     }
 }

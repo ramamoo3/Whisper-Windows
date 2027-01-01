@@ -52,7 +52,7 @@ internal static class MeetingBookmarks
             host.Measure(size);
             host.Arrange(new Rect(size));
             host.UpdateLayout();
-            foreach(FrameworkElement element in new FrameworkElement[]{indicator.Stage,indicator.MarkButton,
+            foreach(FrameworkElement element in new FrameworkElement[]{indicator.Clock,indicator.MarkButton,
                 indicator.NoteButton,indicator.CaptionButton,indicator.Stop})
             {
                 var start=element.TranslatePoint(new Point(0,0),host);
@@ -60,7 +60,7 @@ internal static class MeetingBookmarks
                     start.Y<0 || start.Y+element.ActualHeight>size.Height)
                     throw new Exception("Control outside the recorder: "+element.Name);
             }
-            if(indicator.Stage.TranslatePoint(new Point(indicator.Stage.ActualWidth,0),indicator.MarkButton).X>0)
+            if(indicator.Clock.TranslatePoint(new Point(indicator.Clock.ActualWidth,0),indicator.MarkButton).X>0)
                 throw new Exception("Recorder status collides with bookmark");
             if(Environment.GetEnvironmentVariable("WHISPER_RENDER_BOOKMARKS")!="1") return;
             var image=new RenderTargetBitmap((int)size.Width*2,(int)size.Height*2,192,192,PixelFormats.Pbgra32);
@@ -75,6 +75,7 @@ internal static class MeetingBookmarks
         {
             indicator.SetTime("00:00:52");
             Inspect("compact");
+            var compact=new Size(indicator.Width,indicator.Height);
             Click(indicator.MarkButton);
             Click(indicator.NoteButton);
             Inspect("bookmark");
@@ -103,7 +104,7 @@ internal static class MeetingBookmarks
             personal=indicator.PersonalNotes();
             indicator.Processing("Transcribing","42%");
             Click(indicator.MarkButton);
-            check(indicator.Editor.Visibility==Visibility.Collapsed && indicator.Height==72 &&
+            check(indicator.Editor.Visibility==Visibility.Collapsed && indicator.Height==compact.Height && indicator.Width<compact.Width &&
                 indicator.MarkButton.Visibility==Visibility.Collapsed && personal==indicator.PersonalNotes(),
                 "processing closes the note editor and refuses new bookmarks");
         }

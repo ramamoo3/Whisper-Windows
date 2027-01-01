@@ -257,6 +257,7 @@ function Add-WhisperModels($Plan,[string]$Data) {
     if ($Plan.CustomModels) { $modelRoots += $Plan.CustomModels }
     $hashes = @{
         'ggml-large-v3-turbo-q5_0.bin'='394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'
+        'thewhisper-large-v3-turbo-q5_0.bin'='fee6d43e3197c50f5561dd01fac580cf4636f22da77139cdfdc3abffa27d89d3'
         'ggml-small.en.bin'='c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d'
         'ggml-base.en.bin'='a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002'
         'ggml-base.bin'='60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe'
@@ -272,6 +273,10 @@ function Add-WhisperModels($Plan,[string]$Data) {
     $qwenFiles=@{
         'Qwen3-ASR-1.7B-Q8_0.gguf'='cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d'
         'mmproj-Qwen3-ASR-1.7B-BF16.gguf'='bcce9cc8214aa8b853e379df109f9c809d65857e2f20e26603d600a89f0e0ec2'
+    }
+    $cohereLargeFiles=@{
+        'cohere-transcribe-2.0-Q8_0.gguf'='5f116bff673ecc27741874ee67d1a21e81afac19ea6bdf0444a49d91dbf1077b'
+        'mmproj-cohere-transcribe-2.0-Q8_0.gguf'='0e454afa0be67a1bd0b9bd9ee04ddd3edaec613a0ba709d0ef9b067000b94a7a'
     }
     $cohereFiles=@{
         'decoder.onnx'='0550d6079c2e8e8dcf459efc915d31592a711d627bf4e480d1ae7bb74d160a4f'
@@ -309,6 +314,7 @@ function Add-WhisperModels($Plan,[string]$Data) {
                 if ($modelName -match '^Parakeet-v3-q4(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$parakeetFiles }
                 elseif ($modelName -match '^Qwen3-ASR-1\.7B-Q8_0(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$qwenFiles }
                 elseif ($modelName -match '^Cohere-2-Nano-int8(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$cohereFiles }
+                elseif ($modelName -match '^Cohere-Transcribe-2-Q8_0(\.[a-f0-9]{32}\.download)?$') { $meetingFiles=$cohereLargeFiles }
                 else { continue }
                 Assert-WhisperPath $dir
                 $plan.ModelDirs+=$dir

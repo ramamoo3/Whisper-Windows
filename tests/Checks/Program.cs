@@ -30,6 +30,11 @@ if(args is ["--resampler"]) { ResamplerChecks.Run(Check); return; }
 if(args is ["--audio-files"]) { AudioFileChecks.Run(Check); return; }
 if(args is ["--speaker-regression"]) { await DiarizationUpgrade.PodcastRegression(Check); return; }
 if(args is ["--speaker-ci"]) { await DiarizationUpgrade.ReleaseAudio(Check); return; }
+if(args is ["--dictation-clips",var clipAudio,var clipCuts,var clipEngine])
+{
+    await LongCallChecks.Clips(Path.GetFullPath(clipAudio),Path.GetFullPath(clipCuts),clipEngine);
+    return;
+}
 if(args is ["--long-call",var recording,var speakerMode,var asrEngine])
 {
     await LongCallChecks.Run(Path.GetFullPath(recording),speakerMode,asrEngine);
@@ -333,6 +338,19 @@ if (args is ["--voices",var wave,var duration,var number,..])
     return;
 }
 
+if (args is ["--recorder"])
+{
+    MeetingBookmarks.Checks(Check);
+    RecorderSizeChecks.Run(Check);
+    return;
+}
+
+if (args is ["--bar-list"])
+{
+    BarListChecks.Run(Check);
+    return;
+}
+
 if (args is ["--indicator-preview"])
 {
     Exception? failure = null;
@@ -499,6 +517,7 @@ MainWindow.Portable.Read(nanoBackup).Apply(nanoSettings);
 Check(nanoSettings.CohereAsr && !nanoSettings.QwenAsr && !nanoSettings.Parakeet && nanoSettings.CohereLanguage=="fr",
     "restore a separate Cohere meeting engine with its own language");
 var oldMeeting=System.Text.Json.Nodes.JsonNode.Parse(backup)!.AsObject();
+oldMeeting.Remove("MeetingSpeech");
 oldMeeting.Remove("CohereAsr");
 oldMeeting.Remove("CohereLanguage");
 oldMeeting["Parakeet"]=true;
@@ -621,6 +640,7 @@ Check(SpeakerAnalysis.MatchWord(ranges,1,1.65)=="Speaker 1" && SpeakerAnalysis.M
     "resolve edge overlap only with a clear central voice");
 DiarizationUpgrade.Checks(Check);
 MeetingBookmarks.Checks(Check);
+RecorderSizeChecks.Run(Check);
 SnippetChecks.Run(Check);
 SummarySpeechChecks.Run(Check);
 ExportChecks.Run(Check);

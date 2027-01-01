@@ -12,10 +12,8 @@ namespace WhisperWindows;
 internal sealed record StoredModel(string Title, ModelFile[] Files, string? Bundle=null)
 {
     internal static readonly StoredModel[] Catalog=[
-        ..ModelFile.Speech.Select(f=>new StoredModel("Whisper "+f.Label.Split('·')[0].Trim(),[f])),
-        new("Parakeet v3 Q4",MeetingBundle.Parakeet.Files,MeetingBundle.Parakeet.Name),
-        new("Qwen3-ASR 1.7B",MeetingBundle.Qwen.Files,MeetingBundle.Qwen.Name),
-        new("Cohere Nano",MeetingBundle.Cohere.Files,MeetingBundle.Cohere.Name),
+        ..ModelFile.Whispers.Select(f=>new StoredModel(new SpeechChoice(f).Label.Split(" · ")[0],[f])),
+        ..MeetingBundle.All.Select(b=>new StoredModel(b.Label.Split(" · ")[0],b.Files,b.Name)),
         new("Fast speaker detection",[ModelFile.FastVoices]),
         new("Detailed speaker detection",[ModelFile.Voices])];
 
@@ -25,10 +23,7 @@ internal sealed record StoredModel(string Title, ModelFile[] Files, string? Bund
 
     internal bool InUse(MainWindow.UserSettings settings)
     {
-        if(Id==SpeechChoice.Find(settings.Speech).Name) return true;
-        if(Id==MeetingBundle.Parakeet.Name) return settings.Parakeet;
-        if(Id==MeetingBundle.Qwen.Name) return settings.QwenAsr;
-        if(Id==MeetingBundle.Cohere.Name) return settings.CohereAsr;
+        if(Id==SpeechChoice.Find(settings.Speech).Name || Id==settings.MeetingSpeech) return true;
         if(!settings.DetectSpeakers || settings.VoiceMode==3) return false;
         // Auto can use either embedding, including the fallback during recovery.
         return Id==ModelFile.FastVoices.Name && settings.VoiceMode!=2 ||

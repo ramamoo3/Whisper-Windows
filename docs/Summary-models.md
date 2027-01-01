@@ -1,6 +1,6 @@
 # Choose a local summarizer
 
-Whisper Windows 0.67.0 · [Meeting guide](Meetings.md) · [PC recommendations](Compatibility.md#recommend-for-my-pc)
+Whisper Windows 0.68.0 · [Meeting guide](Meetings.md) · [PC recommendations](Compatibility.md#recommend-for-my-pc)
 
 Open **Settings → Meetings & memos → Meeting summaries**. Choose how to turn an existing transcript into notes. Changing this setting does not change speech recognition or speaker labels.
 
@@ -12,7 +12,7 @@ Open **Settings → Meetings & memos → Meeting summaries**. Choose how to turn
 
 Select **Download & use** for new weights or **Apply** when the option needs no download. Check the removal notice before applying. In Settings, switching to another model, excerpts or transcript only can remove the previous verified summary model. Choosing excerpts in the setup tour keeps the installed model.
 
-**For a first test**, try Source excerpts. If you need a written recap, use **Record → Recommend for my PC** and review the suggested plan. The guide also changes speech and speaker choices. To change just the summary, use the setting above. Qwen3 4B Instruct 2507 is a reasonable first prose model when it fits. On a busy PC, excerpts leave more room for other work.
+**For a first test**, try Source excerpts. If you need a written recap, use **Settings → Speech → Recommend for my PC** and review the suggested plan. The guide also changes speech and speaker choices. To change just the summary, use the setting above. Qwen3 4B Instruct 2507 is a reasonable first prose model when it fits. On a busy PC, excerpts leave more room for other work.
 
 ## Available models
 
@@ -48,7 +48,7 @@ The transcript is saved before generation. **Skip summary** leaves the saved tex
 
 ## Downloads and privacy
 
-The app downloads selected weights from Hugging Face, verifies the expected size and SHA-256 and tries to load the replacement before switching. Leave space for both models. Cancelling the download keeps the current selection. Use **Settings → Storage & downloads → Speech, speakers and summaries → Change** to move managed models.
+The app downloads selected weights from Hugging Face, verifies the expected size and SHA-256 and tries to load the replacement before switching. Leave space for both models. Cancelling the download keeps the current selection. Use **Settings → Privacy & files → Downloaded models → Change…** to move managed models.
 
 Summaries run in the app's bundled llama.cpp process on this PC. The app passes transcript content to a local loopback endpoint, then closes the worker after use. Speaker labels can be replaced by IDs for generation, but the words themselves may contain sensitive information. Saved Markdown files are unencrypted. Keep confidential notes out of shared or synced folders.
 

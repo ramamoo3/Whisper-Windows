@@ -12,12 +12,16 @@ internal static class PcGuideChecks
         var shared=gpu with {Dedicated=false};
         PcPlan Balanced(SpeechDevice device,LanguageGroup language=LanguageGroup.Mixed,double ram=16,bool avx=true)=>
             PcPlan.Choose(device,ram,8,avx,language,Priority.Balanced);
-        check(Balanced(cpu,ram:3) is {Summary:null,Voice:1} tiny && tiny.Speech.Name=="ggml-tiny.bin","low RAM keeps multilingual coverage and avoids LLM");
-        check(Balanced(gpu).Speech.Name==ModelFile.Speech[0].Name &&
+        check(Balanced(cpu,ram:3) is {Summary:null,Voice:1} tiny && tiny.Speech.Name=="ggml-base.bin","low RAM keeps multilingual coverage and avoids LLM");
+        check(Balanced(gpu).Speech.Whisper==ModelFile.TheWhisper &&
             Balanced(shared).Speech.Name=="ggml-base.bin" && Balanced(gpu with { Available=1000000000 }).Speech.Name=="ggml-base.bin",
             "VRAM pressure and integrated graphics do not count as available dedicated memory");
-        check(Balanced(cpu,LanguageGroup.English).Speech.Whisper==null &&
-            Balanced(cpu,LanguageGroup.European,avx:false).Speech.Name=="ggml-base.bin","AVX2 guard on CPU Parakeet");
+        check(Balanced(cpu,LanguageGroup.English).Speech.Bundle==MeetingBundle.Cohere &&
+            Balanced(gpu,LanguageGroup.English).Speech.Bundle==MeetingBundle.Cohere &&
+            Balanced(cpu,LanguageGroup.European).Speech.Bundle==MeetingBundle.Parakeet &&
+            Balanced(cpu,LanguageGroup.English,avx:false).Speech.Name=="ggml-base.bin" &&
+            Balanced(cpu,LanguageGroup.European,avx:false).Speech.Name=="ggml-base.bin",
+            "English uses Nano, other European speech uses Parakeet, and both need AVX2");
         check(PcPlan.Group("es")==LanguageGroup.European && PcPlan.Group("hi")==LanguageGroup.Mixed &&
             PcPlan.Group("auto")==LanguageGroup.Mixed && PcPlan.Group("en")==LanguageGroup.English,"language routing");
         foreach(var priority in Enum.GetValues<Priority>())
@@ -29,14 +33,20 @@ internal static class PcGuideChecks
         }
         var slow=PcPlan.Choose(cpu,16,8,true,LanguageGroup.English,Priority.Balanced,"ggml-base.en.bin",.92);
         var fast=PcPlan.Choose(gpu,16,8,true,LanguageGroup.Mixed,Priority.Balanced,"ggml-base.bin",.12);
-        check(slow.Speech.Name!="ggml-base.en.bin" && fast.Speech.Name=="ggml-base.bin","real timings influence recommendations");
+        var slowLarge=PcPlan.Choose(gpu,16,8,true,LanguageGroup.Mixed,Priority.Balanced,ModelFile.TheWhisper.Name,.92);
+        var slowNano=PcPlan.Choose(cpu,16,8,true,LanguageGroup.English,Priority.Balanced,MeetingBundle.Cohere.Name,.92);
+        check(slow.Speech.Name=="ggml-base.en.bin" && slow.Reason.Contains("test again") && fast.Speech.Name=="ggml-base.bin" &&
+            slowLarge.Speech.Name=="ggml-base.bin" && slowNano.Speech.Bundle==MeetingBundle.Parakeet,"real timings influence recommendations");
+        check(PcPlan.Choose(gpu,16,8,true,LanguageGroup.Mixed,Priority.Balanced,ModelFile.Speech[1].Name,.1).Speech.Whisper==ModelFile.TheWhisper,
+            "a fast model that is no longer offered gives way to a listed one");
         var compact=PcPlan.Choose(gpu,32,16,true,LanguageGroup.English,Priority.Compact);
-        check(compact.Speech.Name=="ggml-tiny.en.bin" && compact.ModelBytes==77704715+29596979+5992913+2204103 &&
+        check(compact.Speech.Name=="ggml-base.bin" && compact.ModelBytes==147951465+29596979+5992913+2204103 &&
             compact.Summary==null,"compact budget includes voice detection, segmentation and speaker weights");
         var normal=Balanced(gpu);
-        check(normal.Summary!=null && normal.FitStorage(2_000_000_000,LanguageGroup.Mixed).Summary==null &&
-            normal.FitStorage(650_000_000,LanguageGroup.Mixed).Speech.Name=="ggml-tiny.bin" &&
-            normal.FitStorage(2_000_000_000,LanguageGroup.Mixed,installedSummary:normal.Summary)==normal,
+        check(normal.Summary!=null && normal.FitStorage(2_000_000_000).Summary==null &&
+            normal.FitStorage(700_000_000).Speech.Name=="ggml-base.bin" &&
+            normal.FitStorage(650_000_000).Blocker!=null &&
+            normal.FitStorage(2_000_000_000,installedSummary:normal.Summary)==normal,
             "free disk budget includes working space and reuses existing weights");
         check(Balanced(cpu).Summary==null && PcPlan.Choose(cpu,16,8,true,LanguageGroup.Mixed,Priority.Meetings).Summary!=null,
             "CPU defaults to fast local excerpts with opt-in AI summaries");
@@ -55,12 +65,12 @@ internal static class PcGuideChecks
         bool covered=true;
         foreach(var priority in Enum.GetValues<Priority>())
         foreach(var language in Enum.GetValues<LanguageGroup>())
-        foreach(var installed in SpeechChoice.All)
+        foreach(var installed in SpeechChoice.All.Concat(SpeechChoice.Retired))
         foreach(var speed in new[]{.1,.9})
         foreach(var device in new[]{cpu,gpu})
         {
             var model=PcPlan.Choose(device,16,8,true,language,priority,installed.Name,speed).Speech;
-            if(model.Whisper==null ? language==LanguageGroup.Mixed :
+            if(model.Bundle==MeetingBundle.Cohere ? language!=LanguageGroup.English : model.Whisper==null ? language==LanguageGroup.Mixed :
                 SpeechLanguage.EnglishOnly(model.Name) && language!=LanguageGroup.English) covered=false;
         }
         check(covered,"all priorities preserve requested language coverage across active models and timing results");
@@ -70,14 +80,14 @@ internal static class PcGuideChecks
             Detailed(3_000_000_000).Summary==LocalSummary.Downloads[0] && Detailed(2_000_000_000).Summary==null,
             "GPU recommendations preserve tier minimums plus at least 1 GB of headroom beyond the file");
 
-        var tinyDisk=normal.FitStorage(650_000_000,LanguageGroup.Mixed,installedSummary:normal.Summary);
-        check(tinyDisk is {Blocker:null,Summary:null} && tinyDisk.Speech.Name=="ggml-tiny.bin" &&
-            tinyDisk.RequiredBytes(null,normal.Summary)<=650_000_000 &&
-            normal.FitStorage(730_000_000,LanguageGroup.Mixed).Speech.Name=="ggml-base.bin",
+        var tinyDisk=normal.FitStorage(700_000_000,installedSummary:normal.Summary);
+        check(tinyDisk is {Blocker:null,Summary:null} && tinyDisk.Speech.Name=="ggml-base.bin" &&
+            tinyDisk.RequiredBytes(null,normal.Summary)<=700_000_000 &&
+            normal.FitStorage(730_000_000).Speech.Name=="ggml-base.bin",
             "partial reuse does not mask space needed by replacement speech weights");
-        check(normal.FitStorage(550_000_000,LanguageGroup.Mixed,normal.Speech.Name,normal.Summary)==normal &&
-            normal.FitStorage(550_000_000,LanguageGroup.Mixed,installedSummary:normal.Summary).Blocker!=null &&
-            normal.FitStorage(0,LanguageGroup.Mixed,normal.Speech.Name,normal.Summary).Blocker!=null,
+        check(normal.FitStorage(550_000_000,normal.Speech.Name,normal.Summary)==normal &&
+            normal.FitStorage(550_000_000,installedSummary:normal.Summary).Blocker!=null &&
+            normal.FitStorage(0,normal.Speech.Name,normal.Summary).Blocker!=null,
             "even cached weights require working space and infeasible setups do not proceed");
         var timing=new SpeechTiming(10,24,1,"clip");
         var comparison=timing.Compare("CPU",timing with {Repeat=.5},"GPU");
@@ -108,7 +118,7 @@ internal static class PcGuideChecks
             window.Dispatcher.InvokeAsync(async ()=>
             {
                 var root=Directory.CreateTempSubdirectory("PcGuide-");
-                var model=ModelFile.Speech[5];
+                var model=ModelFile.Speech[4];
                 string copy=Path.Combine(root.FullName,model.Name);
                 try
                 {
@@ -120,11 +130,13 @@ internal static class PcGuideChecks
                     settings.Folder=root.FullName;
                     settings.CohereAsr=true;
                     settings.TourSeen=true;
-                    Click(window.OpenAdvisor);
+                    window.SettingsNavButton.IsChecked=true;
+                    Click(window.GoSpeechPanel);
+                    window.HardwareGuide.IsExpanded=true;
                     window.PlanLanguage.SelectedIndex=0;
                     window.PlanGoal.SelectedIndex=3;
                     Click(window.ReviewPlan);
-                    if(window.TourModel.SelectedItem is not SpeechChoice {Name:"ggml-tiny.bin"} ||
+                    if(window.TourModel.SelectedItem is not SpeechChoice {Name:"ggml-base.bin"} ||
                         window.TourSummary.SelectedIndex!=1) throw new Exception("Unexpected models");
                     Click(window.TourNext);
                     await (Task)Field("_setupTask")!;

@@ -14,7 +14,6 @@ public partial class MainWindow
     private CancellationTokenSource? _search;
     private CancellationTokenSource? _previewLoad;
     private readonly List<Task> _saveTasks = [];
-    private string PrivateReady => $"Active · {_settings.Summary}";
 
     private void NoteToolbar_SizeChanged(object sender,SizeChangedEventArgs e)
     {
@@ -48,8 +47,7 @@ public partial class MainWindow
         Theme.SelectedItem = _settings.Appearance;
         HardwareGuide.IsExpanded=false;
         ShowHardwareGuide();
-        SpeechPicker.ItemsSource = SpeechChoice.All;
-        SpeechPicker.SelectedItem = SpeechChoice.Find(_settings.Speech);
+        ShowSpeechChoice(Primary);
         InitSummaries();
     }
 
@@ -110,14 +108,6 @@ public partial class MainWindow
 
     private void ConfirmCancel_Click(object sender,RoutedEventArgs e)=>_answer?.TrySetResult(false);
     private void ConfirmAccept_Click(object sender,RoutedEventArgs e)=>_answer?.TrySetResult(true);
-
-    private void Help_Click(object sender,RoutedEventArgs e)
-    {
-        bool show=AnalysisTip.Visibility!=Visibility.Visible;
-        AnalysisTip.Text=AnalysisHelp.Tag.ToString();
-        AnalysisTip.Visibility=show ? Visibility.Visible : Visibility.Collapsed;
-        if(show) AnalysisTip.BringIntoView();
-    }
 
     private void Preferences_Click(object sender,RoutedEventArgs e)
     {
@@ -183,8 +173,8 @@ public partial class MainWindow
     }
 
     private (Button Link,StackPanel Panel)[] SettingGroups=>[
-        (GoSpeechPanel,SpeechPanel),(GoMeetingPanel,MeetingPanel),(GoDictationPanel,DictationPanel),(GoPerformancePanel,PerformancePanel),
-        (GoPrivacyPanel,PrivacyPanel),(GoStoragePanel,StoragePanel),(GoAppearancePanel,AppearancePanel),(GoGeneralPanel,GeneralPanel)];
+        (GoSpeechPanel,SpeechPanel),(GoShortcutsPanel,ShortcutsPanel),(GoDictationPanel,DictationPanel),(GoMeetingPanel,MeetingPanel),
+        (GoAppearancePanel,AppearancePanel),(GoPrivacyPanel,PrivacyPanel),(GoGeneralPanel,GeneralPanel)];
     private Button? _previousSetting;
     private Dictionary<Button,string>? _settingLabels;
 
@@ -203,13 +193,20 @@ public partial class MainWindow
 
     private void SettingsLink_Click(object sender,RoutedEventArgs e)=>OpenSettingsGroup((Button)sender);
 
+    private void ChangeKeys_Click(object sender,RoutedEventArgs e)
+    {
+        SetActivePage(true);
+        OpenSettingsGroup(GoShortcutsPanel);
+    }
+
     internal void OpenSettingsGroup(Button? link=null)
     {
+        CancelShortcutChange();
         foreach(var row in SettingGroups)
             row.Panel.Visibility=row.Link==link ? Visibility.Visible : Visibility.Collapsed;
-        SettingsIndex.Visibility=FindSettings.Visibility=link==null?Visibility.Visible:Visibility.Collapsed;
-        BackSettings.Visibility=SettingsHeading.Visibility=link==null?Visibility.Collapsed:Visibility.Visible;
-        SettingsHeading.Text=link?.Content?.ToString()??"";
+        SettingsIndex.Visibility=link==null?Visibility.Visible:Visibility.Collapsed;
+        BackSettings.Visibility=link==null?Visibility.Collapsed:Visibility.Visible;
+        PageTitle.Text=link?.Content?.ToString()??"Settings";
         if(link!=null) _previousSetting=link;
         if(link==GoPrivacyPanel) UsageToggle.IsChecked=_settings.CountUsage;
         if(link==GoSpeechPanel) ShowHardwareGuide();
@@ -229,6 +226,8 @@ public partial class MainWindow
         if(SettingsIndex==null) return;
         string[] terms=SettingsQuery.Text.Split(' ',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
         SettingsPlaceholder.Visibility=SettingsQuery.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
+        // The search box stays on screen inside a group. Typing there goes back to the list.
+        if(terms.Length>0 && SettingsIndex.Visibility!=Visibility.Visible) OpenSettingsGroup();
         int visible=0;
         var labels=_settingLabels??=SettingGroups.ToDictionary(row=>row.Link,row=>string.Join(' ',VisibleLabels(row.Panel).Distinct()));
         foreach(var (link,_) in SettingGroups)
@@ -239,9 +238,6 @@ public partial class MainWindow
             if(show) visible++;
         }
         SettingsEmpty.Visibility=visible==0?Visibility.Visible:Visibility.Collapsed;
-        SettingsEmpty.Text=terms.Any(t=>t.Length>=3 && ("shortcuts".StartsWith(t,StringComparison.OrdinalIgnoreCase) ||
-            "hotkeys".StartsWith(t,StringComparison.OrdinalIgnoreCase) || "keyboard".StartsWith(t,StringComparison.OrdinalIgnoreCase)))
-            ? "Change your keys under Shortcuts at the bottom left." : "No matching settings. Try another word.";
         SettingsPage.ScrollToTop();
     }
 
@@ -318,8 +314,6 @@ public partial class MainWindow
         var options=Suggestions.Items.Cast<SummaryOption>();
         var active=ActiveSummaryChoice;
         Suggestions.SelectedItem=options.First(x=>x.Choice==active && x.Excerpts==_settings.Excerpts);
-        Advice.Text=_settings.Excerpts ? "Active · Source excerpts" : _installed!=null ? PrivateReady :
-            _settings.Summary!=null ? "Choose a new local model below." : "Active · Transcript only";
         ShowSuggestion();
     }
 
@@ -334,26 +328,20 @@ public partial class MainWindow
         var model=option.Choice;
         GetSummary.Content=!DifferentSummary ? "In use" : model!=null && model!=_installed ? "Download & use" : "Apply";
         GetSummary.IsEnabled=DifferentSummary && _state is State.Ready or State.SetupError;
+        // The list already names the choice in use, so repeat it only while another one is selected.
+        bool missing=!_settings.Excerpts && _installed==null && _settings.Summary!=null;
+        Advice.Text=missing ? "The previous summary model is missing. Choose another one." : !DifferentSummary ? "" :
+            "In use now · "+(_settings.Excerpts ? "Source excerpts" : _installed!=null ? _settings.Summary : "Transcript only");
         var free=Notes.FreeGB();
         SuggestionDetail.Text=model==null ? (option.Excerpts ? "Save timestamped quotes without AI." : "Save only the transcript.") :
             $"{model.Description} {(model.Fits(free)?"Likely to fit":"Low memory")} · {model.EstimatedGB:0.0} GB estimated, {free:0.0} GB available.";
         InstallHint.ToolTip=DownloadHint;
         InstallHint.Text=DifferentSummary && _installed!=null ? "Applying this choice removes the previous summary model after setup succeeds." :
-            model==null ? "Balanced choice · "+(BalancedSummary()?.Name.Replace("llama.cpp · ","")??"Source excerpts") : "";
+            model==null ? "Suggested for this PC · "+(BalancedSummary()?.Name.Replace("llama.cpp · ","")??"Source excerpts") : "";
     }
 
-    private string AsrAdvice(int choice)
-    {
-        string detail=choice switch {
-            1=>"25 European languages · CPU · 698 MB.",
-            2=>"30 languages + 22 Chinese dialects · 2.8 GB · chunk timing.",
-            3=>"Choose the audio language · 14 languages · 518 MB · chunk timing.",
-            _=>"One speech model for dictation, captions and transcripts."
-        };
-        if(choice==0) return detail;
-        if(choice==1 && PrimaryParakeet) return "Dictation, captions and meetings share one Parakeet model.";
-        return detail;
-    }
+    private string AsrAdvice(MeetingChoice choice)=>choice.Bundle!=null && choice.Bundle==Primary.Bundle
+        ? "Dictation, captions and meetings share this model. "+choice.Hint : choice.Hint;
 
     private SpeechDevice? _setupDevice;
     private SpeechDevice? SummaryDevice => _activeSpeech ?? _setupDevice;
@@ -468,7 +456,7 @@ public partial class MainWindow
     {
         CancelShortcutChange();
         HomePage.Visibility = SettingsPage.Visibility = Visibility.Collapsed;
-        DictionaryPage.Visibility=KeysPage.Visibility=DocsPage.Visibility=AnalyticsPage.Visibility=Visibility.Collapsed;
+        DictionaryPage.Visibility=DocsPage.Visibility=AnalyticsPage.Visibility=Visibility.Collapsed;
         bool history=sender==HistoryNav;
         _search?.Cancel();
         Files.ItemsSource=null;

@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Media = System.Windows.Media;
-using RadioButton = System.Windows.Controls.RadioButton;
 
 namespace WhisperWindows;
 
@@ -21,25 +20,24 @@ public partial class MainWindow
     private OverlayStyle _overlayStyle = OverlayStyle.Studio;
     private OverlayPosition _overlayPosition = OverlayPosition.Caret;
     private bool _initializingVisuals;
-    private FeedbackTheme _lastGalleryTheme = (FeedbackTheme)(-1);
-    private bool _lastGalleryLight;
-    private bool _lastGalleryHc;
+    // Set while the pointer is over an entry in an open list. Shown in the
+    // preview only, never saved or used for a real recording.
+    private OverlayStyle? _hoverStyle;
+    private string? _hoverIndicator;
+    private string? _hoverProcessing;
+    private FeedbackTheme? _hoverTheme;
     private bool _previewIsLight;
     private bool _previewHc;
     private int _lastIndSec = -1;
-    private bool? _lastSampleListen;
     private bool? _lastIndListen;
     private Media.Brush _previewDotListen = Media.Brushes.Tomato;
     private Media.Brush _previewDotProcess = Media.Brushes.DeepSkyBlue;
 
-    private static readonly Media.Brush LightThumbWash = MakeRadialWash(0xDC, 0xF8, 0xFA, 0xFF, .25);
-    private static readonly Media.Brush DarkThumbWash = MakeRadialWash(0xDC, 0x16, 0x18, 0x24, .25);
     private static readonly Media.Brush LightPreviewWash = MakeRadialWash(0xC4, 0xFA, 0xF8, 0xFF, .18);
     private static readonly Media.Brush DarkPreviewWash = MakeRadialWash(0xCB, 0x14, 0x12, 0x20, .18);
 
-    private const string SampleHelp = "App window and meeting stage.";
-    private const string IndicatorHelp = "Preview indicator only.";
-
+    internal static readonly string[] OverlayStyleNames = Enum.GetNames<OverlayStyle>();
+    internal static readonly string[] OverlayPositionNames = ["Near the text box", "Follow the cursor", "Bottom center"];
     internal static readonly string[] ThemeNames = ["Default", "Snow Globe", "Aurora", "Cyberpunk", "Psychedelic", "Point Cloud", "The OG"];
     internal static readonly string[] IndicatorThemeNames = ["Match app", "Default", "Snow Globe", "Aurora", "Cyberpunk", "Psychedelic", "Point Cloud", "The OG"];
     internal static readonly string[] ProcessingThemeNames = ["Match style", "Default dots", "Snow Globe", "Aurora", "Cyberpunk", "Psychedelic", "Point Cloud", "The OG"];
@@ -78,11 +76,67 @@ public partial class MainWindow
     internal static string IndicatorThemeFromIndex(int index) =>
         index <= 0 ? "Match" : ((FeedbackTheme)Math.Clamp(index - 1, 0, ThemeNames.Length - 1)).ToString();
 
-    private FeedbackTheme EffectiveIndicatorTheme =>
-        _indicatorThemeSetting == "Match" ? _preset : ParseAnimation(_indicatorThemeSetting);
+    private FeedbackTheme IndicatorThemeFor(string name) => name == "Match" ? _preset : ParseAnimation(name);
+    private static FeedbackTheme? ProcessingThemeFor(string name) => name == "Match" ? null : ParseAnimation(name);
+    private FeedbackTheme EffectiveIndicatorTheme => IndicatorThemeFor(_indicatorThemeSetting);
+    private FeedbackTheme? EffectiveProcessingOverride => ProcessingThemeFor(_processingThemeSetting);
+    private OverlayStyle ShownStyle => _hoverStyle ?? _overlayStyle;
+    private FeedbackTheme ShownIndicatorTheme => IndicatorThemeFor(_hoverIndicator ?? _indicatorThemeSetting);
+    private FeedbackTheme? ShownProcessing => ProcessingThemeFor(_hoverProcessing ?? _processingThemeSetting);
 
-    private FeedbackTheme? EffectiveProcessingOverride =>
-        _processingThemeSetting == "Match" ? null : ParseAnimation(_processingThemeSetting);
+    // Report the entry under the pointer or keyboard highlight while a list is
+    // open, and null once it closes.
+    private static void WatchHover(System.Windows.Controls.ComboBox picker, Action<int?> show)
+    {
+        int? last = null;
+        void Track(object source)
+        {
+            if (!picker.IsDropDownOpen || source is not DependencyObject element ||
+                ItemsControl.ContainerFromElement(picker, element) is not ComboBoxItem row) return;
+            int index = picker.ItemContainerGenerator.IndexFromContainer(row);
+            if (index >= 0 && index != last) show(last = index);
+        }
+        picker.AddHandler(MouseMoveEvent, new System.Windows.Input.MouseEventHandler((_, e) => Track(e.OriginalSource)), true);
+        picker.AddHandler(GotKeyboardFocusEvent, new System.Windows.Input.KeyboardFocusChangedEventHandler((_, e) => Track(e.OriginalSource)), true);
+        picker.DropDownClosed += (_, _) => { if (last != null) show(last = null); };
+    }
+
+    internal void HoverStyle(int? index)
+    {
+        _hoverStyle = index is { } i ? (OverlayStyle)i : null;
+        RefreshBarPreview(false, index != null);
+    }
+
+    private void RefreshBarPreview(bool processingOnly, bool play)
+    {
+        _indicatorSampleTime.Reset();
+        _previewProcessingOnly = false;
+        ApplyOverlaySettings();
+        if (play && !_layoutOnly) PreviewIndicator(processingOnly);
+    }
+
+    private void HoverTheme(int? index)
+    {
+        _hoverTheme = index is { } i ? (FeedbackTheme)i : null;
+        _sampleTime.Reset();
+        ShowSampleArt();
+        if (index != null && !_layoutOnly) PreviewAnimation();
+    }
+
+    private void ShowSampleArt()
+    {
+        var theme = _hoverTheme ?? _preset;
+        bool hc = SystemParameters.HighContrast;
+        SampleArtFrame.Background = hc ? System.Windows.SystemColors.WindowBrush
+            : theme != FeedbackTheme.Default ? FeedbackPalette.For(theme).Panel(false, 224)
+            : FeedbackPalette.Paint(_previewIsLight ? 0xe9eef6 : 0x10131d, 232);
+        SampleArtFrame.BorderThickness = new Thickness(hc ? 1 : 0.75);
+        SampleArtFrame.BorderBrush = hc ? System.Windows.SystemColors.WindowTextBrush
+            : theme != FeedbackTheme.Default ? FeedbackPalette.Paint(FeedbackPalette.For(theme).First, 24)
+            : FeedbackPalette.Paint(_previewIsLight ? 0x162036 : 0xffffff, 14);
+        SampleArt.Preset = theme;
+        SeedRibbon(SampleArt, 11, 0.07, 0.17, 0.65, 0.78);
+    }
 
     internal static OverlayStyle ParseOverlayStyle(string? name) =>
         Enum.TryParse<OverlayStyle>(name, out var choice) && Enum.IsDefined(choice) ? choice : OverlayStyle.Studio;
@@ -104,9 +158,23 @@ public partial class MainWindow
         IndicatorThemeChoice.SelectedIndex = IndicatorThemeIndex(_indicatorThemeSetting);
         ProcessingThemeChoice.ItemsSource = ProcessingThemeNames;
         ProcessingThemeChoice.SelectedIndex = IndicatorThemeIndex(_processingThemeSetting);
+        OverlayStyleChoice.ItemsSource = OverlayStyleNames;
         SetOverlayStyleSelection(_overlayStyle);
+        OverlayPositionChoice.ItemsSource = OverlayPositionNames;
         SetOverlayPositionSelection(_overlayPosition);
         _initializingVisuals = false;
+        WatchHover(AnimationChoice, HoverTheme);
+        WatchHover(OverlayStyleChoice, HoverStyle);
+        WatchHover(IndicatorThemeChoice, index =>
+        {
+            _hoverIndicator = index is { } i ? IndicatorThemeFromIndex(i) : null;
+            RefreshBarPreview(false, index != null);
+        });
+        WatchHover(ProcessingThemeChoice, index =>
+        {
+            _hoverProcessing = index is { } i ? IndicatorThemeFromIndex(i) : null;
+            RefreshBarPreview(true, index != null);
+        });
 
         ApplyAnimation();
 
@@ -117,9 +185,26 @@ public partial class MainWindow
         Activity.IsVisibleChanged += (_, _) => DrawFeedback();
         SampleArt.IsVisibleChanged += (_, _) => DrawFeedback();
         OverlayPreviewFrame.IsVisibleChanged += (_, _) => DrawFeedback();
-        OverlayStyleChoice.IsVisibleChanged += (_, _) =>
+        OverlayStyleChoice.SelectionChanged += (_, _) =>
         {
-            if (OverlayStyleChoice.IsVisible) UpdateGallery();
+            if (_initializingVisuals || OverlayStyleChoice.SelectedIndex < 0) return;
+            _indicatorSampleTime.Reset();
+            _previewProcessingOnly = false;
+            _overlayStyle = (OverlayStyle)OverlayStyleChoice.SelectedIndex;
+            ApplyOverlaySettings();
+            if (_loadingPreferences || layoutOnly) return;
+            PreviewIndicator();
+            _settings.OverlayStyle = _overlayStyle.ToString();
+            SaveSettings();
+        };
+        OverlayPositionChoice.SelectionChanged += (_, _) =>
+        {
+            if (_initializingVisuals || OverlayPositionChoice.SelectedIndex < 0) return;
+            _overlayPosition = (OverlayPosition)OverlayPositionChoice.SelectedIndex;
+            ApplyOverlaySettings();
+            if (_loadingPreferences || layoutOnly) return;
+            _settings.OverlayPosition = _overlayPosition.ToString();
+            SaveSettings();
         };
         IndicatorThemeChoice.SelectionChanged += (_, _) =>
         {
@@ -160,165 +245,63 @@ public partial class MainWindow
     internal void SetOverlayStyleSelection(OverlayStyle style)
     {
         _overlayStyle = style;
-        if ((int)style >= 0 && (int)style < OverlayStyleChoice.Children.Count &&
-            OverlayStyleChoice.Children[(int)style] is RadioButton tile)
-            tile.IsChecked = true;
+        OverlayStyleChoice.SelectedIndex = (int)style;
     }
 
     internal void SetOverlayPositionSelection(OverlayPosition position)
     {
         _overlayPosition = position;
-        if ((int)position >= 0 && (int)position < OverlayPositionChoice.Children.Count &&
-            OverlayPositionChoice.Children[(int)position] is RadioButton tile)
-            tile.IsChecked = true;
-    }
-
-    private void OverlayStyleTile_Checked(object sender, RoutedEventArgs e)
-    {
-        if (_initializingVisuals || sender is not RadioButton tile) return;
-        int index = OverlayStyleChoice.Children.IndexOf(tile);
-        if (index < 0) return;
-        _indicatorSampleTime.Reset();
-        _previewProcessingOnly = false;
-        _overlayStyle = (OverlayStyle)index;
-        ApplyOverlaySettings();
-        if (_loadingPreferences || _layoutOnly) return;
-        PreviewIndicator();
-        _settings.OverlayStyle = _overlayStyle.ToString();
-        SaveSettings();
-    }
-
-    private void OverlayPositionTile_Checked(object sender, RoutedEventArgs e)
-    {
-        if (_initializingVisuals || sender is not RadioButton tile) return;
-        int index = OverlayPositionChoice.Children.IndexOf(tile);
-        if (index < 0) return;
-        _overlayPosition = (OverlayPosition)index;
-        ApplyOverlaySettings();
-        if (_loadingPreferences || _layoutOnly) return;
-        _settings.OverlayPosition = _overlayPosition.ToString();
-        SaveSettings();
+        OverlayPositionChoice.SelectedIndex = (int)position;
     }
 
     private void ApplyOverlaySettings()
     {
         if (OverlayPreviewFrame == null) return;
-        var indicatorTheme = EffectiveIndicatorTheme;
-        var procOverride = EffectiveProcessingOverride;
-        _overlay.IndicatorTheme = indicatorTheme;
-        _overlay.ProcessingOverride = procOverride;
+        var indicatorTheme = ShownIndicatorTheme;
+        var style = ShownStyle;
+        _overlay.IndicatorTheme = EffectiveIndicatorTheme;
+        _overlay.ProcessingOverride = EffectiveProcessingOverride;
         _overlay.PositionMode = _overlayPosition;
         _overlay.StylePreset = _overlayStyle;
 
         bool hc = SystemParameters.HighContrast;
         bool light = TryFindResource("TextFillColorPrimaryBrush") is Media.SolidColorBrush ink && ink.Color.R < 128;
-        bool custom = OverlayVisual.IsCustom(_overlayStyle);
+        bool custom = OverlayVisual.IsCustom(style);
         _previewIsLight = light;
         _previewHc = hc;
         _previewDotListen = indicatorTheme != FeedbackTheme.Default ? FeedbackPalette.Paint(FeedbackPalette.For(indicatorTheme).First) : FeedbackPalette.Paint(0xec484e);
         _previewDotProcess = indicatorTheme != FeedbackTheme.Default ? FeedbackPalette.Paint(FeedbackPalette.For(indicatorTheme).Last) : Media.Brushes.DeepSkyBlue;
 
-        SampleArtFrame.Background = hc ? System.Windows.SystemColors.WindowBrush
-            : _preset != FeedbackTheme.Default ? FeedbackPalette.For(_preset).Panel(false, 224)
-            : FeedbackPalette.Paint(light ? 0xe9eef6 : 0x10131d, 232);
-        SampleArtFrame.BorderThickness = new Thickness(hc ? 1 : 0.75);
-        SampleArtFrame.BorderBrush = hc ? System.Windows.SystemColors.WindowTextBrush
-            : _preset != FeedbackTheme.Default ? FeedbackPalette.Paint(FeedbackPalette.For(_preset).First, 24)
-            : FeedbackPalette.Paint(light ? 0x162036 : 0xffffff, 14);
+        if (!_sampleTime.IsRunning) ShowSampleArt();
 
-        // Defer styling all seven thumbnails at tray startup. Offscreen WPF
-        // checks still need the fully populated gallery without showing a HWND.
-        if (_layoutOnly || OverlayStyleChoice.IsVisible) UpdateGallery();
-
-        var (w, h, r) = RecordingOverlay.DimensionsFor(_overlayStyle);
+        var (w, h, r) = RecordingOverlay.DimensionsFor(style);
         OverlayPreviewFrame.Width = w;
         OverlayPreviewFrame.Height = h;
         OverlayPreviewFrame.CornerRadius = new CornerRadius(r);
         OverlayPreviewCustom.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
-        if (custom) RecordingOverlay.LayoutProcessRibbon(OverlayPreviewProcessRibbon, _overlayStyle);
+        if (custom) RecordingOverlay.LayoutProcessRibbon(OverlayPreviewProcessRibbon, style);
         else OverlayPreviewProcessRibbon.Visibility = Visibility.Collapsed;
         OverlayPreviewClassic.Visibility = custom ? Visibility.Collapsed : Visibility.Visible;
-        OverlayPreviewClassic.Margin = _overlayStyle == OverlayStyle.Classic ? new Thickness(10, 0, 10, 0) : new Thickness(0);
-        OverlayPreviewDot.Visibility = _overlayStyle == OverlayStyle.Classic ? Visibility.Visible : Visibility.Collapsed;
+        OverlayPreviewClassic.Margin = style == OverlayStyle.Classic ? new Thickness(10, 0, 10, 0) : new Thickness(0);
+        OverlayPreviewDot.Visibility = style == OverlayStyle.Classic ? Visibility.Visible : Visibility.Collapsed;
         OverlayPreviewDot.Margin = new Thickness(0);
-        OverlayPreviewTextCol.Width = new GridLength(_overlayStyle == OverlayStyle.Classic ? 52 : 0);
-        OverlayPreviewDotCol.Width = new GridLength(_overlayStyle == OverlayStyle.Classic ? 11 : 0);
-        OverlayPreviewRibbon.Margin = _overlayStyle == OverlayStyle.Classic ? new Thickness(2, 4, 0, 4) : new Thickness(3, 1, 3, 1);
-        System.Windows.Controls.Grid.SetColumn(OverlayPreviewTextHost, _overlayStyle == OverlayStyle.Classic ? 2 : 0);
-        System.Windows.Controls.Grid.SetColumnSpan(OverlayPreviewTextHost, _overlayStyle == OverlayStyle.Classic ? 1 : 3);
-        OverlayPreviewWash.Visibility = _overlayStyle == OverlayStyle.Frosted ? Visibility.Visible : Visibility.Collapsed;
-        OverlayPreviewSheen.Visibility = _overlayStyle == OverlayStyle.Frosted && !hc ? Visibility.Visible : Visibility.Collapsed;
-        OverlayPreviewTime.FontSize = _overlayStyle == OverlayStyle.Classic ? 11.5 : 10.5;
+        OverlayPreviewTextCol.Width = new GridLength(style == OverlayStyle.Classic ? 52 : 0);
+        OverlayPreviewDotCol.Width = new GridLength(style == OverlayStyle.Classic ? 11 : 0);
+        OverlayPreviewRibbon.Margin = style == OverlayStyle.Classic ? new Thickness(2, 4, 0, 4) : new Thickness(3, 1, 3, 1);
+        System.Windows.Controls.Grid.SetColumn(OverlayPreviewTextHost, style == OverlayStyle.Classic ? 2 : 0);
+        System.Windows.Controls.Grid.SetColumnSpan(OverlayPreviewTextHost, style == OverlayStyle.Classic ? 1 : 3);
+        OverlayPreviewWash.Visibility = style == OverlayStyle.Frosted ? Visibility.Visible : Visibility.Collapsed;
+        OverlayPreviewSheen.Visibility = style == OverlayStyle.Frosted && !hc ? Visibility.Visible : Visibility.Collapsed;
+        OverlayPreviewTime.FontSize = style == OverlayStyle.Classic ? 11.5 : 10.5;
         OverlayPreviewRibbon.Preset = indicatorTheme;
-        OverlayPreviewRibbon.LightTheme = light && (_overlayStyle == OverlayStyle.Frosted || indicatorTheme == FeedbackTheme.Default);
+        OverlayPreviewRibbon.LightTheme = light && (style == OverlayStyle.Frosted || indicatorTheme == FeedbackTheme.Default);
         if (!_indicatorSampleTime.IsRunning) ResetOverlayPreviewVisual(light, hc, custom, indicatorTheme);
         OverlayPreviewHint.Text = _overlayPosition switch
         {
-            OverlayPosition.Caret => "Anchors right under your active text box or cursor across all monitors.",
-            OverlayPosition.Cursor => "Follows your mouse pointer smoothly across all monitors.",
-            _ => "Fixed at the bottom center of your primary display."
+            OverlayPosition.Caret => "Opens under the text box you are typing in, on any screen.",
+            OverlayPosition.Cursor => "Follows your mouse pointer, on any screen.",
+            _ => "Stays at the bottom center of your main screen."
         };
-    }
-
-    private void UpdateGallery()
-    {
-        var theme = EffectiveIndicatorTheme;
-        if (_lastGalleryTheme != theme || _lastGalleryLight != _previewIsLight || _lastGalleryHc != _previewHc)
-            RefreshStyleGallery(_previewIsLight, _previewHc, theme);
-    }
-
-    private void RefreshStyleGallery(bool light, bool hc, FeedbackTheme indicatorTheme)
-    {
-        if (ThumbStudio == null) return;
-        _lastGalleryTheme = indicatorTheme;
-        _lastGalleryLight = light;
-        _lastGalleryHc = hc;
-
-        bool themed = indicatorTheme != FeedbackTheme.Default && !hc;
-        var colors = FeedbackPalette.For(indicatorTheme);
-
-        bool frostedDarkGlass = light && !hc && indicatorTheme is not (FeedbackTheme.Default or FeedbackTheme.TheOG);
-        ThumbFrosted.Background = hc ? System.Windows.SystemColors.WindowBrush
-            : frostedDarkGlass ? colors.Panel(false, 220)
-            : FeedbackPalette.Paint(light ? 0xf2f5fb : 0x161820, light ? (byte)216 : (byte)212);
-        ThumbFrosted.BorderThickness = new Thickness(hc ? 1 : 0.75);
-        ThumbFrosted.BorderBrush = hc ? System.Windows.SystemColors.WindowTextBrush
-            : themed ? FeedbackPalette.Paint(colors.First, 26)
-            : FeedbackPalette.Paint(light ? 0x162036 : 0xffffff, 16);
-        ThumbFrostedText.Foreground = hc ? System.Windows.SystemColors.WindowTextBrush
-            : frostedDarkGlass || !light ? Media.Brushes.White : FeedbackPalette.Paint(0x161b2a);
-        ThumbFrostedWash.Fill = hc ? System.Windows.SystemColors.WindowBrush
-            : frostedDarkGlass || !light ? DarkThumbWash : LightThumbWash;
-        ThumbFrostedRibbon.Preset = indicatorTheme;
-        ThumbFrostedRibbon.LightTheme = light && !frostedDarkGlass && indicatorTheme == FeedbackTheme.Default;
-        SeedRibbon(ThumbFrostedRibbon, 8, 0.08, 0.24, 0.56, 0.72);
-
-        ThumbClassic.Background = hc ? System.Windows.SystemColors.WindowBrush
-            : themed ? colors.Panel(false, 228)
-            : FeedbackPalette.Paint(light ? 0xf5f7fb : 0x11131a, 228);
-        ThumbClassic.BorderThickness = new Thickness(hc ? 1 : 0.75);
-        ThumbClassic.BorderBrush = hc ? System.Windows.SystemColors.WindowTextBrush
-            : themed ? FeedbackPalette.Paint(colors.First, 26)
-            : FeedbackPalette.Paint(light ? 0x162036 : 0xffffff, 16);
-        ThumbClassicText.Foreground = hc ? System.Windows.SystemColors.WindowTextBrush
-            : themed || !light ? Media.Brushes.White : FeedbackPalette.Paint(0x161b2a);
-        ThumbClassicDot.Fill = hc ? System.Windows.SystemColors.HighlightBrush : _previewDotListen;
-        ThumbClassicRibbon.Preset = indicatorTheme;
-        ThumbClassicRibbon.LightTheme = light && indicatorTheme == FeedbackTheme.Default;
-        SeedRibbon(ThumbClassicRibbon, 8, 0.08, 0.22, 0.58, 0.72);
-
-        foreach (var (vis, style) in new[]
-        {
-            (ThumbStudio, OverlayStyle.Studio), (ThumbHalo, OverlayStyle.Halo), (ThumbIsland, OverlayStyle.Island),
-            (ThumbHelix, OverlayStyle.Helix), (ThumbStream, OverlayStyle.Stream)
-        })
-        {
-            vis.StylePreset = style;
-            vis.ThemePreset = indicatorTheme;
-            vis.LightTheme = light;
-            double sec = style is OverlayStyle.Helix or OverlayStyle.Stream ? 1.35 : 14;
-            vis.SetPreviewState(RibbonPhase.Listening, sec, sec, 0.62, "", false, RecordingLimit.TotalSeconds);
-        }
     }
 
     private void ResetOverlayPreviewVisual(bool light, bool hc, bool custom, FeedbackTheme indicatorTheme)
@@ -329,14 +312,14 @@ public partial class MainWindow
         {
             OverlayPreviewFrame.Background = Media.Brushes.Transparent;
             OverlayPreviewFrame.BorderThickness = new Thickness(0);
-            OverlayPreviewCustom.StylePreset = _overlayStyle;
+            OverlayPreviewCustom.StylePreset = ShownStyle;
             OverlayPreviewCustom.ThemePreset = indicatorTheme;
             OverlayPreviewCustom.LightTheme = light;
             OverlayPreviewCustom.SetPreviewState(RibbonPhase.Listening, 14, 14, 0.62, "", false, RecordingLimit.TotalSeconds);
             return;
         }
 
-        if (_overlayStyle == OverlayStyle.Frosted)
+        if (ShownStyle == OverlayStyle.Frosted)
         {
             bool darkGlass = light && !hc && indicatorTheme is not (FeedbackTheme.Default or FeedbackTheme.TheOG);
             OverlayPreviewFrame.Background = hc ? System.Windows.SystemColors.WindowBrush
@@ -367,7 +350,7 @@ public partial class MainWindow
         }
         OverlayPreviewTime.Text = "00:14";
         OverlayPreviewRibbon.Preset = indicatorTheme;
-        OverlayPreviewRibbon.LightTheme = light && (_overlayStyle == OverlayStyle.Frosted || indicatorTheme == FeedbackTheme.Default);
+        OverlayPreviewRibbon.LightTheme = light && (ShownStyle == OverlayStyle.Frosted || indicatorTheme == FeedbackTheme.Default);
         SeedRibbon(OverlayPreviewRibbon, 9, 0.07, 0.2, 0.58, 0.72);
     }
 
@@ -381,8 +364,7 @@ public partial class MainWindow
 
     private void ApplyAnimation(bool triggerDraw = true)
     {
-        HeroArt.Preset = SampleArt.Preset = ActivityArt.Preset = _preset;
-        SeedRibbon(SampleArt, 11, 0.07, 0.17, 0.65, 0.78);
+        HeroArt.Preset = ActivityArt.Preset = _preset;
         ApplyGlass();
         HeroArt.Update(RibbonPhase.Listening, .8, .46, false);
         Activity.Visibility = HasActivity ? Visibility.Visible : Visibility.Collapsed;
@@ -405,12 +387,11 @@ public partial class MainWindow
         DrawFeedback();
     }
 
-    private void PreviewAnimation_Click(object sender, RoutedEventArgs e) => PreviewAnimation();
-    private void PreviewIndicator_Click(object sender, RoutedEventArgs e) => PreviewIndicator();
+    private void PreviewAnimation_Hover(object sender, System.Windows.Input.MouseEventArgs e) { if (!_sampleTime.IsRunning) PreviewAnimation(); }
+    private void PreviewIndicator_Hover(object sender, System.Windows.Input.MouseEventArgs e) { if (!_indicatorSampleTime.IsRunning) PreviewIndicator(); }
 
     private void PreviewAnimation()
     {
-        _lastSampleListen = null;
         _sampleTime.Restart();
         DrawFeedback();
     }
@@ -448,18 +429,11 @@ public partial class MainWindow
             if (!visible || !OnScreen(SampleArt, SettingsPage) || preview >= 5 || !motion)
             {
                 _sampleTime.Reset();
-                _lastSampleListen = null;
-                SampleArt.Update(RibbonPhase.Listening, 0, .35, false);
-                SampleHint.Text = SampleHelp;
+                ShowSampleArt();
             }
             else
             {
                 bool listen = preview < 2.7;
-                if (_lastSampleListen != listen)
-                {
-                    _lastSampleListen = listen;
-                    SampleHint.Text = listen ? "Preview · Recording" : "Preview · Transcribing";
-                }
                 SampleArt.Update(listen ? RibbonPhase.Listening : RibbonPhase.Processing,
                     listen ? preview : preview - 2.7, .12 + .74 * Math.Pow(Math.Sin(preview * 5), 2), true);
             }
@@ -468,9 +442,10 @@ public partial class MainWindow
         double indPreview = _indicatorSampleTime.Elapsed.TotalSeconds;
         if (_indicatorSampleTime.IsRunning)
         {
-            var indicatorTheme = EffectiveIndicatorTheme;
-            var procOverride = EffectiveProcessingOverride;
-            bool customOverlay = OverlayVisual.IsCustom(_overlayStyle);
+            var indicatorTheme = ShownIndicatorTheme;
+            var procOverride = ShownProcessing;
+            var style = ShownStyle;
+            bool customOverlay = OverlayVisual.IsCustom(style);
             double duration = _previewProcessingOnly ? 3.6 : 5.0;
             if (!visible || !OnScreen(OverlayPreviewFrame, SettingsPage) || indPreview >= duration || !motion)
             {
@@ -478,7 +453,6 @@ public partial class MainWindow
                 _previewProcessingOnly = false;
                 _lastIndSec = -1;
                 _lastIndListen = null;
-                IndicatorHint.Text = IndicatorHelp;
                 ResetOverlayPreviewVisual(_previewIsLight, _previewHc, customOverlay, indicatorTheme);
             }
             else
@@ -488,7 +462,6 @@ public partial class MainWindow
                 if (_lastIndListen != listen)
                 {
                     _lastIndListen = listen;
-                    IndicatorHint.Text = listen ? "Preview · Listening" : "Preview · Transcribing";
                     if (!customOverlay)
                     {
                         OverlayPreviewDot.Fill = listen ? _previewDotListen : _previewDotProcess;
@@ -500,9 +473,9 @@ public partial class MainWindow
                     bool useExternal = !listen && procOverride.HasValue && !_previewHc;
                     OverlayPreviewCustom.ExternalProcessingVisual = useExternal;
                     OverlayPreviewCustom.ThemePreset = indicatorTheme;
-                    string status = listen || _overlayStyle is OverlayStyle.Helix or OverlayStyle.Stream
+                    string status = listen || style is OverlayStyle.Helix or OverlayStyle.Stream
                         ? ""
-                        : (_overlayStyle == OverlayStyle.Halo ? "Working…" : "Transcribing");
+                        : (style == OverlayStyle.Halo ? "Working…" : "Transcribing");
                     OverlayPreviewCustom.SetPreviewState(
                         listen ? RibbonPhase.Listening : RibbonPhase.Processing,
                         listen ? 14 + indPreview : phaseSec,
@@ -513,7 +486,7 @@ public partial class MainWindow
                         RecordingLimit.TotalSeconds);
                     if (useExternal)
                     {
-                        RecordingOverlay.LayoutProcessRibbon(OverlayPreviewProcessRibbon, _overlayStyle);
+                        RecordingOverlay.LayoutProcessRibbon(OverlayPreviewProcessRibbon, style);
                         OverlayPreviewProcessRibbon.Preset = procOverride!.Value;
                         OverlayPreviewProcessRibbon.LightTheme = false;
                         OverlayPreviewProcessRibbon.Visibility = Visibility.Visible;
@@ -534,7 +507,7 @@ public partial class MainWindow
                     }
                     var activePreset = !listen && procOverride is { } pt ? pt : indicatorTheme;
                     OverlayPreviewRibbon.Preset = activePreset;
-                    if (_overlayStyle == OverlayStyle.Frosted && _previewIsLight && !_previewHc)
+                    if (style == OverlayStyle.Frosted && _previewIsLight && !_previewHc)
                     {
                         bool darkGlass = activePreset is not (FeedbackTheme.Default or FeedbackTheme.TheOG);
                         OverlayPreviewRibbon.LightTheme = !darkGlass;
@@ -549,7 +522,7 @@ public partial class MainWindow
                     }
                     else
                     {
-                        OverlayPreviewRibbon.LightTheme = _previewIsLight && (_overlayStyle == OverlayStyle.Frosted || indicatorTheme == FeedbackTheme.Default);
+                        OverlayPreviewRibbon.LightTheme = _previewIsLight && (style == OverlayStyle.Frosted || indicatorTheme == FeedbackTheme.Default);
                     }
                     OverlayPreviewRibbon.Update(listen ? RibbonPhase.Listening : RibbonPhase.Processing,
                         phaseSec, .15 + .72 * Math.Pow(Math.Sin(indPreview * 5), 2), true);
@@ -613,11 +586,12 @@ public partial class MeetingIndicator
         if (show != (MeetingArt.Visibility == Visibility.Visible))
         {
             MeetingArt.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            LightHost.Width = show ? 48 : 28;
+            LightHost.Width = show ? 46 : 24;
             Halo.Visibility = show || _processing ? Visibility.Collapsed : Visibility.Visible;
-            StageIcon.Visibility = !show && _processing ? Visibility.Visible : Visibility.Collapsed;
+            ShowStageIcon();
             RedDot.HorizontalAlignment = show ? System.Windows.HorizontalAlignment.Right : System.Windows.HorizontalAlignment.Center;
             RedDot.VerticalAlignment = show ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+            Fit();
         }
         if (!show) return;
         MeetingArt.Update(_processing ? RibbonPhase.Processing : RibbonPhase.Listening, seconds, level, motion);

@@ -10,7 +10,7 @@ Once the speech model is ready, choose how you want to use the recording. No cal
 
 - **Capture a thought.** Choose **Voice memo**, speak, then stop. Only the microphone is recorded. You'll find the note in **Library** with a microphone icon. Choose **⋯ → Edit title…** to give it a searchable title. Search for **voice memo** to see all memos. This uses your dictation model and skips speaker analysis. Your meeting preset stays unchanged. When summaries are enabled, you get quick excerpts. If you have a local AI model, use **Summarize** later for a longer draft.
 - **Dictate into an app.** Put the cursor in a text field, hold **Win + Ctrl + .**, speak and release. For a draft in Whisper Windows, enable **Live preview** and choose **Record here**. A six-second window refreshes about every two seconds on a fast PC. Only the final pass copies or pastes. Try **Dictionary → Voice snippets** for reusable replies. Speak the entire trigger, such as “insert my office hours,” by itself.
-- **Run a meeting.** Ask everyone before recording. Check the **Preset**, audio sources and speaker setting on Record. Press **Win + Ctrl + ,** or **Record meeting**. On the timer, **CC** opens live captions. Bookmark an important moment or enter a timestamped comment under **Notes**. Press the shortcut again to stop.
+- **Run a meeting.** Ask everyone before recording. Check the **Preset**, audio sources and **Speakers** on Record. Press **Win + Ctrl + ,** or **Record meeting**. On the timer, **CC** opens live captions. Bookmark an important moment or enter a timestamped comment under **Notes**. Press the shortcut again to stop.
 
 ## From a meeting to a recap
 
@@ -33,20 +33,19 @@ Once the speech model is ready, choose how you want to use the recording. No cal
 
 ## Find a setting
 
-![Eight searchable categories of Windows settings](images/v065-settings.png)
+![Seven searchable groups of settings](images/v065-settings.png)
 
 Use **Ctrl+F** in Settings and type a term such as “GPU”, “speaker”, “Cohere” or “remove model”. Press **Enter** for the first match. Click an **ⓘ** for a short explanation. **Alt+Left** returns to the index.
 
 | Where | What to choose |
 | --- | --- |
-| Speech & language | Choose the microphone, primary speech model and spoken language. Automatic detection is useful with mixed languages. |
-| Meetings & memos | Choose the final meeting recognizer, turn speaker labels on or off, set an automatic stop time and choose the summary mode. |
-| Dictation & text | Set typing, spoken lists, formatting, editing and cleanup. |
-| Performance | Pick a device and an idle timeout. New profiles release the speech model after five minutes of inactivity. Older profiles keep their setting. **Always ready** keeps the model loaded. Launch at sign-in can defer model loading until needed. |
-| Privacy | Choose history, activity counts and screen sharing behavior. |
-| Storage & downloads | Expand **Downloaded speech models**, select an inactive speech or speaker model and choose **Remove…**. The app verifies the files before deleting them. It protects active models. Auto speaker mode can use either speaker model. Select one to release the other. |
-| Appearance | Choose colors, recorder theme, style and position. |
-| General & updates | Manage launch at sign-in, the tour, settings backups, update checks, diagnostics and uninstall. |
+| Speech | Choose the microphone, spoken language and speech models for dictation and meetings. **Recommend for my PC** suggests a setup. Pick a processing device and when to free memory. New profiles release the speech model after five minutes of inactivity. Older profiles keep their setting. **Always ready** keeps the model loaded. |
+| Shortcuts | Change the keys for dictation and meetings. |
+| Dictation | Set typing, auto-save, spoken lists, formatting, editing and cleanup. |
+| Meetings & memos | Turn speaker labels on or off, set an automatic stop time and choose the summary mode. |
+| Appearance | Choose color mode, app theme and the style, colors and position of the dictation bar. Open a list and point at an entry to preview it. |
+| Privacy & files | Choose screen sharing behavior, activity counts and folders. To remove a download, expand **Manage speech models**, select an inactive speech or speaker model and choose **Remove…**. The app verifies the files before deleting them. It protects active models. Auto speaker mode can use either speaker model. Select one to release the other. |
+| App & updates | Manage launch at sign-in, which can defer model loading until needed, the tour, settings backups, update checks, diagnostics and uninstall. |
 
 Switching between Whisper downloads already removes the previous verified Whisper file on success. Summary weights are managed separately. Removing a model leaves notes intact. Reusing it later requires downloading it again.
 
@@ -54,20 +53,20 @@ Switching between Whisper downloads already removes the previous verified Whispe
 
 ![PC recommendations in a CPU-only test window](images/v065-guide.png)
 
-Select **Record → Recommend for my PC**. Choose your language coverage and priority. **Review setup** shows the proposed changes. **Cancel** leaves settings alone. The example above uses a CPU-only test window.
+Select **Settings → Speech → Recommend for my PC**. Choose your language coverage and priority. **Review setup** shows the proposed changes. **Cancel** leaves settings alone. The example above uses a CPU-only test window.
 
 The guide checks the active device, available dedicated GPU memory, free RAM, processor count, AVX2 support and space on a fixed local model drive. It can drop AI notes, select smaller speech weights or block setup to leave a 500 MB working reserve. Model size includes voice activity detection and speaker models. Existing downloads can reduce transfer size. The app verifies hashes before use.
 
 | Priority | Behavior |
 | --- | --- |
-| Balanced | Prefer Turbo with enough GPU headroom. Consider CPU Parakeet for compatible languages and multilingual Base or Tiny on smaller PCs. Keep a compatible model that is already fast. With less than 3.5 GB available dedicated graphics memory, choose source excerpts. |
-| Quick dictation | Favor Parakeet or a smaller Whisper model, Fast speakers and excerpts. |
+| Balanced | Prefer Cohere Nano for English. For other languages, prefer TheWhisper with enough GPU headroom, CPU Parakeet for compatible languages and Whisper Base on smaller PCs. Keep a compatible model that is already fast. With less than 3.5 GB available dedicated graphics memory, choose source excerpts. |
+| Quick dictation | Favor Cohere Nano, Parakeet or Whisper Base, Fast speakers and excerpts. |
 | Detailed meetings | Prefer Detailed speakers with at least 8 GB free RAM and eight logical processors. Consider local AI notes within the memory budget, including CPU generation. |
-| Small downloads | Choose Tiny, Fast speakers and excerpts. Select English only explicitly for English-only weights. |
+| Small downloads | Choose Whisper Base, Fast speakers and excerpts. |
 
 **Quick test** silently synthesizes 21 English words with a Windows desktop voice. It measures two passes and counts word edits on the repeat. **Test with audio file** measures speed on up to 12 seconds of your own audio without scoring words. Both test the active primary recognizer. Reload time appears separately when needed. Switch engines and test the same clip again to compare with the previous result. Only repeat speed affects the recommendation. Measurements stay in memory. With local counting enabled, the guide can also use the median of up to five recent eligible dictations when at least three are available.
 
-One recognizer serves all modes by default. Applying a PC recommendation returns to this shared setup. To try a separate recognizer for completed recordings, choose **Settings → Meetings & memos → Meetings and imports → Cohere Transcribe 2 Nano**. Choose **Audio language** before recording or importing. Allow an initial 518 MB download. Memos, live captions and dictation keep using the primary model.
+One recognizer serves all modes by default. Applying a PC recommendation returns to this shared setup. To try a separate recognizer for completed recordings, choose **Settings → Speech → Meetings and imports → Cohere Transcribe 2**. Allow an initial 2.27 GB download. Cohere Transcribe 2 Nano is smaller at 518 MB, runs on CPU and needs you to choose **Audio language** before recording or importing. Memos, live captions and dictation keep using the primary model.
 
 ![Choosing French audio for a final transcript using Cohere Nano](images/v065-cohere.png)
 
@@ -88,17 +87,17 @@ One recognizer serves all modes by default. Applying a PC recommendation returns
 | [Granola's meeting notes workflow](https://www.granola.ai/blog/ai-meeting-notes-human-in-loop) and [Meetily](https://github.com/Zackriya-Solutions/meetily) | Let the user mark moments and add personal notes during recording. Keep comments distinct from AI claims and link generated facts to the transcript. |
 | [Handy](https://github.com/cjpais/Handy) and [OpenWhispr](https://github.com/OpenWhispr/openwhispr) | Keep hotkey dictation fast, expose local model choices and give users a way to time the actual installed engine. |
 | [Buzz](https://github.com/chidiwilliams/buzz) and [WhisperX](https://github.com/m-bain/whisperX) | Search by speaker and words, support common subtitle exports, and use timing overlaps for word attribution. |
-| [Microsoft's progressive disclosure guidance](https://learn.microsoft.com/en-us/windows/desktop/uxguide/ctrl-progressive-disclosure-controls) and [Windows SAPI](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee125639%28v%3Dvs.85%29) | Put recommendations on Record, leave overrides in Settings, and keep voice and speed choices next to playback. |
+| [Microsoft's progressive disclosure guidance](https://learn.microsoft.com/en-us/windows/desktop/uxguide/ctrl-progressive-disclosure-controls) and [Windows SAPI](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee125639%28v%3Dvs.85%29) | Group settings by task, keep recommendations next to the speech models, and keep voice and speed choices next to playback. |
 
 ## Model review
 
-[Whisper Turbo](https://huggingface.co/openai/whisper-large-v3-turbo) remains the broad-coverage GPU choice. The new [multilingual Base and Tiny weights](https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1) fill a CPU gap. Both files were downloaded and checked against the pinned sizes and SHA-256 digests. [NVIDIA Parakeet v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) supports 25 European languages. Its word timings help assign turns. [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) remains an optional final recognizer for 30 languages and 22 Chinese dialects. Its chunk timestamps have different limitations. The 4B Qwen model used for notes is a separate text model.
+[TheWhisper Large V3 Turbo](https://huggingface.co/TheStageAI/thewhisper-large-v3-turbo) is the default for dictation. It covers 39 languages, and made fewer mistakes than [Whisper Turbo](https://huggingface.co/openai/whisper-large-v3-turbo) in the [English test](Benchmarks.md#newer-speech-models). Whisper Turbo and the small [multilingual Base weights](https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1) stay for languages the others don't cover. [NVIDIA Parakeet v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) supports 25 European languages. Its word timings help assign turns. [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) is no longer offered for new setups. It made more mistakes than both Cohere models in the same test. The Qwen models used for notes are separate text models.
 
-[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) has 2 billion parameters. Its [Nano sibling](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) has 450 million. Both official models support language detection and word alignment. Whisper Windows uses the [community INT8 Nano conversion](https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8) with the existing sherpa-onnx 2.0.4 CPU runtime. This keeps the download smaller and avoids adding another model server. The app checks the seven [pinned files](https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8/tree/9bff1a1247b6d156ed361deecbebbc644faeba79) including license and notice.
+[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) has 2 billion parameters. Its [Nano sibling](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) has 450 million. Both official models support language detection and word alignment. The larger one runs on the bundled llama.cpp server from [ggml-org's Q8_0 conversion](https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF/tree/b26fe47af11efd31155c56ae45299a56840fcfb8), with language detection but without word times. For Nano, Whisper Windows uses the [community INT8 conversion](https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8) with the existing sherpa-onnx 2.0.4 CPU runtime. This keeps the download smaller and avoids adding another model server. The app checks the seven [pinned files](https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8/tree/9bff1a1247b6d156ed361deecbebbc644faeba79) including license and notice.
 
-The conversion needs an explicit language. It has no word timestamps. Whisper Windows splits at speaker changes and reports chunk times. The [decoder limits tokens per second](https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/sherpa-onnx/csrc/offline-cohere-transcribe-greedy-search-decoder.cc). If it hits the limit the app can retry once with padded audio. Check dense speech for missing endings. Only English accuracy was tested locally.
+The Nano conversion needs an explicit language. It has no word timestamps. Whisper Windows splits at speaker changes and reports chunk times. The [decoder limits tokens per second](https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/sherpa-onnx/csrc/offline-cohere-transcribe-greedy-search-decoder.cc). If it hits the limit the app can retry once with padded audio. Check dense speech for missing endings. Only English accuracy was tested locally.
 
-The most relevant streaming candidates are [NVIDIA Nemotron Labs Unified ASR](https://huggingface.co/nvidia/nemotron-labs-unified-asr-0.6b), which supports offline and streaming inference across 25 European languages, and [Mistral Voxtral Mini Realtime](https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602). Other candidates include [TranscribePsy2](https://huggingface.co/blog/qvac/transcribepsy2), [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) and [pyannote Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1). These and the full Cohere model were researched only. Published results on other hardware and corpora cannot predict Windows cold starts, memory use or speaker errors on a real call.
+The most relevant streaming candidates are [NVIDIA Nemotron Labs Unified ASR](https://huggingface.co/nvidia/nemotron-labs-unified-asr-0.6b), which supports offline and streaming inference across 25 European languages, and [Mistral Voxtral Mini Realtime](https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602). Other candidates include [TranscribePsy2](https://huggingface.co/blog/qvac/transcribepsy2), [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) and [pyannote Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1). These were researched only. The newer [Parakeet Ultra](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8) was tested and left out because it did not beat Parakeet v3 on the same call. Published results on other hardware and corpora cannot predict Windows cold starts, memory use or speaker errors on a real call.
 
 ### Same audio, five local recognizers
 
@@ -147,7 +146,7 @@ Build `tests/Checks` in Release using the .NET 10 SDK on Windows x64. Run Checks
 
 Preview 3 adds `--quick-test`, `--pc-quick-ui`, `--screen-privacy`, `--standby-model .local-build/pc-guide-models`, `--gpu-standby` and `--gpu-startup`. Run the GPU startup check twice in fresh processes with the opt-out set and then unset. For standby, sample Windows GPU Process Memory → Dedicated Usage for the test PID during each phase.
 
-For `--cohere`, place the seven pinned files in `.local-build/w3/Cohere-2-Nano-int8`. The test also needs the Parakeet and VAD fixtures there, plus CAM++ and segmentation under `local-data/Models`. Use `--compare-asr` to include Tiny, Base and Turbo with CPU inference. Turbo is read from `local-data/Models`. The `--cohere-workflow` check uses temporary copies and shows the processing bar while importing the fixture.
+For `--cohere`, place the seven pinned files in `.local-build/w3/Cohere-2-Nano-int8`. The test also needs the Parakeet and VAD fixtures there, plus CAM++ and segmentation under `local-data/Models`. Use `--compare-asr` to include Tiny, Base and Turbo with CPU inference. Turbo is read from `local-data/Models`. Set `WHISPER_TEST_MODELS` to an installed model folder for `--cohere-workflow`. It links those files into a temporary folder on the same drive, then dictates, imports the fixture with each model and switches between them.
 
 Native tests require the ignored project fixtures. Place verified multilingual Base and Tiny files in `.local-build/pc-guide-models`. Use `--pc-plan`, `--pc-speed`, `--preview-audio` and `--memo-replay` with the existing two-speaker WAV and Parakeet bundle. Set `WHISPER_VERIFY_HANDOFF=1` for the additional automatic handoff test with `--avx2-gate`. See [speaker and speech checks](Wave3-validation.md) and [local summary checks](Wave2-validation.md) for further fixture details.
 

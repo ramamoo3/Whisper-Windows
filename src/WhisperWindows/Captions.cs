@@ -307,8 +307,9 @@ public partial class MainWindow
                         // packets at all. Pad that word instead of skipping it.
                         if(audio.Length<6400) Array.Resize(ref audio,6400);
                         SpeechChunks.Normalize(audio);
-                        if(model is ParakeetSpeech parakeet)
-                            text=string.Join(" ",(await parakeet.Decode(PreviewSignal.PadParakeet(audio),token)).Select(s=>s.Text));
+                        if(model is ISpeechRecognizer recognizer)
+                            text=string.Join(" ",(await recognizer.Decode(
+                                model is ParakeetSpeech ? PreviewSignal.PadParakeet(audio) : audio,token)).Select(s=>s.Text));
                         else
                             await foreach(var segment in processor!.ProcessAsync(audio,token))
                                 text+=" "+segment.Text.Trim();
@@ -319,7 +320,7 @@ public partial class MainWindow
                         if(++slow>=2)
                         {
                             session.EnableCaptions(false);
-                            await panel.Dispatcher.InvokeAsync(()=>{ if(!token.IsCancellationRequested) panel.Publish("Captions paused because this model cannot keep up. Recording continues. Try a smaller model in Recommend for my PC."); });
+                            await panel.Dispatcher.InvokeAsync(()=>{ if(!token.IsCancellationRequested) panel.Publish("Captions paused because this model cannot keep up. Recording continues. Try a smaller model in Settings → Speech."); });
                             return;
                         }
                     }

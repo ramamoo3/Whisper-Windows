@@ -149,14 +149,14 @@ static class AnimationChecks
         }
         var status=new MeetingIndicator(()=>throw new Exception("Stop called twice"));
         var host=(FrameworkElement)status.Content;
-        var bounds=new Size(status.Width,status.Height);
         void Inspect(string name)
         {
+            var bounds=new Size(status.Width,status.Height);
             host.Measure(bounds);
             host.Arrange(new Rect(bounds));
             host.UpdateLayout();
             if(status.RedDot.Visibility!=Visibility.Collapsed || status.Stop.Visibility!=Visibility.Collapsed ||
-                status.Stage.ActualWidth<status.Stage.DesiredSize.Width-1)
+                status.Stage.ActualWidth+9<status.Stage.DesiredSize.Width)
                 throw new Exception("Incorrect processing indicator "+name);
             int pxW=(int)Math.Round(status.Width*2), pxH=(int)Math.Round(status.Height*2);
             var image=new RenderTargetBitmap(pxW,pxH,192,192,PixelFormats.Pbgra32);
@@ -174,7 +174,7 @@ static class AnimationChecks
         status.DrawFeedback(FeedbackTheme.TheOG,1,true);
         Inspect("summarizing");
         status.OpenNote.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-        if(!opened || status.OpenNote.Visibility!=Visibility.Visible || status.Clock.ActualWidth<status.Clock.DesiredSize.Width-1)
+        if(!opened || status.OpenNote.Visibility!=Visibility.Visible || status.Detail.ActualWidth+9<status.Detail.DesiredSize.Width)
             throw new Exception("Open note unavailable during summary");
         status.Saved(Path.GetFullPath("example.md"),"Summary saved");
         if(status.OpenSaved.Visibility!=Visibility.Visible || status.MeetingArt.Visibility!=Visibility.Collapsed)

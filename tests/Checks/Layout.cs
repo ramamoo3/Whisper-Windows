@@ -87,6 +87,15 @@ static class Layout
                 var entry=(MainWindow.Entry)window.Files.SelectedItem;
                 Click(window.ReviewSpeakers);
                 await Until(()=>window.ReviewTurns.Items.Count==4,"Missing speaker rows");
+                // Saving must stay off until the editor holds the text now on disk. Otherwise a quick
+                // second edit is refused as if another app had changed the note.
+                int early=0,ready=0;
+                var shown=typeof(MainWindow).GetField("_reviewSnapshot",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+                window.ApplyLabel.IsEnabledChanged+=(_,e)=>
+                {
+                    if(e.NewValue is not true || shown.GetValue(window) is not string text) return;
+                    if(text==File.ReadAllText(file)) ready++; else early++;
+                };
                 window.ReviewTurns.SelectedIndex=2;
                 if(window.AllTurns.IsChecked==true) throw new Exception("Unexpected bulk scope");
                 window.AllTurns.IsChecked=true;
@@ -128,6 +137,7 @@ static class Layout
                 if(File.ReadAllText(file)!=one) throw new Exception("Library redo did not restore single turn");
                 Click(window.UndoSpeaker);
                 await Until(()=>window.ApplyLabel.IsEnabled,"Library second undo stalled");
+                if(early!=0 || ready<5) throw new Exception($"Speaker editing was offered before the saved text was shown ({early} early, {ready} ready)");
                 Console.WriteLine("PASS default individual Library assignment, exact undo and redo");
                 window.AllTurns.IsChecked=true;
                 window.SpeakerName.Text="Rae";
@@ -313,11 +323,13 @@ static class Layout
                 if(settings.Spellings["desine"]!="design") throw new Exception("Dictionary did not learn");
                 await SnippetChecks.CheckEditor(window, settings);
                 window.HomeNavButton.IsChecked=true;
-                Click(window.OpenAdvisor);
+                window.SettingsNavButton.IsChecked=true;
+                Click(window.GoSpeechPanel);
+                window.HardwareGuide.IsExpanded=true;
                 window.PlanLanguage.SelectedIndex=1;
                 window.PlanGoal.SelectedIndex=3;
                 Click(window.ReviewPlan);
-                if(window.Tour.Visibility!=Visibility.Visible || window.TourModel.SelectedItem is not SpeechChoice {Name:"ggml-tiny.en.bin"} ||
+                if(window.Tour.Visibility!=Visibility.Visible || window.TourModel.SelectedItem is not SpeechChoice {Name:"ggml-base.bin"} ||
                     window.TourAsr.SelectedIndex!=0 || window.TourVoice.SelectedIndex!=1 || !window.TourNotice.Text.Contains("Source excerpts"))
                     throw new Exception("Review did not stage local choices");
                 Click(window.SkipTour);
@@ -430,9 +442,16 @@ static class Layout
             if(window.VoiceLimit.SelectedIndex!=2) throw new Exception("Preset limit lost after mode change");
             window.VoiceLimit.SelectedIndex=0;
             window.NoteStyle.SelectedIndex=originalPreset;
-            if(window.PrivacyQuick.TranslatePoint(new Point(),content).Y<window.SettingsNavButton.TranslatePoint(new Point(),content).Y+
-                window.SettingsNavButton.ActualHeight-1 || window.DocsNav.ActualHeight<24)
-                throw new Exception($"Sidebar buttons clipped at {size}");
+            FrameworkElement[] sidebar=[window.HomeNavButton,window.HistoryNav,window.LibraryNav,window.DictionaryNav,window.AnalyticsNav,
+                window.SettingsNavButton,window.PrivacyQuick,window.DocsNav,window.VersionText];
+            double below=0;
+            foreach(var entry in sidebar)
+            {
+                double top=entry.TranslatePoint(new Point(),content).Y;
+                if(top<below-1 || entry!=window.VersionText && entry.ActualHeight<24 || top+entry.ActualHeight>size.Height+1)
+                    throw new Exception($"Sidebar entry {entry.Name} clipped at {size}");
+                below=top+entry.ActualHeight;
+            }
             window.SkipHistory.IsChecked=true;
             window.LivePreview.IsChecked=true;
             window.DraftPanel.Visibility=Visibility.Visible;
@@ -452,10 +471,6 @@ static class Layout
                 throw new Exception("Record headers differ");
             if(Math.Abs(window.HotkeyHint.ActualHeight-window.MeetingHint.ActualHeight)>1)
                 throw new Exception("Misaligned dictation controls");
-            window.AnalysisHelp.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-            if(window.AnalysisTip.Visibility!=Visibility.Visible) throw new Exception("Missing inline help");
-            Render("tip");
-            window.AnalysisHelp.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             foreach(var preset in Enum.GetValues<FeedbackTheme>().Skip(1))
             {
                 window.AnimationChoice.SelectedIndex=(int)preset;
@@ -501,11 +516,10 @@ static class Layout
             if(window.Stage.Visibility==Visibility.Visible || window.LeftWave.Visibility!=Visibility.Visible ||
                 window.MeetingAction.Visibility!=Visibility.Visible || window.MeetingToggle.Width!=80)
                 throw new Exception("Default recorder not restored");
-            var pickers=new[]{window.NoteStyle,window.VoiceLimit,window.VoiceMode};
+            FrameworkElement[] pickers=[window.NoteStyle,window.VoiceLimit];
             var bounds=pickers.Select(p=>new Rect(p.TranslatePoint(new Point(),window.MeetingOptions),p.RenderSize)).ToArray();
             if(bounds.Max(r=>r.Top)-bounds.Min(r=>r.Top)>1 || bounds.First().Left<0 ||
-                bounds.Last().Right>window.MeetingOptions.ActualWidth || bounds[0].Right>bounds[1].Left ||
-                bounds[1].Right>bounds[2].Left || window.MeetingOptions.ActualHeight>80)
+                bounds.Last().Right>window.MeetingOptions.ActualWidth || bounds[0].Right>bounds[1].Left || window.MeetingOptions.ActualHeight>80)
                 throw new Exception($"Meeting options misaligned at {size} · {string.Join(", ",bounds)}");
             window.HomePage.Visibility=Visibility.Collapsed;
             window.LibraryNav.IsChecked=true;
@@ -527,8 +541,13 @@ static class Layout
             window.ShowNote(shareable,true);
             window.LibraryTemplate.SelectedIndex=1;
             Render("library");
-            if(Left(window.ExportTranscript)<Left(window.PageTitle)+window.PageTitle.DesiredSize.Width-1 || window.Query.ActualWidth<120)
-                throw new Exception($"Library actions overlap at {size}");
+            double edge=Left(window.PageTitle)+window.PageTitle.ActualWidth;
+            foreach(FrameworkElement part in new FrameworkElement[]{window.Query,window.LibraryFilter,window.ExportTranscript,window.ReadNote,window.LibraryMore})
+            {
+                if(Left(part)<edge-1 || part.ActualWidth<(part==window.Query ? 120 : 36) || Left(part)+part.ActualWidth>size.Width)
+                    throw new Exception($"Library actions overlap at {size} · {part.Name} {Left(part)} {part.ActualWidth} after {edge}");
+                edge=Left(part)+part.ActualWidth;
+            }
             FollowUpChecks.Layout(window,()=>Render("tasks"));
             if(window.CopyRecap.Visibility!=Visibility.Visible) throw new Exception("Review copy control hidden");
             // This screenshot pass arranges the content without a real Window.
@@ -651,32 +670,29 @@ static class Layout
             window.DocsNav.IsChecked=true;
             window.FolderGuide.IsExpanded=true;
             Render("help");
-            window.KeysNav.IsChecked=true;
-            Render("keys");
-            if(window.KeysPage.Visibility!=Visibility.Visible || window.DocsPage.Visibility==Visibility.Visible) throw new Exception("Utility navigation");
             window.SettingsNavButton.IsChecked=true;
             window.PageTitle.Text="Settings";
             window.SettingsPage.ScrollToTop();
             Render("settings-index");
             window.SettingsQuery.Text="gpu";
-            if(window.GoPerformancePanel.Visibility!=Visibility.Visible || window.GoAppearancePanel.Visibility==Visibility.Visible)
+            if(window.GoSpeechPanel.Visibility!=Visibility.Visible || window.GoAppearancePanel.Visibility==Visibility.Visible)
                 throw new Exception("Settings keyword filtering failed");
             window.SettingsQuery.Text="this query has no match";
             if(window.SettingsEmpty.Visibility!=Visibility.Visible) throw new Exception("Missing empty result");
             window.SettingsQuery.Text="uninstall";
             if(window.GoGeneralPanel.Visibility!=Visibility.Visible ||
-               window.SettingsIndex.Children.OfType<System.Windows.Controls.Button>().Count(b=>b.Visibility==Visibility.Visible)!=1)
+               window.SettingsTiles.Children.OfType<System.Windows.Controls.Button>().Count(b=>b.Visibility==Visibility.Visible)!=1)
                 throw new Exception("Uninstall search should open General & updates only");
             ReliabilityChecks.CheckSettingsSearch(window);
             window.SettingsQuery.Clear();
             window.OpenSettingsGroup(window.GoAppearancePanel);
             window.AnimationChoice.SelectedIndex=1;
             Render("settings");
-            if(window.SampleArt.Preset!=FeedbackTheme.SnowGlobe || window.SampleArt.ActualHeight<38 ||
+            if(window.SampleArt.Preset!=FeedbackTheme.SnowGlobe || window.SampleArt.ActualHeight<32 ||
                 window.AnimationChoice.ActualWidth<130) throw new Exception("Theme preview missing");
-            if(((System.Windows.Controls.RadioButton)window.OverlayStyleChoice.Children[(int)OverlayStyle.Studio]).IsChecked!=true ||
+            if(window.OverlayStyleChoice.Items.Count!=7 || window.OverlayStyleChoice.SelectedIndex!=(int)OverlayStyle.Studio ||
                 window.ProcessingThemeChoice.SelectedIndex!=MainWindow.IndicatorThemeIndex("TheOG") ||
-                ((System.Windows.Controls.RadioButton)window.OverlayPositionChoice.Children[(int)OverlayPosition.Caret]).IsChecked!=true ||
+                window.OverlayPositionChoice.Items.Count!=3 || window.OverlayPositionChoice.SelectedIndex!=(int)OverlayPosition.Caret ||
                 !window.OverlayPreviewHint.Text.Contains("text box"))
                 throw new Exception("Overlay position/style picker mismatch");
             // Verify Indicator theme is completely independent from App theme:
@@ -737,6 +753,26 @@ static class Layout
                 throw new Exception("Stream style selection mismatch");
             Render("settings-stream");
             window.SetOverlayStyleSelection(OverlayStyle.Studio);
+            // Pointing at an entry shows that bar in the preview and changes nothing else.
+            var preferences=(MainWindow.UserSettings)typeof(MainWindow).GetField("_settings",
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(window)!;
+            string? savedStyle=preferences.OverlayStyle;
+            double studioWidth=window.OverlayPreviewFrame.Width;
+            foreach(var style in Enum.GetValues<OverlayStyle>())
+            {
+                window.HoverStyle((int)style);
+                content.UpdateLayout();
+                var (width,height,_)=RecordingOverlay.DimensionsFor(style);
+                if(window.OverlayPreviewFrame.Width!=width || window.OverlayPreviewFrame.Height!=height)
+                    throw new Exception($"Pointing at {style} does not preview it");
+                if(window.OverlayStyleChoice.SelectedIndex!=(int)OverlayStyle.Studio || preferences.OverlayStyle!=savedStyle)
+                    throw new Exception($"Pointing at {style} changed the chosen style");
+            }
+            Render("settings-hover");
+            window.HoverStyle(null);
+            content.UpdateLayout();
+            if(window.OverlayPreviewFrame.Width!=studioWidth || window.OverlayPreviewCustom.StylePreset!=OverlayStyle.Studio)
+                throw new Exception("Closing the style list did not restore the chosen style");
             window.ProcessingThemeChoice.SelectedIndex=MainWindow.IndicatorThemeIndex("TheOG");
             window.SetOverlayPositionSelection(OverlayPosition.Caret);
             window.SettingsPage.ScrollToTop();
@@ -758,14 +794,14 @@ static class Layout
             window.SkipTour.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             window.HardwareGuide.IsExpanded=false;
             window.SettingsPage.UpdateLayout();
-            foreach(var button in window.SettingsIndex.Children.OfType<System.Windows.Controls.Button>())
+            foreach(var button in window.SettingsTiles.Children.OfType<System.Windows.Controls.Button>())
             {
                 button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 window.SettingsPage.UpdateLayout();
-                if(window.SettingsHeading.Text!=button.Content.ToString() || window.SettingsIndex.Visibility!=Visibility.Collapsed ||
+                if(window.PageTitle.Text!=button.Content.ToString() || window.SettingsIndex.Visibility!=Visibility.Collapsed ||
                     window.BackSettings.Visibility!=Visibility.Visible || window.SettingsPage.VerticalOffset!=0)
                     throw new Exception("Settings navigation "+button.Name);
-                if(button==window.GoStoragePanel)
+                if(button==window.GoPrivacyPanel)
                 {
                     window.FolderLabel.Text=@"C:\Users\Alex\Documents\Meeting notes";
                     window.ModelsPath.Text=@"D:\Whisper Windows Models";
@@ -791,18 +827,22 @@ static class Layout
             info.IsChecked=false;
             window.OpenSettingsGroup(window.GoMeetingPanel);
             var originalSpeaker=window.VoiceMode.SelectedIndex;
-            window.MeetingSpeakers.SelectedIndex=2;
-            if(window.VoiceMode.SelectedIndex!=2) throw new Exception("Speaker setting did not update Record");
+            window.VoiceMode.SelectedIndex=3;
+            if(window.VoiceLimit.IsEnabled || !window.VoiceLimit.ToolTip.ToString()!.Contains("Settings")) throw new Exception("Record does not say why the speaker limit is off");
+            window.VoiceMode.SelectedIndex=2;
+            if(!window.VoiceLimit.IsEnabled) throw new Exception("Speaker setting did not update Record");
             window.VoiceMode.SelectedIndex=originalSpeaker;
-            if(window.MeetingSpeakers.SelectedIndex!=originalSpeaker) throw new Exception("Record did not update speaker setting");
-            window.MeetingAsr.SelectedIndex=1;
+            window.OpenSettingsGroup(window.GoSpeechPanel);
+            void Meeting(MeetingBundle bundle)=>window.MeetingAsr.SelectedItem=MeetingChoice.Find(bundle.Name);
+            Meeting(MeetingBundle.Parakeet);
             Render("parakeet");
-            if(!window.AsrHint.Text.Contains("25 European") || window.SpeechPicker.Items.Count!=7)
+            if(!window.AsrHint.Text.Contains("25 European") || window.SpeechPicker.Items.Count!=5 || window.MeetingAsr.Items.Count!=4)
                 throw new Exception("Meeting override or primary models missing");
-            window.MeetingAsr.SelectedIndex=2;
-            Render("qwen-asr");
-            if(!window.AsrHint.Text.Contains("22 Chinese dialects")) throw new Exception("Qwen ASR hint missing");
-            window.MeetingAsr.SelectedIndex=3;
+            Meeting(MeetingBundle.CohereLarge);
+            Render("cohere-large");
+            if(!window.AsrHint.Text.Contains("graphics card") || window.CohereRow.Visibility!=Visibility.Collapsed)
+                throw new Exception("Cohere Transcribe 2 hint missing");
+            Meeting(MeetingBundle.Cohere);
             window.CohereLanguage.SelectedValue="fr";
             Render("cohere");
             if(window.CohereRow.Visibility!=Visibility.Visible || window.CohereLanguage.Items.Count!=14 ||
@@ -811,7 +851,10 @@ static class Layout
             window.MeetingAsr.SelectedIndex=0;
             if(window.CohereRow.Visibility!=Visibility.Collapsed) throw new Exception("Unexpected language override");
             window.OpenSettingsGroup(window.GoSpeechPanel);
-            window.SpeechPicker.SelectedIndex=1;
+            window.SpeechPicker.SelectedItem=SpeechChoice.Find(MeetingBundle.Cohere.Name);
+            if(!window.PrimaryHint.Text.Contains("14 languages")) throw new Exception("Dictation Nano choice missing");
+            Render("dictation-nano");
+            window.SpeechPicker.SelectedItem=SpeechChoice.Find(MeetingBundle.Parakeet.Name);
             if(!window.PrimaryHint.Text.Contains("25 European") || !window.AsrHint.Text.Contains("One speech model"))
                 throw new Exception("Shared Parakeet choice missing");
             Render("shared-parakeet");
@@ -849,13 +892,14 @@ static class Layout
             content.UpdateLayout();
             window.SettingsPage.ScrollToVerticalOffset(window.SummaryCard.TranslatePoint(new Point(),window.SettingsPage).Y+window.SettingsPage.VerticalOffset);
             Render("summary");
+            if(window.Advice.Text!="") throw new Exception("Summary in use is repeated below the list");
             if(window.Suggestions.SelectedItem==null || window.Suggestions.DisplayMemberPath!="Label" ||
                 window.Suggestions.Items.Count!=LocalSummary.Offered(null).Count()+2 || window.GetSummary.IsEnabled)
                 throw new Exception("Invalid summary picker");
             window.Suggestions.SelectedItem=window.Suggestions.Items.Cast<object>()
                 .Single(x=>x.ToString()!.Contains("Instruct 2507"));
-            if(!window.GetSummary.IsEnabled || !Equals(window.GetSummary.Content,"Download & use"))
-                throw new Exception("Pending summary change is unreachable");
+            if(!window.GetSummary.IsEnabled || !Equals(window.GetSummary.Content,"Download & use") || window.Advice.Text!="In use now · Transcript only")
+                throw new Exception("Pending summary change is unreachable "+window.Advice.Text);
             Render("summary-change");
             window.Suggestions.SelectedIndex=0;
             window.HomePage.Visibility=Visibility.Visible;
@@ -868,10 +912,17 @@ static class Layout
                 Render("tour"+i);
                 if(window.TourNext.ActualWidth<50 || window.TourNext.ActualHeight<15) throw new Exception("Missing tour action");
             }
-            window.TourAsr.SelectedIndex=3;
+            window.ShowStep(0);
+            if(window.TourCohereRow.Visibility!=Visibility.Collapsed) throw new Exception("Unexpected tour language");
+            window.TourModel.SelectedItem=SpeechChoice.Find(MeetingBundle.Cohere.Name);
+            if(window.TourCohereRow.Visibility!=Visibility.Visible) throw new Exception("Missing dictation language for Nano");
+            Render("tour-nano");
+            window.TourModel.SelectedIndex=0;
+            window.TourAsr.SelectedItem=MeetingChoice.Find(MeetingBundle.Cohere.Name);
             window.TourCohereLanguage.SelectedValue="ja";
+            if(window.TourCohereRow.Visibility!=Visibility.Visible) throw new Exception("Missing meeting language for Nano");
             window.ShowStep(6);
-            if(!window.TourNotice.Text.Contains("Japanese") || window.TourCohereLanguage.Visibility!=Visibility.Visible)
+            if(!window.TourNotice.Text.Contains("Japanese") || window.TourCohereRow.Visibility!=Visibility.Collapsed)
                 throw new Exception("Missing audio language from Cohere review");
             window.TourAsr.SelectedIndex=0;
             void CheckRow()

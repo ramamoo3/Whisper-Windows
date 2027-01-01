@@ -17,7 +17,8 @@ internal static class SpeechStartup
     internal static bool Applies(SpeechDevice device,string path,Version? version,bool vulkan)=>
         vulkan && version==new Version(1,9,1,0) && device.Index>=0 && device.Dedicated &&
         device.Name=="NVIDIA GeForce RTX 5070 Ti" &&
-        string.Equals(Path.GetFileName(path),"ggml-large-v3-turbo-q5_0.bin",StringComparison.OrdinalIgnoreCase);
+        (string.Equals(Path.GetFileName(path),"ggml-large-v3-turbo-q5_0.bin",StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(Path.GetFileName(path),ModelFile.TheWhisper.Name,StringComparison.OrdinalIgnoreCase));
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("ucrtbase.dll",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]

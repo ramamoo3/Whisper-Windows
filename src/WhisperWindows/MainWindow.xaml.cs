@@ -89,14 +89,6 @@ public partial class MainWindow : Window
 
     // Offscreen layout checks must not initialize audio, hotkeys, tray or inference.
     private readonly bool _layoutOnly;
-    private void MeetingOptions_SizeChanged(object sender,SizeChangedEventArgs e)
-    {
-        bool compact=e.NewSize.Width<560;
-        PresetGroup.Orientation=LimitGroup.Orientation=QualityGroup.Orientation=
-            compact ? System.Windows.Controls.Orientation.Vertical : System.Windows.Controls.Orientation.Horizontal;
-        AnalysisHelp.Margin=new Thickness(5,compact ? 16 : 0,0,0);
-    }
-
     internal MainWindow(bool layoutOnly)
     {
         _layoutOnly=layoutOnly;
@@ -131,7 +123,6 @@ public partial class MainWindow : Window
         LibraryTemplate.ItemsSource=NoteStyle.ItemsSource=Notes.Templates;
         NoteStyle.SelectedIndex=Math.Clamp(_settings.Template,0,Notes.Templates.Length-1);
         LibraryTemplate.SelectedIndex=NoteStyle.SelectedIndex;
-        MeetingAsr.ItemsSource=TourAsr.ItemsSource=MeetingChoices;
         CohereLanguage.ItemsSource=TourCohereLanguage.ItemsSource=CohereOptions;
         RefreshMeetingAsr();
         VoiceMode.ItemsSource=new[]{"Auto","Fast","Detailed","Off"};
@@ -139,11 +130,18 @@ public partial class MainWindow : Window
         if(!_settings.MeetingMic && !_settings.MeetingPC)
         {
             NoteStyle.SelectedIndex=-1;
-            Sources.Text="Choose Notes to enable meeting audio.";
+            Sources.Text="Choose a preset to record.";
         }
         else UpdateSources();
         _changingSources=false;
         InitAnimations(layoutOnly);
+        // The theme gives these sections small corners. Match the cards around them.
+        foreach(var section in new[]{HardwareGuide,ModelDownloads,AppDataSection})
+        {
+            section.SetValue(Border.CornerRadiusProperty,new CornerRadius(12));
+            section.Expanded+=(_,_)=>section.SetValue(Border.CornerRadiusProperty,new CornerRadius(12,12,0,0));
+            section.Collapsed+=(_,_)=>section.SetValue(Border.CornerRadiusProperty,new CornerRadius(12));
+        }
         VersionText.Text = "Version " + Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0].Replace("-preview.", " Preview ");
         if(layoutOnly)
         {
@@ -159,8 +157,7 @@ public partial class MainWindow : Window
             _trayCopy=null!;
             _trayMenu=null!;
             DirectTypeCheckbox.IsChecked=_settings.DirectType;
-            SpeechPicker.ItemsSource=SpeechChoice.All;
-            SpeechPicker.SelectedIndex=0;
+            ShowSpeechChoice(Primary);
             InitSummaries();
             SetActivePage(false);
             SetStatus(State.Ready,"Ready to dictate","Hold your shortcut in a text field, then release to transcribe.");
@@ -341,7 +338,7 @@ public partial class MainWindow : Window
     private void CopyDiagnostics_Click(object sender, RoutedEventArgs e)
     {
         var version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "unknown";
-        var speech = _settings.Speech ?? ModelFile.Speech[0].Name;
+        var speech = Primary.Name;
         var summary = _settings.Excerpts ? "Source excerpts" : (_settings.Summary ?? "None");
         var report = BuildDiagnosticsReport(version, speech, _backendLabel, summary,
             _settings.OverlayStyle, _settings.OverlayPosition, _settings.IndicatorTheme, _settings.ProcessingTheme,
@@ -363,7 +360,7 @@ public partial class MainWindow : Window
         var path = Path.Combine(dataDirectory, "settings.json");
         var lastGood = Path.Combine(dataDirectory, "settings.lastgood.json");
 
-        static UserSettings? TryRead(string file)
+        UserSettings? TryRead(string file)
         {
             if (!File.Exists(file)) return null;
             var settings = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(file));
@@ -376,11 +373,15 @@ public partial class MainWindow : Window
             settings.CleanupLevel = Math.Clamp(settings.CleanupLevel, 0, 3);
             if (!TextRules.Valid(settings.Spellings)) settings.Spellings = [];
             settings.Snippets = VoiceSnippets.Load(settings.Snippets);
+            // Early previews did not save the original default model.
+            if (settings.TourSeen && settings.Speech == null && File.Exists(Path.Combine(
+                settings.ModelFolder ?? Path.Combine(dataDirectory, "Models"), ModelFile.Speech[0].Name)))
+                settings.Speech = ModelFile.Speech[0].Name;
             return settings;
         }
 
         // An antivirus or sync client can hold the file for a moment at sign-in.
-        static UserSettings? ReadPatiently(string file)
+        UserSettings? ReadPatiently(string file)
         {
             for (int attempt = 0; ; attempt++)
             {
@@ -684,7 +685,6 @@ public partial class MainWindow : Window
         {
             State.Ready or State.Recording when SkipHistory.IsChecked==true =>
                 "Skipping history, auto-save and counts until you quit. The clipboard may still contain your text.",
-            State.Ready => "Use the button to copy a transcript without pasting.",
             State.Recording => "Press Esc in this window to discard.",
             _ => ""
         };
@@ -857,8 +857,8 @@ public partial class MainWindow : Window
             var speechClock=Stopwatch.StartNew();
             var transcript = await Task.Run(async () =>
             {
-                if(_model is ParakeetSpeech parakeet)
-                    return await parakeet.Dictate(capture.Audio,Path.Combine(Models,MeetingBundle.Vad.Name),token);
+                if(_model is ISpeechRecognizer recognizer)
+                    return await recognizer.Dictate(capture.Audio,Path.Combine(Models,MeetingBundle.Vad.Name),token);
                 capture.Audio.Position = 0;
                 using var reader = new WaveFileReader(new IgnoreDisposeStream(capture.Audio));
                 var sampleCount = Math.Max(1, (int)(reader.Length / Math.Max(1, reader.WaveFormat.BlockAlign)));
@@ -886,7 +886,7 @@ public partial class MainWindow : Window
                         total += n;
                     }
                 }
-                // Match live preview and Parakeet gain before the fixed trim
+                // Match live preview and CPU model gain before the fixed trim
                 // threshold so a quiet command isn't discarded in the final pass.
                 if(!PreviewSignal.Audible(raw.AsSpan(0,total))) return "";
                 SpeechChunks.Normalize(raw.AsSpan(0,total));
@@ -1230,7 +1230,7 @@ public partial class MainWindow : Window
     {
         if (!settings) CancelShortcutChange();
         _search?.Cancel();
-        DictionaryPage.Visibility=KeysPage.Visibility=DocsPage.Visibility=AnalyticsPage.Visibility=Visibility.Collapsed;
+        DictionaryPage.Visibility=DocsPage.Visibility=AnalyticsPage.Visibility=Visibility.Collapsed;
         LibraryPage.Visibility = Visibility.Collapsed;
         LibraryNav.IsChecked = false;
         HomePage.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
@@ -1240,7 +1240,7 @@ public partial class MainWindow : Window
             SettingsQuery.Clear();
             OpenSettingsGroup();
         }
-        PageTitle.Text = settings ? "Settings" : "Record";
+        else PageTitle.Text = "Record";
         HomeNavButton.IsChecked = !settings;
         SettingsNavButton.IsChecked = settings;
     }
@@ -1526,9 +1526,18 @@ public partial class MainWindow : Window
         public string? Folder { get; set; }
         public string? Speech { get; set; }
         public string Language {get;set;}="auto";
-        public bool Parakeet {get;set;}
-        public bool QwenAsr {get;set;}
-        public bool CohereAsr {get;set;}
+        // A meeting model folder name, or null to use the dictation model.
+        public string? MeetingSpeech {get;set;}
+        // Releases before 0.68 stored one switch for each meeting model.
+        public bool Parakeet {get=>Uses(MeetingBundle.Parakeet);set=>Use(MeetingBundle.Parakeet,value);}
+        public bool QwenAsr {get=>Uses(MeetingBundle.Qwen);set=>Use(MeetingBundle.Qwen,value);}
+        public bool CohereAsr {get=>Uses(MeetingBundle.Cohere);set=>Use(MeetingBundle.Cohere,value);}
+        private bool Uses(MeetingBundle model)=>MeetingSpeech==model.Name;
+        private void Use(MeetingBundle model,bool on)
+        {
+            if(on) MeetingSpeech=model.Name;
+            else if(Uses(model)) MeetingSpeech=null;
+        }
         public string CohereLanguage {get;set;}="en";
         public string Device { get; set; } = "auto";
         public string? Summary { get; set; }

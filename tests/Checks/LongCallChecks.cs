@@ -17,16 +17,73 @@ internal static class LongCallChecks
         }
     }
 
+    // Cut a 16 kHz mono WAV at the supplied times and dictate each clip alone,
+    // the way a shortcut press does. Writes the joined text beside the cuts.
+    internal static async Task Clips(string input,string cuts,string engine)
+    {
+        var root=Environment.GetEnvironmentVariable("WHISPER_TEST_MODELS")??throw new IOException("Set WHISPER_TEST_MODELS.");
+        float[] audio;
+        using(var reader=new NAudio.Wave.WaveFileReader(input))
+        {
+            if(reader.WaveFormat.SampleRate!=16000 || reader.WaveFormat.Channels!=1) throw new IOException("Expected 16 kHz mono.");
+            audio=new float[reader.SampleCount];
+            NAudio.Wave.WaveExtensionMethods.ToSampleProvider(reader).Read(audio,0,audio.Length);
+        }
+        var times=JsonSerializer.Deserialize<double[]>(await File.ReadAllTextAsync(cuts))!;
+        string vad=Path.Combine(root,MeetingBundle.Vad.Name);
+        IDisposable model=engine switch
+        {
+            "nano"=>new CohereSpeech(Path.Combine(root,MeetingBundle.Cohere.Name),"en"),
+            "thewhisper" or "turbo"=>SpeechDevice.Load(Path.Combine(root,(engine=="turbo"?ModelFile.Speech[0]:ModelFile.TheWhisper).Name),
+                SpeechDevice.Discover(),"auto",default).Model,
+            _=>throw new ArgumentException("Expected nano/thewhisper/turbo.")
+        };
+        var text=new List<string>();
+        var cost=new List<double>();
+        int empty=0;
+        using(model)
+            for(int i=0;i+1<times.Length;i++)
+            {
+                var clip=audio[(int)(times[i]*16000)..Math.Min(audio.Length,(int)(times[i+1]*16000))];
+                var clock=Stopwatch.StartNew();
+                string result;
+                if(model is ISpeechRecognizer speech)
+                {
+                    using var wave=new MemoryStream(Qwen3AsrRecognizer.Wave(clip));
+                    result=await speech.Dictate(wave,vad,default);
+                }
+                else
+                {
+                    SpeechChunks.Normalize(clip);
+                    var (samples,_)=Meeting.TrimSilence(clip,clip.Length);
+                    using var processor=SpeechLanguage.Builder((Whisper.net.WhisperFactory)model,"en")
+                        .WithThreads(Math.Clamp(Environment.ProcessorCount/2,2,8)).WithNoContext().Build();
+                    var segments=new List<string>();
+                    if(samples.Length>=1600) await foreach(var segment in processor.ProcessAsync(samples,default)) segments.Add(segment.Text);
+                    result=TextRules.CollapseRepeatedSegments(segments);
+                }
+                cost.Add(clock.Elapsed.TotalSeconds);
+                if(!TranscriptClipboard.HasWords(result)) empty++;
+                text.Add(result);
+            }
+        await File.WriteAllLinesAsync(Path.ChangeExtension(cuts,engine+".txt"),text.Select(t=>t.ReplaceLineEndings(" ")));
+        var order=cost.Skip(1).Order().ToArray();
+        Console.WriteLine($"{engine} · {text.Count} clips · first {cost[0]:F2}s · median {order[order.Length/2]:F2}s · slowest 5% over {order[order.Length*95/100]:F2}s · no words {empty}");
+    }
+
     internal static async Task Run(string input,string mode,string engine)
     {
-        if(mode is not ("fast" or "detailed" or "off") || engine is not ("parakeet" or "nano" or "turbo" or "labels"))
-            throw new ArgumentException("Expected fast/detailed/off and parakeet/nano/turbo/labels.");
+        if(mode is not ("fast" or "detailed" or "off") || engine is not ("parakeet" or "nano" or "turbo" or "thewhisper" or "cohere" or "qwen" or "labels"))
+            throw new ArgumentException("Expected fast/detailed/off and parakeet/nano/turbo/thewhisper/cohere/qwen/labels.");
         var dir=Path.GetFullPath(".local-build/long-call");
         Directory.CreateDirectory(dir);
         string stem=Path.Combine(dir,$"{mode}-{engine}-{Guid.NewGuid():N}");
         var note=stem+".md";
+        // Point this at an installed app's models folder to test without copying
+        // speech weights. Speaker models still come from the local test folder.
+        var installed=Environment.GetEnvironmentVariable("WHISPER_TEST_MODELS");
         var models=Path.GetFullPath("local-data/Models");
-        var speech=Path.GetFullPath(".local-build/w3");
+        var speech=installed??Path.GetFullPath(".local-build/w3");
         static string Digest(string source)
         {
             using var stream=File.OpenRead(source);
@@ -56,18 +113,30 @@ internal static class LongCallChecks
         }
         var vad=Path.Combine(speech,MeetingBundle.Vad.Name);
         if(!await MeetingBundle.Vad.Valid(vad,default)) throw new IOException("Missing verified Silero VAD");
-        var bundle=engine=="nano"?MeetingBundle.Cohere:MeetingBundle.Parakeet;
+        var bundle=engine switch {
+            "nano"=>MeetingBundle.Cohere,"cohere"=>MeetingBundle.CohereLarge,
+            "qwen"=>MeetingBundle.Qwen,_=>MeetingBundle.Parakeet };
         var path=Path.Combine(speech,bundle.Name);
-        var turbo=Path.Combine(models,ModelFile.Speech[0].Name);
-        if(engine!="turbo") await bundle.Verify(path,default);
-        else if(!await ModelFile.Speech[0].Valid(turbo,default)) throw new IOException("Verified Turbo required");
+        bool whisper=engine is "turbo" or "thewhisper";
+        var file=engine=="thewhisper" ? ModelFile.TheWhisper : ModelFile.Speech[0];
+        var turbo=Path.Combine(installed??models,file.Name);
+        if(!whisper) await bundle.Verify(path,default);
+        else if(!await file.Valid(turbo,default)) throw new IOException("Verified Whisper model required");
         await File.WriteAllTextAsync(note,"# Meeting"+Environment.NewLine+Notes.Divider);
         var speechClock=Stopwatch.StartNew();
-        using(var factory=engine=="turbo"?SpeechDevice.Load(turbo,SpeechDevice.Discover(),"auto",default).Model:null)
+        LocalSummary.ServerOptions gpu=new(null);
+        if(engine is "cohere" or "qwen")
+        {
+            bool failed=engine=="cohere" ?
+                await meeting.RunCohere(path,"en",gpu,vad,labels,note,meter,default,null,0) :
+                await meeting.RunQwen(path,"en",gpu,vad,labels,note,meter,default,null,0);
+            if(failed) throw new Exception("Speaker labels unexpectedly unavailable");
+        }
+        else using(var factory=whisper?SpeechDevice.Load(turbo,SpeechDevice.Discover(),"auto",default).Model:null)
         {
             if(await meeting.RunRecognition(()=>engine switch {
                 "nano"=>new CohereSpeech(path,"en"),
-                "turbo"=>new WhisperSpeech(factory!,"en",mode!="off"),
+                "turbo" or "thewhisper"=>new WhisperSpeech(factory!,"en",mode!="off"),
                 _=>new ParakeetSpeech(path)
             },vad,labels,note,meter,default,null,0)) throw new Exception("Speaker labels unexpectedly unavailable");
         }

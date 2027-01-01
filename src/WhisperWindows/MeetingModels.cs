@@ -6,12 +6,20 @@ namespace WhisperWindows;
 // A replacement uses a new version name. Never overwrite a user's changed files.
 internal sealed record MeetingBundle(string Name, params ModelFile[] Files)
 {
+    internal string Label {get;init;}=Name;
     private const string QwenRoot="https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d/";
     internal static readonly ModelFile AsrModel=new("Qwen3-ASR 1.7B Q8_0","Qwen3-ASR-1.7B-Q8_0.gguf",2165035232,
         "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d",QwenRoot+"Qwen3-ASR-1.7B-Q8_0.gguf","model");
     internal static readonly ModelFile Projector=new("Qwen3-ASR BF16 projector","mmproj-Qwen3-ASR-1.7B-BF16.gguf",641774016,
         "bcce9cc8214aa8b853e379df109f9c809d65857e2f20e26603d600a89f0e0ec2",QwenRoot+"mmproj-Qwen3-ASR-1.7B-BF16.gguf","mmproj");
-    internal static readonly MeetingBundle Qwen=new("Qwen3-ASR-1.7B-Q8_0",AsrModel,Projector);
+    internal static readonly MeetingBundle Qwen=new("Qwen3-ASR-1.7B-Q8_0",AsrModel,Projector) { Label="Qwen3-ASR 1.7B Q8_0" };
+
+    private const string CohereLargeRoot="https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF/resolve/b26fe47af11efd31155c56ae45299a56840fcfb8/";
+    internal static readonly MeetingBundle CohereLarge=new("Cohere-Transcribe-2-Q8_0",
+        new("Cohere Transcribe 2","cohere-transcribe-2.0-Q8_0.gguf",160930880,
+            "5f116bff673ecc27741874ee67d1a21e81afac19ea6bdf0444a49d91dbf1077b",CohereLargeRoot+"cohere-transcribe-2.0-Q8_0.gguf"),
+        new("Cohere Transcribe 2 encoder","mmproj-cohere-transcribe-2.0-Q8_0.gguf",2105130240,
+            "0e454afa0be67a1bd0b9bd9ee04ddd3edaec613a0ba709d0ef9b067000b94a7a",CohereLargeRoot+"mmproj-cohere-transcribe-2.0-Q8_0.gguf")) { Label="Cohere Transcribe 2" };
 
     private const string CohereRoot="https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8/resolve/9bff1a1247b6d156ed361deecbebbc644faeba79/";
     internal static readonly MeetingBundle Cohere=new("Cohere-2-Nano-int8",
@@ -28,7 +36,7 @@ internal sealed record MeetingBundle(string Name, params ModelFile[] Files)
         new("Cohere Nano · NOTICE.md","NOTICE.md",749,
             "032d6b7202b96d6f708662346551715ecb09d52557b560efaf6a09ece9ff9701",CohereRoot+"NOTICE.md"),
         new("Cohere Nano · tokens.txt","tokens.txt",207432,
-            "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899",CohereRoot+"tokens.txt"));
+            "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899",CohereRoot+"tokens.txt")) { Label="Cohere Transcribe 2 Nano · CPU" };
 
     private const string DecoderRoot="https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0/";
     internal static readonly ModelFile Vad=new("Silero VAD","silero_vad.onnx",2204103,
@@ -43,7 +51,8 @@ internal sealed record MeetingBundle(string Name, params ModelFile[] Files)
         new("Parakeet joiner","joiner.int8.onnx",6355277,
             "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",DecoderRoot+"joiner.int8.onnx"),
         new("Parakeet tokens","tokens.txt",93939,
-            "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",DecoderRoot+"tokens.txt"));
+            "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",DecoderRoot+"tokens.txt")) { Label="Parakeet v3 Q4 · CPU" };
+    internal static readonly MeetingBundle[] All=[Parakeet,Cohere,CohereLarge,Qwen];
 
     internal async Task<bool> Valid(string path,CancellationToken token)
     {
@@ -58,8 +67,20 @@ internal sealed record MeetingBundle(string Name, params ModelFile[] Files)
         return true;
     }
 
+    // Hashing a large model takes several seconds and delays recording. Check each
+    // copy in full once per run, and again if a file's size or date changes.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string,string),string> Checked=new();
+    private string Stamp(string path)=>string.Join('|',Files.Select(file=>{
+        var info=new FileInfo(Path.Combine(path,file.Name));
+        LocalSummary.CheckPath(info.FullName);
+        return info.Exists ? info.Length+" "+info.LastWriteTimeUtc.Ticks : "missing";
+    }));
+
     internal async Task Verify(string path,CancellationToken token)
     {
+        var key=(Name,Path.GetFullPath(path).ToUpperInvariant());
+        string stamp=Stamp(path);
+        if(Checked.TryGetValue(key,out var earlier) && earlier==stamp) return;
         foreach(var file in Files)
         {
             var item=Path.Combine(path,file.Name);
@@ -67,6 +88,7 @@ internal sealed record MeetingBundle(string Name, params ModelFile[] Files)
             if(!await file.Valid(item,token))
                 throw new IOException($"Missing or damaged {file.Label} ({file.Name}). Move {path} aside and retry the download, or choose Whisper in Settings.");
         }
+        Checked[key]=stamp;
     }
 
     internal async Task<string> Install(string root,IProgress<string>? progress,CancellationToken token,string? source=null,
@@ -129,4 +151,20 @@ internal sealed record MeetingBundle(string Name, params ModelFile[] Files)
         foreach(var file in Files) File.Delete(Path.Combine(path,file.Name));
         if(!Directory.EnumerateFileSystemEntries(path).Any()) Directory.Delete(path);
     }
+}
+
+// Final transcripts can use their own model. No bundle means the dictation model.
+internal sealed record MeetingChoice(string Label,string Hint,MeetingBundle? Bundle=null)
+{
+    internal static readonly MeetingChoice[] All=[
+        new("Same as dictation","One speech model for dictation, captions and transcripts."),
+        new(MeetingBundle.CohereLarge.Label,"14 languages · 2.3 GB · Best with a graphics card · chunk timing.",MeetingBundle.CohereLarge),
+        new(MeetingBundle.Cohere.Label,"Choose the audio language · 14 languages · 518 MB · chunk timing.",MeetingBundle.Cohere),
+        new(MeetingBundle.Parakeet.Label,"25 European languages · CPU · 698 MB.",MeetingBundle.Parakeet)];
+    // No longer offered. Anyone already using it keeps it until they switch.
+    private static readonly MeetingChoice Qwen=
+        new(MeetingBundle.Qwen.Label,"30 languages + 22 Chinese dialects · 2.8 GB · chunk timing.",MeetingBundle.Qwen);
+    internal static MeetingChoice Find(string? name)=>All.Append(Qwen).FirstOrDefault(c=>c.Bundle?.Name==name)??All[0];
+    internal static MeetingChoice[] Offered(MeetingChoice current)=>All.Contains(current) ? All : [..All,current];
+    public override string ToString()=>Label;
 }

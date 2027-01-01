@@ -402,7 +402,7 @@ internal static class ReliabilityChecks
             var bar=new MeetingIndicator(()=>{},()=>TimeSpan.FromSeconds(3)) {AnnotationsChanged=items=>{ _=call.SaveAnnotations(items); }};
             typeof(MainWindow).GetField("_meeting",flags)!.SetValue(window,call);
             typeof(MainWindow).GetField("_floating",flags)!.SetValue(window,bar);
-            foreach(string text in new[]{"Check PC audio · REC","PC audio lost · REC","Check mic · REC"})
+            foreach(string text in new[]{"Check PC audio","PC audio lost","Check mic"})
             {
                 bar.Warn(text);
                 var content=(FrameworkElement)bar.Content;
@@ -411,9 +411,9 @@ internal static class ReliabilityChecks
                 content.UpdateLayout();
                 bar.Stage.Measure(new(double.PositiveInfinity,double.PositiveInfinity));
                 double wanted=bar.Stage.DesiredSize.Width;
-                var column=(FrameworkElement)bar.Stage.Parent;
-                if(bar.Stage.Text!=text || wanted<40 || wanted>column.ActualWidth+1)
-                    throw new Exception($"The recorder cuts off \"{text}\" ({wanted:0} of {column.ActualWidth:0})");
+                double shown=bar.Stage.ActualWidth+bar.Stage.Margin.Left+bar.Stage.Margin.Right;
+                if(bar.Stage.Text!=text || wanted<40 || wanted>shown+1)
+                    throw new Exception($"The recorder cuts off \"{text}\" ({wanted:0} of {shown:0})");
             }
             bar.NoteInput.Text="Call the venue";
             window.HandleSessionEnding();
@@ -434,9 +434,9 @@ internal static class ReliabilityChecks
         }
         var sections=new (System.Windows.Controls.Button Link,DependencyObject Panel)[]
         {
-            (window.GoSpeechPanel,window.SpeechPanel),(window.GoMeetingPanel,window.MeetingPanel),(window.GoDictationPanel,window.DictationPanel),
-            (window.GoPerformancePanel,window.PerformancePanel),(window.GoPrivacyPanel,window.PrivacyPanel),(window.GoStoragePanel,window.StoragePanel),
-            (window.GoAppearancePanel,window.AppearancePanel),(window.GoGeneralPanel,window.GeneralPanel)
+            (window.GoSpeechPanel,window.SpeechPanel),(window.GoShortcutsPanel,window.ShortcutsPanel),(window.GoDictationPanel,window.DictationPanel),
+            (window.GoMeetingPanel,window.MeetingPanel),(window.GoAppearancePanel,window.AppearancePanel),(window.GoPrivacyPanel,window.PrivacyPanel),
+            (window.GoGeneralPanel,window.GeneralPanel)
         };
         var style=window.FindResource("SettingInfo");
         int labels=0;
@@ -448,9 +448,25 @@ internal static class ReliabilityChecks
                 if(link.Visibility!=Visibility.Visible) throw new Exception("Settings search cannot find "+setting.Content);
             }
         if(labels<15) throw new Exception("Settings labels not found");
+        // Words people used for the old groups, and words that appear on the new ones.
+        foreach(var (words,link) in new (string[],System.Windows.Controls.Button)[]
+        {
+            (["shortcut","hotkey","keyboard"],window.GoShortcutsPanel),(["gpu","memory","microphone","recommend"],window.GoSpeechPanel),
+            (["storage","folder","temporary audio","activity"],window.GoPrivacyPanel),(["speakers","summary"],window.GoMeetingPanel),
+            (["theme","bar","position"],window.GoAppearancePanel),(["sign in","update","backup"],window.GoGeneralPanel)
+        })
+            foreach(var word in words)
+            {
+                window.SettingsQuery.Text=word;
+                if(link.Visibility!=Visibility.Visible) throw new Exception($"Searching \"{word}\" does not lead to {link.Content}");
+            }
+        // The search box stays on screen inside a group and leads back to the list.
+        window.SettingsQuery.Clear();
+        window.OpenSettingsGroup(window.GoAppearancePanel);
         window.SettingsQuery.Text="shortcut";
-        if(window.SettingsEmpty.Visibility!=Visibility.Visible || !window.SettingsEmpty.Text.Contains("Shortcuts"))
-            throw new Exception("Settings search does not lead to Shortcuts");
+        if(window.SettingsIndex.Visibility!=Visibility.Visible || window.AppearancePanel.Visibility==Visibility.Visible ||
+            window.BackSettings.Visibility==Visibility.Visible || window.PageTitle.Text!="Settings")
+            throw new Exception("Typing inside a group does not return to the list");
         window.SettingsQuery.Clear();
     }
 }

@@ -14,7 +14,7 @@
 ## Get started
 
 1. **Install** and open Whisper Windows from Start. The installer includes .NET and the local summary runtime. Model downloads are separate.
-2. **Choose a speech model** in the tour. For a small first download, try Whisper Tiny. Choose **Source excerpts** for timed highlights without a second large model. On **Record**, use **Recommend for my PC** to review a setup based on your language, priorities and available memory.
+2. **Choose a speech model** in the tour. For a small first download, try Whisper Base. Choose **Source excerpts** for timed highlights without a second large model. Later, use **Settings → Speech → Recommend for my PC** to review a setup based on your language, priorities and available memory.
 3. **Try one sentence.** When the app says **Ready to dictate**, place your cursor in a text field, hold **Win + Ctrl + .** (period), speak, then release. Use **Record here** to try it in the app first.
 4. **Try a meeting.** Get permission to record, check the audio sources and press **Win + Ctrl + ,** (comma) to start. Press again to finish. Open **Library** for the transcript, summary and tasks.
 
@@ -56,11 +56,11 @@ Click a timestamp in the summary to check what was said. A draft can misstate a 
 
 ### Choose a model for your computer
 
-Start with **Recommend for my PC**. Pick a priority and review the plan before applying it. **Quick test** uses a short synthetic English sample. **Test with audio file** times a sample of your own speech. These checks run locally.
+Start with **Settings → Speech → Recommend for my PC**. Pick a priority and review the plan before applying it. **Quick test** uses a short synthetic English sample. **Test with audio file** times a sample of your own speech. These checks run locally.
 
 ![PC recommendation for a CPU configuration with options to test a sample or review setup](docs/images/v065-guide.png)
 
-Whisper and Parakeet can handle everyday speech. For completed meetings, you can also choose Cohere Transcribe 2 Nano or Qwen3-ASR on compatible hardware. Speech recognition, speaker labeling and optional AI notes use different models. [Compare models and trade-offs](docs/Guide.md#model-review) · [Hardware and languages](docs/Compatibility.md) · [Long-call benchmark](docs/Benchmarks.md)
+TheWhisper, Cohere Transcribe 2 Nano and Parakeet can handle everyday speech. For completed meetings, you can also choose the larger Cohere Transcribe 2, which works best with a graphics card. Speech recognition, speaker labeling and optional AI notes use different models. [Compare models and trade-offs](docs/Guide.md#model-review) · [Hardware and languages](docs/Compatibility.md) · [Long-call benchmark](docs/Benchmarks.md)
 
 ## FAQ
 
@@ -74,13 +74,13 @@ Yes. Check your recording cutoff, free space and power settings first. The [long
 The app contacts download hosts for models and GitHub for updates. Recognition and summaries run locally. Notes are readable Markdown files. Recovery audio, settings and drafts may contain sensitive material. Choose a folder outside cloud sync if needed. A destination app, shared screen or clipboard manager can expose text. [Privacy and retention](docs/Guide.md#privacy-on-a-shared-or-work-pc)
 
 ### Can I use it without a dedicated GPU?
-Yes. Try a smaller Whisper model, or Parakeet where supported. Use source excerpts to avoid the memory and processing time of AI generation. New profiles release the speech model after five idle minutes.
+Yes. Try Cohere Transcribe 2 Nano or Parakeet where your language is supported, or Whisper Base. Use source excerpts to avoid the memory and processing time of AI generation. New profiles release the speech model after five idle minutes.
 
 ### Where are settings and help?
 Open **Settings**, press **Ctrl + F** and type a keyword like “speaker” or “GPU”. Press **Enter** to open the first group and **Alt + Left** to go back. Select the information icon for details. [Settings guide](docs/Guide.md#find-a-setting)
 
 ### How do I update, free space or uninstall?
-Use **Settings → General & updates** for **Check for Updates** and **Uninstall…**. To remove an inactive speech model, open **Storage & downloads → Downloaded speech models**. Saved notes and recordings are kept by default during removal. [Update and uninstall options](docs/INSTALLATION.md#uninstall-and-reinstall)
+Use **Settings → App & updates** for **Check for Updates** and **Uninstall…**. To remove an inactive speech model, open **Settings → Privacy & files → Manage speech models**. Saved notes and recordings are kept by default during removal. [Update and uninstall options](docs/INSTALLATION.md#uninstall-and-reinstall)
 
 ## Documentation and support
 

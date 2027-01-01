@@ -22,11 +22,11 @@ public partial class MainWindow
         _overlay.HidePreviewIfActive();
         Shell.Visibility = Visibility.Collapsed;
         Tour.Visibility = Visibility.Visible;
-        TourAsr.SelectedIndex=MeetingAsr.SelectedIndex;
+        TourAsr.ItemsSource=MeetingAsr.ItemsSource;
+        TourAsr.SelectedItem=MeetingAsr.SelectedItem;
         TourCohereLanguage.SelectedValue=_settings.CohereLanguage;
-        TourAsrHint.Text=AsrAdvice(TourAsr.SelectedIndex);
-        TourModel.ItemsSource = SpeechChoice.All;
-        TourModel.SelectedItem = SpeechPicker.SelectedItem ?? SpeechChoice.All[0];
+        TourModel.ItemsSource = SpeechPicker.ItemsSource;
+        TourModel.SelectedItem = SpeechPicker.SelectedItem;
         TourModel.SelectionChanged -= TourModelChanged;
         TourModel.SelectionChanged += TourModelChanged;
         TourNotes.ItemsSource=Notes.Templates;
@@ -68,6 +68,7 @@ public partial class MainWindow
 
     private void TourModelChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
+        ShowTourLanguage();
         if (_step == 0) UpdateNotice();
     }
 
@@ -75,13 +76,12 @@ public partial class MainWindow
     {
         var model=TourModel.SelectedItem as SpeechChoice;
         string preferred=_tourLanguage??_settings.Language??"auto";
-        string primary=model?.Name==MeetingBundle.Parakeet.Name ? "auto" : SpeechLanguage.Resolve(model?.Name,preferred);
-        string language=TourAsr.SelectedIndex switch
-        {
-            3 when TourCohereLanguage.SelectedItem is SpeechLocale locale=>" · "+locale.Name,
-            2=>" · "+SpeechLanguage.Label(preferred),
-            _=>""
-        };
+        string nano=TourCohereLanguage.SelectedValue as string ?? "en";
+        string primary=model?.Bundle==MeetingBundle.Cohere ? nano : model?.Bundle!=null ? "auto" :
+            SpeechLanguage.Resolve(model?.Name,preferred);
+        var meeting=(TourAsr.SelectedItem as MeetingChoice)?.Bundle;
+        string language=meeting==null || meeting==MeetingBundle.Parakeet ? "" : " · "+SpeechLanguage.Label(
+            meeting==MeetingBundle.Cohere || model?.Bundle==MeetingBundle.Cohere ? nano : preferred);
         TourNotice.Text = _step==6 ? $"Speech · {model?.Label} · {SpeechLanguage.Label(primary)}\nMeetings · {TourAsr.SelectedItem}{language} · Speaker labels {TourVoice.SelectedItem}\nNotes · {TourSummary.SelectedItem}"
             : _step==0 && FirstSetup ? "Skip uses the selected speech model. You can replay setup in Settings."
             : "You can change these choices in Settings or replay the tour.";
@@ -120,7 +120,7 @@ public partial class MainWindow
     {
         if(_step==3)
         {
-            TourSources.Text=TourNotes.SelectedIndex<0 ? "Choose Notes to enable meeting audio." : SourceLabel(TourNotes.SelectedIndex);
+            TourSources.Text=TourNotes.SelectedIndex<0 ? "Choose a preset to record." : SourceLabel(TourNotes.SelectedIndex);
             TourTip.Text=TourNotes.SelectedIndex switch
             {
                 1=>"Meeting · decisions and follow-ups",
@@ -188,6 +188,7 @@ public partial class MainWindow
         SkipTour.Visibility = step == 6 && !_reviewingPlan ? Visibility.Collapsed : Visibility.Visible;
         TourAdvisor.Visibility=TourAsrOptions.Visibility=TourModel.Visibility = step == 0 ? Visibility.Visible : Visibility.Collapsed;
         TourNext.Content = step < 6 ? "Next" : "Apply & start";
+        ShowTourLanguage();
         TourRecording.Visibility=step==3 ? Visibility.Visible : Visibility.Collapsed;
         TourStorage.Visibility=step==4 ? Visibility.Visible : Visibility.Collapsed;
         TourSummary.Visibility=step==5 ? Visibility.Visible : Visibility.Collapsed;
@@ -201,7 +202,7 @@ public partial class MainWindow
             1 => ("\uE765","Hold to talk, release to type",
                 "Click where you want text. Hold the shortcut to see the recording indicator near your text box (changeable in Settings). Release to transcribe. If the app cannot paste safely, the text stays on your clipboard.",
                 "Quick dictation · hold to speak",
-                "Use Record here to copy without pasting. Change your keys later under Shortcuts."),
+                "Use Record here to copy without pasting. Change your keys later under Settings → Shortcuts."),
             2 => ("\uE720","Record a meeting",
                 "Ask everyone first. Use the shortcut or the red button to record. A movable timer stays visible until you stop.",
                 "Meeting · press to start or stop",

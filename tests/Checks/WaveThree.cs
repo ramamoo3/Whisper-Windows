@@ -87,10 +87,12 @@ internal static class WaveThree
             MeetingBundle.Parakeet.Files.Append(MeetingBundle.Vad).All(f=>f.Size>0 && Regex.IsMatch(f.Hash,"^[a-f0-9]{64}$") &&
                 Regex.IsMatch(f.Url!,@"/[0-9a-f]{40}/")),"Q4 encoder and immutable model revisions");
         check(ModelFile.Speech.All(m=>SpeechChoice.Find(m.Name).Whisper==m) &&
-            SpeechChoice.Find(null).Whisper==ModelFile.Speech[0],"primary model upgrade preserves Whisper choices and default");
+            SpeechChoice.Find(null).Whisper==ModelFile.TheWhisper,"primary model upgrade preserves every earlier Whisper choice");
         var shared=SpeechChoice.Find(MeetingBundle.Parakeet.Name);
         check(shared.Whisper==null && SpeechChoice.All.Count(c=>c.Name==shared.Name)==1 &&
-            SpeechChoice.All.All(c=>c.Name!=MeetingBundle.Qwen.Name),"shared Parakeet is selectable and Qwen remains a meeting override");
+            SpeechChoice.All.Concat(SpeechChoice.Retired).All(c=>c.Name!=MeetingBundle.Qwen.Name && c.Name!=MeetingBundle.CohereLarge.Name),
+            "shared Parakeet is selectable and server models remain a meeting override");
+        SpeechModelChecks.Run(sandbox,check);
         var settings=new MainWindow.UserSettings { Parakeet=true };
         var restored=new MainWindow.UserSettings();
         check(!restored.Parakeet,"Whisper remains selected for existing users");

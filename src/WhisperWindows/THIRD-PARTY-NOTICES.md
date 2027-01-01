@@ -10,13 +10,15 @@ Whisper Windows is licensed under the Apache License 2.0 (see `LICENSE`) and inc
 - .NET 10 runtime — MIT, © .NET Foundation and Contributors: https://github.com/dotnet/runtime (notices: https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT)
 - sherpa-onnx 2.0.4 — Apache-2.0 (without GPLv3 `espeak-ng` / `piper-phonemize`): https://github.com/k2-fsa/sherpa-onnx (see `licenses/sherpa-onnx-LICENSE.txt`)
 - ONNX Runtime — MIT, © Microsoft Corporation: https://github.com/microsoft/onnxruntime (see `licenses/onnxruntime-LICENSE.txt` and upstream `ThirdPartyNotices.txt` at https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt)
-- llama.cpp b13146 (Windows x64 Vulkan/CPU server, bundled for optional local summaries) — MIT: https://github.com/ggml-org/llama.cpp/blob/b13146/LICENSE (see `licenses/llama.cpp.txt`)
+- llama.cpp b13876 (Windows x64 Vulkan/CPU server, bundled for optional local summaries and meeting transcripts) — MIT: https://github.com/ggml-org/llama.cpp/blob/b13876/LICENSE (see `licenses/llama.cpp.txt`)
 
 ## Optional downloaded models
 
 The app checks exact file sizes and SHA-256 digests before loading any downloaded model. Review the linked model cards for full license terms:
 
 - [Silero VAD](https://github.com/snakers4/silero-vad) by Silero Team uses the [MIT license](licenses/silero-vad.txt).
+- Optional [TheWhisper Large V3 Turbo](https://huggingface.co/TheStageAI/thewhisper-large-v3-turbo) was created by TheStage AI, based on OpenAI Whisper Large V3 Turbo, and is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The app downloads an [independent Q5_0 GGML conversion by akabhinav32](https://huggingface.co/akabhinav32/thewhisper-large-v3-turbo-ggml-q5_0/tree/23edfd6d5eaa275b68b95945aac82b7671e000d2). It is not an official TheStage AI release.
+- Optional [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) by Cohere / Cohere Labs uses [ggml-org's Q8_0 weights and encoder](https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF/tree/b26fe47af11efd31155c56ae45299a56840fcfb8) under Apache-2.0.
 - Optional [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) by Cohere / Cohere Labs is licensed under Apache-2.0. The [investguy INT8 ONNX conversion](https://huggingface.co/investguy/cohere-transcribe-2.0-nano-int8-onnx) uses [Sporer's sherpa-onnx wrapper and vocabulary](https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8/tree/9bff1a1247b6d156ed361deecbebbc644faeba79). The download includes LICENSE and NOTICE.md.
 - Optional [Qwen3-ASR 1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) uses [ggml-org's Q8_0 weights and BF16 audio projector](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/tree/3b2c29585c2180452ccb14d3b6b58127f352400d) under Apache-2.0.
 - Optional meeting recognition uses NVIDIA [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The ONNX conversion combines the [fyychs block-32 four-bit encoder](https://huggingface.co/fyychs/parakeet-tdt-0.6b-v3-nbits-sherpa-onnx) with the [csukuangfj quantized decoder, joiner and vocabulary](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8).

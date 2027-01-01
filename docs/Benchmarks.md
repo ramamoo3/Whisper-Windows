@@ -2,6 +2,22 @@
 
 A reliable meeting note needs a complete recording, the right words, useful speaker labels and a way to check an important claim. These tests measure those separately. All speech processing ran locally on one Windows 11 x64 desktop with 16 logical processors. Timings include other activity on this PC. Expect different results on other hardware.
 
+## Newer speech models
+
+The same 33:48 American Express call from [Earnings-21](https://github.com/revdotcom/speech-datasets/tree/c05ab6fd8b4b627d123c922a22a39e993dd37635/earnings21) was transcribed with each model. **WER** is the share of words that were wrong, missing or added. For dictation, the call was cut into 235 short clips and each was transcribed alone, the way a shortcut press works.
+
+| Model | Runs on | Whole call WER | Time | Short clips WER | Typical clip |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Cohere Transcribe 2 Nano | CPU | **5.09%** | 152 s | **4.61%** | 0.52 s |
+| Cohere Transcribe 2 | GPU | 5.24% | **71 s** | Not tested | |
+| Parakeet v3 Q4, measured in 0.65.0 | CPU | 7.83% | Not comparable | Not tested | |
+| Parakeet Ultra INT8 | CPU | 8.64% | 122 s | 5.52% | **0.36 s** |
+| Qwen3-ASR 1.7B | GPU | 9.46% | 86 s | Not tested | |
+| TheWhisper Large v3 Turbo | GPU | 10.11% | 89 s | 7.77% | 0.44 s |
+| Whisper Large v3 Turbo | GPU | 14.89% | 88 s | 10.92% | 0.41 s |
+
+This is one English call on one PC with an RTX 5070 Ti. Whole-call times include speech detection, and a GPU and a CPU model ran side by side, so treat them as approximate. Clip times were measured with nothing else running. Some of the difference comes from filler words, which some models leave out. Other languages were not measured.
+
 ## Two-person false splits in 0.65.1
 
 The Detailed model in 0.65.0 produced a false third speaker on an eight-minute replay of [Sherpa-ONNX clip 2](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/2-two-speakers-en.wav). The same short fragments appeared in overlapping analysis windows. Counting all the context gave them 34 seconds of weight even though their retained spans covered just 11.6 seconds.
