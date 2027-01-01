@@ -290,8 +290,8 @@ public partial class MainWindow
     {
         token.ThrowIfCancellationRequested();
         LocalSummary.CheckPath(file);
-        using var reader=new AudioFileReader(file);
-        var source=Meeting.Mono(reader,reader.WaveFormat);
+        using var reader=AudioFile.Open(file);
+        var source=Meeting.Mono(reader.ToSampleProvider(),reader.WaveFormat);
         var buffer=new float[12*16000];
         int total=0;
         while(total<buffer.Length)

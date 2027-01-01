@@ -180,11 +180,10 @@ internal sealed class Meeting : IDisposable
         LocalSummary.CheckPath(file, allowCloud: true);
         if (!File.Exists(file))
             throw new IOException("Choose an existing local audio file.");
-        imported=Path.GetExtension(file).Equals(".wav",StringComparison.OrdinalIgnoreCase)
-            ? new WaveFileReader(file) : new MediaFoundationReader(file);
+        imported=AudioFile.Open(file);
         if(imported.Length==0) { imported.Dispose(); throw new InvalidDataException("This audio file is empty."); }
     }
-    private ISampleProvider ReadSource(int index)
+    internal ISampleProvider ReadSource(int index)
     {
         if(imported==null) return tracks[index].Read();
         imported.Position=0;

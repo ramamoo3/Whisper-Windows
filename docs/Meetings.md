@@ -1,6 +1,6 @@
 # Recording and meeting notes
 
-Whisper Windows 0.66.1 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
+Whisper Windows 0.66.2 · [Installation](INSTALLATION.md) · [Recommend for my PC](Compatibility.md#recommend-for-my-pc) · [Summary models](Summary-models.md)
 
 | I want to… | Start here | Where the text goes |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ On the floating recorder, select the bookmark icon to mark a moment. Open **Note
 
 **Voice memo** uses the microphone and your dictation model. It skips speaker analysis and leaves the meeting preset unchanged. With summaries enabled, memos initially get excerpts. For a prose draft, enable a local summary model, open the memo in Library and select **Summarize**. The pencil lets you rename the displayed title. Memos use the same notes folder and removal options as meetings.
 
-**Import audio** opens a local WAV, MP3, M4A or FLAC file using Windows codecs. It leaves the original file unchanged. Cancelling can leave partial text in Library. Keep the original if you want to compare recognizers or rerun speaker analysis.
+**Import audio** opens a local WAV, MP3, M4A or FLAC file using Windows codecs. WAV files can be 16-bit, 24-bit, 32-bit or surround. Compressed WAV files from phone systems work if Windows has the codec. It leaves the original file unchanged. Cancelling can leave partial text in Library. Keep the original if you want to compare recognizers or rerun speaker analysis.
 
 ## Recording preferences
 
