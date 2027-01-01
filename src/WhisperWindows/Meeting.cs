@@ -238,7 +238,10 @@ internal sealed class Meeting : IDisposable
     {
         if(format.Channels==2) source=source.ToMono();
         else if(format.Channels>2) source=new DownmixMonoProvider(source);
-        return format.SampleRate==16000 ? source : new WdlResamplingSampleProvider(source,16000);
+        if(format.SampleRate==16000) return source;
+        // Low-rate files stay on NAudio. Its filtering differs when it raises
+        // the rate, and changing that made speaker labels less accurate.
+        return format.SampleRate>16000 ? new SpeechResampler(source) : new WdlResamplingSampleProvider(source,16000);
     }
 
     internal static (float[] Samples,int OffsetSamples) TrimSilence(float[] audio,int length,float threshold=0.002f,int padSamples=3200)

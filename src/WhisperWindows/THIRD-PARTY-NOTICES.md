@@ -6,6 +6,7 @@ Whisper Windows is licensed under the Apache License 2.0 (see `LICENSE`) and inc
 - whisper.cpp runtime & GGML model format — MIT: https://github.com/ggml-org/whisper.cpp (see `licenses/whisper.cpp-LICENSE.txt`)
 - OpenAI Whisper model weights (`ggml-large-v3-turbo-q5_0.bin`, `ggml-small.en.bin`, `ggml-base.en.bin`, `ggml-tiny.en.bin`, `ggml-base.bin`, `ggml-tiny.bin`) — MIT, © OpenAI: https://github.com/openai/whisper (converted weights hosted at https://huggingface.co/ggerganov/whisper.cpp)
 - NAudio — MIT: https://github.com/naudio/NAudio (see `licenses/NAudio-LICENSE.txt`)
+- Cockos WDL resampler — zlib-style license, © 2005 and later Cockos Incorporated, used in NAudio with permission. `SpeechResampler.cs` is an altered version: https://www.cockos.com/wdl/
 - .NET 10 runtime — MIT, © .NET Foundation and Contributors: https://github.com/dotnet/runtime (notices: https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT)
 - sherpa-onnx 2.0.4 — Apache-2.0 (without GPLv3 `espeak-ng` / `piper-phonemize`): https://github.com/k2-fsa/sherpa-onnx (see `licenses/sherpa-onnx-LICENSE.txt`)
 - ONNX Runtime — MIT, © Microsoft Corporation: https://github.com/microsoft/onnxruntime (see `licenses/onnxruntime-LICENSE.txt` and upstream `ThirdPartyNotices.txt` at https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt)

@@ -26,6 +26,7 @@ if(args is ["--reliability"])
     return;
 }
 if(args is ["--long-recording"]) { await LongRecordingChecks.Run(Check); return; }
+if(args is ["--resampler"]) { ResamplerChecks.Run(Check); return; }
 if(args is ["--speaker-regression"]) { await DiarizationUpgrade.PodcastRegression(Check); return; }
 if(args is ["--speaker-ci"]) { await DiarizationUpgrade.ReleaseAudio(Check); return; }
 if(args is ["--long-call",var recording,var speakerMode,var asrEngine])
@@ -624,6 +625,7 @@ SummarySpeechChecks.Run(Check);
 ExportChecks.Run(Check);
 PcGuideChecks.Checks(Check);
 SpeechProbeChecks.Run(Check);
+ResamplerChecks.Run(Check);
 ScreenPrivacyChecks.Run(Check);
 SpeechStartupChecks.Run(Check);
 SleepChecks.Run(Check);
